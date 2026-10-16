@@ -1,0 +1,78 @@
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// 本地设置：暗黑模式、密码锁、已使用天数。
+/// 全部只写 SharedPreferences（本机键值），不联网、不上传。
+class SettingsController extends ChangeNotifier {
+  SettingsController(this._prefs);
+
+  static const String _keyThemeMode = 'settings.theme_mode';
+  static const String _keyLockEnabled = 'settings.lock_enabled';
+  static const String _keyLockPin = 'settings.lock_pin';
+  static const String _keyFirstOpen = 'settings.first_open_at';
+
+  final SharedPreferences _prefs;
+
+  /// 抽屉用户信息（本地固定值，无账号系统）
+  static const String userName = 'langwei';
+  static const String bookName = '日常账本';
+  static const String appVersion = 'v0.5';
+
+  static Future<SettingsController> load() async =>
+      SettingsController(await SharedPreferences.getInstance());
+
+  ThemeMode get themeMode {
+    switch (_prefs.getString(_keyThemeMode)) {
+      case 'light':
+        return ThemeMode.light;
+      case 'dark':
+        return ThemeMode.dark;
+      default:
+        return ThemeMode.system;
+    }
+  }
+
+  set themeMode(ThemeMode value) {
+    final text = value == ThemeMode.light
+        ? 'light'
+        : (value == ThemeMode.dark ? 'dark' : 'system');
+    _prefs.setString(_keyThemeMode, text);
+    notifyListeners();
+  }
+
+  /// 设置页「暗黑模式」开关。
+  bool get isDarkModeOn => themeMode == ThemeMode.dark;
+
+  void toggleDarkMode(bool enabled) =>
+      themeMode = enabled ? ThemeMode.dark : ThemeMode.light;
+
+  /// 密码锁
+  bool get lockEnabled => _prefs.getBool(_keyLockEnabled) ?? false;
+
+  set lockEnabled(bool value) {
+    _prefs.setBool(_keyLockEnabled, value);
+    notifyListeners();
+  }
+
+  String? get lockPin => _prefs.getString(_keyLockPin);
+
+  Future<void> setLockPin(String pin) async {
+    await _prefs.setString(_keyLockPin, pin);
+    notifyListeners();
+  }
+
+  /// 已使用 N 天（抽屉展示「已使用1天」）。首次访问时落盘起始时间。
+  int get usedDays {
+    final first = _prefs.getInt(_keyFirstOpen);
+    if (first == null) {
+      _prefs.setInt(_keyFirstOpen, DateTime.now().millisecondsSinceEpoch);
+      return 1;
+    }
+    final start = DateTime.fromMillisecondsSinceEpoch(first);
+    final days = DateTime.now()
+            .difference(DateTime(start.year, start.month, start.day))
+            .inDays +
+        1;
+    return days < 1 ? 1 : days;
+  }
+}

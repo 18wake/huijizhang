@@ -1,0 +1,169 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:huijizhang/core/constants/categories.dart';
+import 'package:huijizhang/data/services/notification_parser.dart';
+
+/// 通知解析器纯逻辑测试：金额/方向/分类/商户/来源。
+void main() {
+  final time = DateTime(2026, 10, 16, 14, 30);
+
+  AutoRecordCandidate? parse({
+    String pkg = 'com.tencent.mm',
+    String title = '微信支付',
+    required String body,
+  }) =>
+      NotificationParser.parse(
+        packageName: pkg,
+        title: title,
+        body: body,
+        time: time,
+      );
+
+  group('金额与方向', () {
+    test('微信付款通知 → 支出 30 元', () {
+      final c = parse(body: '你已成功付款¥30.00，收款方星巴克咖啡');
+      expect(c, isNotNull);
+      expect(c!.amount, 30.0);
+      expect(c.type, TxType.expense);
+      expect(c.source, '微信支付');
+      expect(c.categoryKey, 'restaurant');
+      expect(c.merchant, '星巴克咖啡');
+      expect(c.note, '微信支付·星巴克咖啡');
+    });
+
+    test('支付宝「支付成功」→ 支出', () {
+      final c = parse(
+        pkg: 'com.eg.android.AlipayGphone',
+        title: '支付宝',
+        body: '支付成功-30.00元',
+      );
+      expect(c, isNotNull);
+      expect(c!.amount, 30.0);
+      expect(c.type, TxType.expense);
+      expect(c.source, '支付宝');
+    });
+
+    test('银行短信：尾号与余额不误判为金额', () {
+      final c = parse(
+        pkg: 'com.android.mms',
+        title: '工商银行',
+        body:
+            '您尾号1234的储蓄卡10月16日14:30支出(消费)人民币30.00元，余额123.45元',
+      );
+      expect(c, isNotNull);
+      expect(c!.amount, 30.0);
+      expect(c.type, TxType.expense);
+    });
+
+    test('余额在前时跳过余额，取实付金额', () {
+      final c = parse(body: '付款成功，余额123.45元，实付30.00元');
+      expect(c, isNotNull);
+      expect(c!.amount, 30.0);
+    });
+
+    test('不从数字中间起跳（余额123.45 不取 23.45）', () {
+      final c = parse(body: '付款成功，账户余额123.45元');
+      // 该文案唯一数字是余额 → 保守不记
+      expect(c, isNull);
+    });
+
+    test('收款通知 → 收入', () {
+      final c = parse(title: '微信支付', body: '你已成功收款30.00元');
+      expect(c, isNotNull);
+      expect(c!.type, TxType.income);
+      expect(c.amount, 30.0);
+    });
+
+    test('无金额 → null（保守不记）', () {
+      expect(parse(body: '支付成功，商户已接单'), isNull);
+    });
+
+    test('无方向关键词 → null（保守不记）', () {
+      expect(parse(body: '账单金额更新30.00元，请及时查看'), isNull);
+    });
+
+    test('空通知 → null', () {
+      expect(parse(body: ''), isNull);
+    });
+  });
+
+  group('转账类型与分类', () {
+    test('提现 → 转账 + withdraw', () {
+      final c = parse(body: '你已提现100.00元至银行卡');
+      expect(c, isNotNull);
+      expect(c!.type, TxType.transfer);
+      expect(c.categoryKey, 'withdraw');
+      expect(c.amount, 100.0);
+    });
+
+    test('还款 → 转账 + repay', () {
+      final c = parse(body: '本期信用卡还款300.00元，还款成功');
+      expect(c, isNotNull);
+      expect(c!.type, TxType.transfer);
+      expect(c.categoryKey, 'repay');
+    });
+
+    test('转账 → 转账 + transfer，商户提取对方', () {
+      final c = parse(body: '你已向张三转账30.00元');
+      expect(c, isNotNull);
+      expect(c!.type, TxType.transfer);
+      expect(c.categoryKey, 'transfer');
+      expect(c.merchant, '张三');
+    });
+
+    test('工资收入 → salary', () {
+      final c = parse(
+        pkg: 'com.eg.android.AlipayGphone',
+        title: '支付宝',
+        body: '收入(工资)人民币8000.00元',
+      );
+      expect(c, isNotNull);
+      expect(c!.type, TxType.income);
+      expect(c.categoryKey, 'salary');
+      expect(c.amount, 8000.0);
+    });
+
+    test('红包收入 → redpacket', () {
+      final c = parse(body: '你收到一个红包，金额5.00元');
+      expect(c, isNotNull);
+      expect(c!.type, TxType.income);
+      expect(c.categoryKey, 'redpacket');
+      expect(c.amount, 5.0);
+    });
+
+    test('外卖支出 → restaurant', () {
+      final c = parse(body: '你已成功付款¥25.50，收款方美团外卖');
+      expect(c!.categoryKey, 'restaurant');
+    });
+
+    test('无分类关键词 → other_expense 兜底', () {
+      final c = parse(body: '你已成功付款¥12.00，收款方某某某商贸');
+      expect(c!.categoryKey, 'other_expense');
+    });
+  });
+
+  group('来源标签', () {
+    test('已知包名映射来源', () {
+      final c = parse(
+        pkg: 'com.tencent.mobileqq',
+        title: 'QQ钱包',
+        body: '你已成功收款30.00元',
+      );
+      expect(c!.source, 'QQ钱包');
+    });
+
+    test('未知包名取标题前 8 字（去括号）', () {
+      final c = parse(
+        pkg: 'com.android.mms',
+        title: '【招商银行】',
+        body: '支出30.00元',
+      );
+      expect(c, isNotNull);
+      expect(c!.source, '招商银行');
+    });
+
+    test('时间透传为账单时间', () {
+      final c = parse(body: '你已成功付款¥30.00');
+      expect(c!.time, time);
+    });
+  });
+}

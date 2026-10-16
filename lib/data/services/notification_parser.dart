@@ -1,0 +1,239 @@
+import '../../core/constants/categories.dart';
+
+/// 自动记账候选：从一条支付类通知解析出的账单草稿。
+class AutoRecordCandidate {
+  const AutoRecordCandidate({
+    required this.amount,
+    required this.type,
+    required this.categoryKey,
+    required this.merchant,
+    required this.source,
+    required this.time,
+    required this.raw,
+  });
+
+  /// 金额（正数）。
+  final double amount;
+
+  /// 类型：TxType.expense / TxType.income / TxType.transfer。
+  final int type;
+
+  /// 分类 key（AppCategories 中的 key，如 restaurant）。
+  final String categoryKey;
+
+  /// 商户/对方名称，可能为空。
+  final String merchant;
+
+  /// 来源标签（微信支付/支付宝/银行通知…）。
+  final String source;
+
+  /// 通知时间（作为账单时间）。
+  final DateTime time;
+
+  /// 原始通知文本（title + body），供排查。
+  final String raw;
+
+  /// 账单备注：「来源·商户」。
+  String get note {
+    final parts = <String>[
+      if (source.isNotEmpty) source,
+      if (merchant.isNotEmpty) merchant,
+    ];
+    return parts.isEmpty ? '自动记账' : parts.join('·');
+  }
+}
+
+/// 支付通知解析器（纯静态逻辑，便于 flutter test 覆盖）。
+///
+/// 保守策略：金额或方向无法确定时返回 null，宁可不记不误记。
+class NotificationParser {
+  /// 来源包名 → 展示标签。
+  static const Map<String, String> sourceLabels = {
+    'com.tencent.mm': '微信支付',
+    'com.eg.android.AlipayGphone': '支付宝',
+    'com.tencent.mobileqq': 'QQ钱包',
+    'com.unionpay': '云闪付',
+  };
+
+  /// 紧邻语义关键词的金额（优先）：关键词后 12 个非数字字符内的数字。
+  /// 数字后须接单位/标点/空白/结尾，避免把「尾号1234」当金额。
+  static final RegExp _amountNearKeyword = RegExp(
+    r'(?:成功付款|付款成功|已付款|成功支付|支付成功|成功收款|收款成功|已收款|支出|收入|消费|转账|退款|充值|缴费|扣款|到账|提现|还款|付款|收款)'
+    r'[^0-9]{0,12}?[¥￥]?\s*(\d+(?:\.\d{1,2})?)(?:元|[，,。；;！!？?\s]|$)',
+  );
+
+  /// 兜底：¥30.00。
+  static final RegExp _yenAmount = RegExp(r'[¥￥]\s*(\d+(?:\.\d{1,2})?)');
+
+  /// 兜底：30.00元。
+  static final RegExp _yuanAmount = RegExp(r'(\d+(?:\.\d{1,2})?)\s*元');
+
+  /// 视为余额等干扰数字的前缀词（命中则跳过该数字）。
+  static const List<String> _amountExclusions = ['余额', '结余', '剩余', '可用'];
+
+  static const List<String> _incomeKeywords = [
+    '成功收款', '收款成功', '已收款', '收款', '收入', '到账', '存入', '转入', '退款', '红包', '收益', '利息',
+  ];
+  static const List<String> _expenseKeywords = [
+    '成功付款', '付款成功', '已付款', '成功支付', '支付成功', '支出', '消费', '转出', '扣款', '缴费', '充值', '付款',
+  ];
+  static const List<String> _transferKeywords = ['转账', '提现', '还款'];
+
+  /// 支出分类关键词（顺序即优先级，命中第一个为准）。
+  static const Map<String, List<String>> _expenseCategoryKeywords = {
+    'restaurant': ['餐', '饭', '食', '咖啡', '奶茶', '外卖', '美团', '饿了么', '肯德基', '麦当劳', '星巴克', '小吃', '餐厅', '食堂', '火锅', '烧烤', '蛋糕', '烘焙', '早餐', '午餐', '晚餐', '夜宵'],
+    'bus': ['地铁', '公交', '交通', '打车', '滴滴', '出行', '加油', '停车', '火车', '高铁', '机票', '航空', '12306', '高速', '客运'],
+    'shopping': ['商场', '超市', '淘宝', '天猫', '京东', '拼多多', '购物', '商城', '服装', '鞋', '数码', '电器', '唯品会', '亚马逊', '专卖'],
+    'game': ['电影', '游戏', '娱乐', 'KTV', '健身', '运动', '旅游', '门票', '演出', '音乐', '会员', '视频', '网吧'],
+    'home': ['房租', '水费', '电费', '燃气', '物业', '宽带', '家政', '家具', '装修', '采暖'],
+    'medical': ['医院', '药', '诊所', '体检', '口腔', '眼科', '医疗', '挂号'],
+    'education': ['书店', '学费', '培训', '课程', '教育', '图书', '文具', '考试'],
+    'phone': ['话费', '流量', '移动', '联通', '电信', '通讯'],
+    'daily': ['日用', '百货', '洗衣', '理发', '快递', '便利', '零食', '母婴', '宠物'],
+    'gift': ['红包', '份子', '礼金', '礼物', '人情'],
+  };
+
+  /// 收入分类关键词。
+  static const Map<String, List<String>> _incomeCategoryKeywords = {
+    'salary': ['工资', '薪资', '月薪', '薪酬'],
+    'bonus': ['奖金', '年终奖', '绩效', '提成'],
+    'invest': ['收益', '利息', '理财', '分红', '基金', '股票', '收益'],
+    'redpacket': ['红包'],
+    'parttime': ['兼职', '稿费', '劳务', '外快', '稿酬'],
+  };
+
+  /// 商户/对方名称提取模式。
+  static final List<RegExp> _merchantPatterns = [
+    RegExp(r'收款方[:：]?\s*([^\s,，。；;、!！?？]{2,20})'),
+    RegExp(r'商户[:：]?\s*([^\s,，。；;、!！?？]{2,20})'),
+    RegExp(r'付款给\s*([^\s,，。；;、!！?？]{2,20})'),
+    RegExp(r'给\s*([^\s,，。；;、!！?？]{2,20})\s*付款'),
+    RegExp(r'向\s*([^\s,，。；;、!！?？]{2,20})\s*(?:转账|付款)'),
+  ];
+
+  /// 解析一条通知；无法确定金额或方向时返回 null。
+  static AutoRecordCandidate? parse({
+    required String packageName,
+    required String title,
+    required String body,
+    required DateTime time,
+  }) {
+    final text = ('$title\n$body').trim();
+    if (text.isEmpty) return null;
+
+    final amount = _extractAmount(text);
+    if (amount == null || amount <= 0) return null;
+
+    final type = _detectType(text);
+    if (type == null) return null;
+
+    final categoryKey = _guessCategory(text, type);
+    final merchant = _extractMerchant(text);
+    final source = sourceLabels[packageName] ?? _fallbackSource(title);
+
+    return AutoRecordCandidate(
+      amount: amount,
+      type: type,
+      categoryKey: categoryKey,
+      merchant: merchant,
+      source: source,
+      time: time,
+      raw: text,
+    );
+  }
+
+  /// 金额提取：优先取语义关键词紧邻的数字，其次 ¥ 形式，最后「N元」形式。
+  /// 跳过「余额/结余/剩余/可用」后的数字，也不从数字中间起跳（宁可不记不误记）。
+  static double? _extractAmount(String text) {
+    final digitEdge = RegExp(r'[\d.]');
+    for (final pattern in <RegExp>[
+      _amountNearKeyword,
+      _yenAmount,
+      _yuanAmount,
+    ]) {
+      for (final m in pattern.allMatches(text)) {
+        // group(1) 在整个匹配中的偏移（前缀里无数字，indexOf 即准）。
+        final g1 = m.group(1)!;
+        final start = m.start + m.group(0)!.indexOf(g1);
+        // 不从数字中间起跳（如「余额123.45」中的 23.45）。
+        if (start > 0 && digitEdge.hasMatch(text[start - 1])) continue;
+        // 数字前紧邻「余额/结余/剩余/可用」视为干扰数字。
+        final head = text.substring(start > 6 ? start - 6 : 0, start);
+        if (_amountExclusions.any(head.contains)) continue;
+        final v = double.tryParse(m.group(1)!);
+        if (v != null && v > 0) return v;
+      }
+    }
+    return null;
+  }
+
+  /// 方向判定：比较三类关键词最早出现位置，最早者胜；都没有则无法判定。
+  static int? _detectType(String text) {
+    final incomeIdx = _earliestIndex(text, _incomeKeywords);
+    final expenseIdx = _earliestIndex(text, _expenseKeywords);
+    final transferIdx = _earliestIndex(text, _transferKeywords);
+
+    if (incomeIdx == null && expenseIdx == null && transferIdx == null) {
+      return null;
+    }
+    if (expenseIdx != null &&
+        (incomeIdx == null || expenseIdx <= incomeIdx) &&
+        (transferIdx == null || expenseIdx <= transferIdx)) {
+      return TxType.expense;
+    }
+    if (incomeIdx != null &&
+        (expenseIdx == null || incomeIdx < expenseIdx) &&
+        (transferIdx == null || incomeIdx <= transferIdx)) {
+      return TxType.income;
+    }
+    return TxType.transfer;
+  }
+
+  static int? _earliestIndex(String text, List<String> keywords) {
+    int? best;
+    for (final k in keywords) {
+      final i = text.indexOf(k);
+      if (i >= 0 && (best == null || i < best)) best = i;
+    }
+    return best;
+  }
+
+  /// 分类猜测：按关键词表顺序命中第一个。
+  static String _guessCategory(String text, int type) {
+    if (type == TxType.transfer) {
+      if (text.contains('提现')) return 'withdraw';
+      if (text.contains('还款')) return 'repay';
+      return 'transfer';
+    }
+    final table = type == TxType.income
+        ? _incomeCategoryKeywords
+        : _expenseCategoryKeywords;
+    for (final entry in table.entries) {
+      for (final kw in entry.value) {
+        if (text.contains(kw)) return entry.key;
+      }
+    }
+    return type == TxType.income ? 'other_income' : 'other_expense';
+  }
+
+  /// 商户/对方名称提取。
+  static String _extractMerchant(String text) {
+    for (final p in _merchantPatterns) {
+      final m = p.firstMatch(text);
+      if (m != null) {
+        final v = m.group(1)!.trim();
+        if (v.length >= 2) return v;
+      }
+    }
+    return '';
+  }
+
+  /// 无包名映射时的来源标签：取标题（去掉常见前后缀）。
+  static String _fallbackSource(String title) {
+    var t = title.trim();
+    for (final s in ['【', '】', '[', ']']) {
+      t = t.replaceAll(s, '');
+    }
+    return t.length > 8 ? t.substring(0, 8) : t;
+  }
+}

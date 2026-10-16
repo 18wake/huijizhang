@@ -1,0 +1,35 @@
+# Flutter / Dart
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+.metadata
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Android
+android/.gradle/
+android/local.properties
+android/.cxx/
+android/key.properties
+*.jks
+*.keystore
+android/app/src/main/res/**/ic_launcher*.png.bak
+
+# iOS
+ios/Pods/
+ios/.symlinks/
+ios/Flutter/Flutter.framework
+ios/Flutter/Flutter.podspec
+ios/Flutter/ephemeral/
+**/ios/GeneratedPluginRegistrant.*
+
+# 通用生成物
+**/GeneratedPluginRegistrant.dart
+*.log
+.DS_Store
+Thumbs.db

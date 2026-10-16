@@ -1,0 +1,708 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/constants/categories.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/utils/formatters.dart';
+import '../../data/models/periodic_bill.dart';
+import '../../data/repositories/periodic_bill_repository.dart';
+import '../../state/books_controller.dart';
+import '../../state/home_controller.dart';
+import '../common/wheel_date_picker.dart';
+import '../home/widgets/day_group_header.dart';
+
+/// ★ 分期·周期（二期）：周期账单 / 分期计划管理 + 到期账单生成器。
+class PeriodicBillsPage extends StatefulWidget {
+  const PeriodicBillsPage({super.key});
+
+  @override
+  State<PeriodicBillsPage> createState() => _PeriodicBillsPageState();
+}
+
+class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
+  late final PeriodicBillRepository _repository;
+  List<PeriodicBill> _plans = <PeriodicBill>[];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _repository = context.read<PeriodicBillRepository>();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final plans = await _repository.all();
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _plans = plans;
+      _loading = false;
+    });
+  }
+
+  Future<void> _generateDue() async {
+    final result = await _repository.generateDue();
+    await _load();
+    if (!mounted) {
+      return;
+    }
+    final message = result.isEmpty
+        ? '没有到期的计划'
+        : '已生成 ${result.count} 笔账单'
+            '${result.finished > 0 ? '，${result.finished} 个计划已结束' : ''}';
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+    // 生成的账单会影响主页 / 月度统计
+    if (mounted && result.count > 0) {
+      await _refreshHome();
+    }
+  }
+
+  Future<void> _refreshHome() async {
+    final home = context.read<HomeController>();
+    await home.refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final now = DateTime.now();
+    final active = _plans.where((p) => p.status == 1).length;
+    final due = _plans
+        .where((p) => p.status == 1 && !p.nextRunDate.isAfter(now))
+        .length;
+    final done = _plans.where((p) => p.status == 0).length;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('分期 · 周期'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: '生成到期账单',
+            icon: const Icon(Icons.sync),
+            onPressed: _generateDue,
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _showEditor(context),
+        icon: const Icon(Icons.add),
+        label: const Text('新建计划'),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : RefreshIndicator(
+              onRefresh: _load,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      _stat(isDark, '进行中', '$active'),
+                      _stat(isDark, '待生成', '$due 笔'),
+                      _stat(isDark, '已结束', '$done'),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '点击右上角 ↻ 可立即生成所有到期账单；生成的账单会进入对应账本。',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.iconForeground(isDark),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (_plans.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 60),
+                      child: Column(
+                        children: <Widget>[
+                          Icon(
+                            Icons.event_repeat,
+                            size: 48,
+                            color: Colors.grey.shade400,
+                          ),
+                          const SizedBox(height: 12),
+                          const Text(
+                            '还没有周期 / 分期计划',
+                            style: TextStyle(color: Colors.grey),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    for (final plan in _plans) _planCard(context, isDark, plan),
+                ],
+              ),
+            ),
+    );
+  }
+
+  Widget _stat(bool isDark, String label, String value) => Expanded(
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 4),
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          decoration: BoxDecoration(
+            color: cardColorOf(context),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(
+            children: <Widget>[
+              Text(
+                value,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: AppTheme.iconForeground(isDark),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
+  Widget _planCard(BuildContext context, bool isDark, PeriodicBill plan) {
+    final isExpense = plan.type == TxType.expense;
+    final amountColor = isExpense
+        ? AppTheme.expense(isDark)
+        : plan.type == TxType.income
+            ? AppTheme.income(isDark)
+            : null;
+    final finished = plan.status == 0;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: cardColorOf(context),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => _showActions(context, plan),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: iconBackgroundOf(context),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  AppCategories.iconOf(plan.categoryIcon),
+                  size: 22,
+                  color: AppTheme.iconForeground(isDark),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Flexible(
+                          child: Text(
+                            plan.name,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        if (plan.isInstallment) ...<Widget>[
+                          const SizedBox(width: 6),
+                          _badge(context, '分期 ${plan.periodLabel}'),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      finished
+                          ? '已结束 · ${plan.categoryName}'
+                          : '${freqLabel(plan.frequency, plan.intervalCount)} · '
+                              '下次 ${Fmt.ymd(plan.nextRunDate)}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.iconForeground(isDark),
+                      ),
+                    ),
+                    if (plan.isInstallment &&
+                        plan.totalPeriods != null &&
+                        plan.totalPeriods! > 0) ...<Widget>[
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: plan.paidPeriods / plan.totalPeriods!,
+                          minHeight: 5,
+                          backgroundColor: AppTheme.iconBackground(isDark),
+                          valueColor:
+                              const AlwaysStoppedAnimation(AppTheme.primary),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                Fmt.signed(plan.type, plan.amount),
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: amountColor,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _badge(BuildContext context, String text) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(
+          color: AppTheme.primary.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          text,
+          style: const TextStyle(
+            fontSize: 11,
+            color: AppTheme.primary,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      );
+
+  Future<void> _showActions(BuildContext context, PeriodicBill plan) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(Icons.add_circle_outline),
+              title: const Text('立即生成本期账单'),
+              subtitle: const Text('不等到期，马上入账一期'),
+              onTap: () => Navigator.pop(sheetContext, 'generate'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('编辑计划'),
+              onTap: () => Navigator.pop(sheetContext, 'edit'),
+            ),
+            ListTile(
+              leading: Icon(
+                plan.status == 1
+                    ? Icons.pause_circle_outline
+                    : Icons.play_circle_outline,
+              ),
+              title: Text(plan.status == 1 ? '结束计划' : '恢复计划'),
+              onTap: () => Navigator.pop(
+                sheetContext,
+                plan.status == 1 ? 'finish' : 'resume',
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.red),
+              title: const Text('删除计划', style: TextStyle(color: Colors.red)),
+              onTap: () => Navigator.pop(sheetContext, 'delete'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (action == null || !context.mounted) {
+      return;
+    }
+    switch (action) {
+      case 'generate':
+        final result = await _repository.generateNext(plan.id!);
+        await _load();
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                result.count > 0
+                    ? '已生成 1 笔账单'
+                    : '该计划已结束，无法继续生成',
+              ),
+            ),
+          );
+        }
+      case 'edit':
+        if (!context.mounted) {
+          return;
+        }
+        await _showEditor(context, editing: plan);
+      case 'finish':
+        await _repository.setStatus(plan.id!, 0);
+        await _load();
+      case 'resume':
+        await _repository.setStatus(plan.id!, 1);
+        await _load();
+      case 'delete':
+        if (!context.mounted) {
+          return;
+        }
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: Text('删除「${plan.name}」？'),
+            content: const Text('已生成的账单会保留，仅删除计划本身。'),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('取消'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('删除', style: TextStyle(color: Colors.red)),
+              ),
+            ],
+          ),
+        );
+        if (confirmed == true) {
+          await _repository.softDelete(plan.id!);
+          await _load();
+        }
+    }
+  }
+
+  Future<void> _showEditor(BuildContext context, {PeriodicBill? editing}) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _PlanEditor(
+        editing: editing,
+        onSaved: () async {
+          await _load();
+        },
+      ),
+    );
+  }
+}
+
+/// 周期文案：每天 / 每周 / 每月 / 每 2 个月 ……
+String freqLabel(String frequency, int interval) {
+  switch (frequency) {
+    case 'daily':
+      return interval > 1 ? '每 $interval 天' : '每天';
+    case 'weekly':
+      return interval > 1 ? '每 $interval 周' : '每周';
+    case 'yearly':
+      return interval > 1 ? '每 $interval 年' : '每年';
+    case 'monthly':
+    default:
+      return interval > 1 ? '每 $interval 个月' : '每月';
+  }
+}
+
+/// 新建 / 编辑计划的表单弹窗。
+class _PlanEditor extends StatefulWidget {
+  const _PlanEditor({this.editing, required this.onSaved});
+
+  final PeriodicBill? editing;
+  final Future<void> Function() onSaved;
+
+  @override
+  State<_PlanEditor> createState() => _PlanEditorState();
+}
+
+class _PlanEditorState extends State<_PlanEditor> {
+  final TextEditingController _name = TextEditingController();
+  final TextEditingController _amount = TextEditingController();
+  final TextEditingController _note = TextEditingController();
+  final TextEditingController _interval = TextEditingController(text: '1');
+  final TextEditingController _periods = TextEditingController(text: '6');
+
+  int _type = TxType.expense;
+  String _freq = 'monthly';
+  late DateTime _start;
+  late CategoryDef _category;
+  bool _isInstallment = false;
+
+  PeriodicBill? get _editing => widget.editing;
+
+  @override
+  void initState() {
+    super.initState();
+    final editing = _editing;
+    if (editing != null) {
+      _name.text = editing.name;
+      _amount.text = editing.amount.toStringAsFixed(2);
+      _note.text = editing.note ?? '';
+      _type = editing.type;
+      _freq = editing.frequency;
+      _interval.text = '${editing.intervalCount}';
+      _start = editing.startDate;
+      _isInstallment = editing.isInstallment;
+      if (editing.totalPeriods != null) {
+        _periods.text = '${editing.totalPeriods}';
+      }
+    } else {
+      _start = DateTime.now();
+    }
+    final list = AppCategories.of(_type);
+    final key = editing?.categoryIcon;
+    _category = list.firstWhere(
+      (c) => c.key == key,
+      orElse: () => list.first,
+    );
+  }
+
+  @override
+  void dispose() {
+    for (final controller in <TextEditingController>[
+      _name,
+      _amount,
+      _note,
+      _interval,
+      _periods,
+    ]) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 20,
+        right: 20,
+        top: 16,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              _editing == null ? '新建计划' : '编辑计划',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _name,
+              maxLength: 20,
+              decoration: const InputDecoration(
+                labelText: '名称',
+                hintText: '如「房租」「花呗分期」',
+                counterText: '',
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: TextField(
+                    controller: _amount,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: '每期金额'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: DropdownButtonFormField<int>(
+                    initialValue: _type == TxType.income ? 1 : 0,
+                    decoration: const InputDecoration(labelText: '类型'),
+                    items: const <DropdownMenuItem<int>>[
+                      DropdownMenuItem(value: 0, child: Text('支出')),
+                      DropdownMenuItem(value: 1, child: Text('收入')),
+                    ],
+                    onChanged: (value) {
+                      if (value == null) {
+                        return;
+                      }
+                      setState(() {
+                        _type = value;
+                        final list = AppCategories.of(_type);
+                        _category = list.first;
+                      });
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<CategoryDef>(
+              initialValue: _category,
+              decoration: const InputDecoration(labelText: '分类'),
+              items: [
+                for (final cat in AppCategories.of(_type))
+                  DropdownMenuItem(
+                    value: cat,
+                    child: Row(
+                      children: <Widget>[
+                        Icon(cat.icon, size: 18),
+                        const SizedBox(width: 8),
+                        Text(cat.name),
+                      ],
+                    ),
+                  ),
+              ],
+              onChanged: (value) {
+                if (value != null) {
+                  setState(() => _category = value);
+                }
+              },
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _freq,
+                    decoration: const InputDecoration(labelText: '周期'),
+                    items: const <DropdownMenuItem<String>>[
+                      DropdownMenuItem(value: 'daily', child: Text('每天')),
+                      DropdownMenuItem(value: 'weekly', child: Text('每周')),
+                      DropdownMenuItem(value: 'monthly', child: Text('每月')),
+                      DropdownMenuItem(value: 'yearly', child: Text('每年')),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) {
+                        setState(() => _freq = value);
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextField(
+                    controller: _interval,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: '间隔',
+                      hintText: '每 1 期执行一次',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('开始日期'),
+              subtitle: Text(Fmt.ymd(_start)),
+              trailing: const Icon(Icons.calendar_today_outlined, size: 18),
+              onTap: () async {
+                await showWheelDatePicker(
+                  context: context,
+                  initial: _start,
+                  onPicked: (date) => setState(() => _start = date),
+                );
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('分期付款'),
+              subtitle: const Text('开启后按期数还完自动结束'),
+              value: _isInstallment,
+              onChanged: (value) => setState(() => _isInstallment = value),
+            ),
+            if (_isInstallment)
+              TextField(
+                controller: _periods,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: '总期数'),
+              ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _note,
+              maxLength: 30,
+              decoration: const InputDecoration(
+                labelText: '备注（可选）',
+                counterText: '',
+              ),
+            ),
+            const SizedBox(height: 18),
+            FilledButton(
+              onPressed: _save,
+              child: const Text('保存计划'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _save() async {
+    final name = _name.text.trim();
+    final amount = double.tryParse(_amount.text.trim()) ?? 0;
+    final interval = int.tryParse(_interval.text.trim()) ?? 1;
+    final periods = int.tryParse(_periods.text.trim()) ?? 0;
+    if (name.isEmpty || amount <= 0 || interval < 1) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请填写名称、金额（大于 0）与合法的间隔')),
+      );
+      return;
+    }
+    if (_isInstallment && periods < 1) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('分期总期数至少为 1')));
+      return;
+    }
+    final editing = _editing;
+    final bill = PeriodicBill(
+      id: editing?.id,
+      name: name,
+      amount: amount,
+      type: _type,
+      categoryIcon: _category.key,
+      categoryName: _category.name,
+      note: _note.text.trim().isEmpty ? null : _note.text.trim(),
+      accountBookId: editing?.accountBookId ??
+          context.read<BooksController>().currentBookId ??
+          1,
+      frequency: _freq,
+      intervalCount: interval,
+      startDate: _start,
+      endDate: editing?.endDate,
+      // 新计划从开始日开始执行；已存在的计划保持已顺延的下次日期
+      nextRunDate: editing?.nextRunDate ?? _start,
+      autoPost: true,
+      isInstallment: _isInstallment,
+      totalPeriods: _isInstallment ? periods : null,
+      paidPeriods: editing?.paidPeriods ?? 0,
+      status: editing?.status ?? 1,
+    );
+    final repository = context.read<PeriodicBillRepository>();
+    if (editing == null) {
+      await repository.insert(bill);
+    } else {
+      await repository.update(bill);
+    }
+    await widget.onSaved();
+    if (mounted) {
+      Navigator.pop(context);
+    }
+  }
+}

@@ -1,0 +1,550 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/constants/categories.dart';
+import '../../core/theme/app_theme.dart';
+import '../../data/models/transaction.dart';
+import '../../data/repositories/account_book_repository.dart';
+import '../../state/custom_categories.dart';
+import '../../state/home_controller.dart';
+
+/// 快速记账弹窗：「分类网格 + 数字键盘」，弹窗内完成记一笔 / 编辑，
+/// 不跳转新页面，提升记账效率。
+Future<void> showQuickEntrySheet(BuildContext context, {Transaction? editing}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => QuickEntrySheet(editing: editing),
+  );
+}
+
+class QuickEntrySheet extends StatefulWidget {
+  const QuickEntrySheet({super.key, this.editing});
+
+  /// 非空表示编辑模式
+  final Transaction? editing;
+
+  @override
+  State<QuickEntrySheet> createState() => _QuickEntrySheetState();
+}
+
+class _QuickEntrySheetState extends State<QuickEntrySheet> {
+  late int _type = widget.editing?.type ?? TxType.expense;
+  late CategoryDef _category = _resolveInitialCategory();
+
+  /// 编辑模式回填原分类（含用户自定义分类）；新增模式默认「餐饮」。
+  CategoryDef _resolveInitialCategory() {
+    final editing = widget.editing;
+    if (editing == null) {
+      return AppCategories.expense.first;
+    }
+    final found = AppCategories.find(
+      editing.categoryIcon,
+      editing.categoryName,
+    );
+    return found ??
+        CategoryDef(
+          editing.categoryIcon,
+          editing.categoryName,
+          AppCategories.iconOf(editing.categoryIcon),
+          editing.type,
+        );
+  }
+
+  final TextEditingController _noteController = TextEditingController();
+  String _amount = '';
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final editing = widget.editing;
+    if (editing != null) {
+      _noteController.text = editing.note ?? '';
+      _amount = editing.amount.toStringAsFixed(2);
+    }
+  }
+
+  @override
+  void dispose() {
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    return Padding(
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: Container(
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF171C24) : Colors.white,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: isDark ? Colors.white24 : const Color(0xFFE6EAF0),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              _header(context),
+              const SizedBox(height: 12),
+              _amountDisplay(context),
+              const SizedBox(height: 12),
+              _noteField(context),
+              const SizedBox(height: 12),
+              _categoryGrid(context),
+              const SizedBox(height: 12),
+              _keypad(context),
+              const SizedBox(height: 12),
+              _saveButton(context),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ------------------------------------------------------- 头部：类型切换
+  Widget _header(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      children: <Widget>[
+        for (var index = 0; index < TxType.labels.length; index++) ...<Widget>[
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(20),
+              onTap: () => setState(() {
+                _type = index;
+                _category = AppCategories.of(index).first;
+              }),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                decoration: BoxDecoration(
+                  color: _type == index
+                      ? scheme.primaryContainer
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: _type == index
+                        ? scheme.primary
+                        : (isDark ? Colors.white24 : const Color(0xFFE6EAF0)),
+                  ),
+                ),
+                child: Text(
+                  TxType.labels[index],
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight:
+                        _type == index ? FontWeight.w600 : FontWeight.w400,
+                    color: _type == index
+                        ? scheme.primary
+                        : (isDark ? Colors.white54 : const Color(0xFF98A2B3)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+        const Spacer(),
+        IconButton(
+          onPressed: () => Navigator.of(context).pop(),
+          icon: const Icon(Icons.close, size: 20),
+          tooltip: '关闭',
+        ),
+      ],
+    );
+  }
+
+  // ------------------------------------------------------- 金额显示
+  Widget _amountDisplay(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0x0DFFFFFF) : const Color(0xFFF4F6F9),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: <Widget>[
+          Text(
+            '¥',
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w600,
+              color: scheme.primary,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _amount.isEmpty ? '0.00' : _amount,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 30,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.5,
+                color: _amount.isEmpty
+                    ? (isDark ? Colors.white24 : const Color(0xFFC3CAD5))
+                    : (isDark ? Colors.white : const Color(0xFF1F2733)),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ------------------------------------------------------- 备注
+  Widget _noteField(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return TextField(
+      controller: _noteController,
+      maxLength: 40,
+      decoration: InputDecoration(
+        counterText: '',
+        hintText: '写点备注（可选）',
+        hintStyle: TextStyle(
+          color: isDark ? Colors.white38 : const Color(0xFFB6BEC9),
+        ),
+        prefixIcon: Icon(
+          Icons.edit_outlined,
+          size: 20,
+          color: isDark ? Colors.white38 : const Color(0xFFB6BEC9),
+        ),
+        filled: true,
+        fillColor:
+            isDark ? const Color(0x0DFFFFFF) : const Color(0xFFF4F6F9),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      ),
+    );
+  }
+
+  // ------------------------------------------------------- 分类网格
+  Widget _categoryGrid(BuildContext context) {
+    final custom = context.watch<CustomCategories>().of(_type);
+    return GridView.count(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      crossAxisCount: 5,
+      mainAxisSpacing: 6,
+      crossAxisSpacing: 6,
+      childAspectRatio: 0.86,
+      children: <Widget>[
+        for (final def in <CategoryDef>[
+          ...AppCategories.of(_type),
+          ...custom,
+        ])
+          _categoryTile(context, def),
+        _addCustomTile(context),
+      ],
+    );
+  }
+
+  /// 单个分类格子（内置分类 + 用户自定义分类通用）。
+  Widget _categoryTile(BuildContext context, CategoryDef def) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final scheme = Theme.of(context).colorScheme;
+    final selected = _category.key == def.key;
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () => setState(() => _category = def),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: <Widget>[
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: selected
+                  ? scheme.primary
+                  : (isDark ? const Color(0x0FFFFFFF) : const Color(0xFFF0F2F5)),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(
+              def.icon,
+              size: 21,
+              color: selected ? Colors.white : AppTheme.iconForeground(isDark),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            def.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11,
+              color: selected
+                  ? scheme.primary
+                  : (isDark ? Colors.white70 : const Color(0xFF5B6472)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 「自定义」格子：点击弹窗输入分类名，本地保存后立即可选。
+  Widget _addCustomTile(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () => _addCustomCategory(context),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: <Widget>[
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: isDark ? Colors.white24 : const Color(0xFFD3D9E2),
+              ),
+            ),
+            child: Icon(
+              Icons.add,
+              size: 21,
+              color: isDark ? Colors.white54 : const Color(0xFF8A94A6),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '自定义',
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: 11,
+              color: scheme.primary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _addCustomCategory(BuildContext context) async {
+    final nameController = TextEditingController();
+    final store = context.read<CustomCategories>();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('添加自定义分类'),
+        content: TextField(
+          controller: nameController,
+          autofocus: true,
+          maxLength: 6,
+          decoration: const InputDecoration(
+            counterText: '',
+            hintText: '例如：打车、健身、宠物',
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () {
+              final text = nameController.text.trim();
+              if (text.isNotEmpty) {
+                Navigator.of(dialogContext).pop(text);
+              }
+            },
+            child: const Text('添加'),
+          ),
+        ],
+      ),
+    );
+    if (name == null || !mounted) {
+      return;
+    }
+    // 保存到本机并立即选中
+    await store.add(_type, name);
+    if (!mounted) {
+      return;
+    }
+    setState(() => _category = CustomCategories.customDef(_type, name));
+    nameController.dispose();
+  }
+
+  // ------------------------------------------------------- 数字键盘
+  Widget _keypad(BuildContext context) {
+    const rows = <List<String>>[
+      <String>['1', '2', '3'],
+      <String>['4', '5', '6'],
+      <String>['7', '8', '9'],
+      <String>['.', '0', '⌫'],
+    ];
+    return Column(
+      children: <Widget>[
+        for (final row in rows)
+          Row(
+            children: <Widget>[
+              for (final key in row) Expanded(child: _key(context, key)),
+            ],
+          ),
+      ],
+    );
+  }
+
+  Widget _key(BuildContext context, String label) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () => _onKey(label),
+      child: Container(
+        height: 52,
+        margin: const EdgeInsets.all(4),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: isDark
+              ? const Color(0x0DFFFFFF)
+              : const Color(0xFFF4F6F9),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: label == '⌫'
+            ? Icon(
+                Icons.backspace_outlined,
+                size: 22,
+                color: isDark ? Colors.white70 : const Color(0xFF5B6472),
+              )
+            : Text(
+                label,
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w500,
+                  color: isDark ? Colors.white : const Color(0xFF1F2733),
+                ),
+              ),
+      ),
+    );
+  }
+
+  void _onKey(String key) {
+    setState(() {
+      if (key == '⌫') {
+        if (_amount.isNotEmpty) {
+          _amount = _amount.substring(0, _amount.length - 1);
+        }
+        return;
+      }
+      if (key == '.') {
+        if (_amount.contains('.')) {
+          return;
+        }
+        _amount = _amount.isEmpty ? '0.' : '$_amount.';
+        return;
+      }
+      final dot = _amount.indexOf('.');
+      if (dot >= 0 && _amount.length - dot > 2) {
+        return; // 最多两位小数
+      }
+      if (_amount.length >= 9) {
+        return; // 金额长度上限
+      }
+      if (_amount == '0') {
+        _amount = key;
+        return;
+      }
+      _amount += key;
+    });
+  }
+
+  // ------------------------------------------------------- 保存
+  Widget _saveButton(BuildContext context) {
+    return SizedBox(
+      width: double.infinity,
+      height: 50,
+      child: FilledButton(
+        onPressed: _saving ? null : _save,
+        child: _saving
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              )
+            : Text(widget.editing == null ? '记一笔' : '保存修改'),
+      ),
+    );
+  }
+
+  Future<void> _save() async {
+    if (_saving) {
+      return;
+    }
+    final amount = double.tryParse(_amount.isEmpty ? '0' : _amount) ?? 0;
+    if (amount <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请输入金额后再保存')),
+      );
+      return;
+    }
+    setState(() => _saving = true);
+
+    final editing = widget.editing;
+    final note = _noteController.text.trim();
+
+    // 本地写入前先解析当前账本（多账本就绪；编辑时沿用原账本）
+    final books = context.read<AccountBookRepository>();
+    final controller = context.read<HomeController>();
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final int bookId;
+    if (editing != null) {
+      bookId = editing.accountBookId;
+    } else {
+      bookId = (await books.current())?.id ?? 1;
+    }
+
+    final tx = Transaction(
+      id: editing?.id,
+      amount: amount,
+      type: _type,
+      categoryIcon: _category.key,
+      categoryName: _category.name,
+      note: note.isEmpty ? null : note,
+      billTime: editing?.billTime ?? DateTime.now(),
+      accountBookId: bookId,
+      reimburseStatus: editing?.reimburseStatus ?? 0,
+      isInstallment: editing?.isInstallment ?? false,
+      periodicBillId: editing?.periodicBillId,
+      installmentNo: editing?.installmentNo,
+    );
+
+    // 本地事务写入 → 列表与月度汇总一起刷新
+    await controller.saveTransaction(tx, editing: editing);
+    messenger.showSnackBar(
+      SnackBar(content: Text(widget.editing == null ? '已记一笔' : '已保存修改')),
+    );
+    navigator.pop();
+  }
+}

@@ -1,0 +1,39 @@
+name: huijizhang
+description: "汇记账——本地优先的个人记账 App。数据仅存本机，暂不提供账号云同步。"
+publish_to: "none"
+version: 0.5.0+50
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+  flutter: ">=3.10.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # 状态管理（轻量、官方生态）
+  provider: ^6.1.2
+
+  # 本地数据库（SQLite），全部数据仅存本机
+  sqflite: ^2.3.3
+  path: ^1.9.0
+  path_provider: ^2.1.4
+
+  # 本地设置（暗黑模式、密码锁开关等）
+  shared_preferences: ^2.3.2
+  table_calendar: ^3.3.0
+  intl: ^0.20.3
+  lunar: ^1.7.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+  sqflite_common_ffi: ^2.4.4
+
+flutter:
+  uses-material-design: true
+
+  # 建表语句作为唯一数据源，随包发布、随包升级
+  assets:
+    - assets/db/schema.sql

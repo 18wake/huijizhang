@@ -1,0 +1,218 @@
+# 汇记账（HuiJiZhang）
+
+> 完全离线、纯本地运行的个人记账 App。
+> **没有云端服务、没有服务器接口、没有账号登录**，所有数据只存在你自己的手机里。
+
+---
+
+## 一、这个仓库交付了什么
+
+| 交付物 | 位置 | 说明 |
+| --- | --- | --- |
+| 整体架构设计 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 分层架构、数据流、目录结构、模块规划、性能/隐私设计 |
+| 核心数据模型 + 建表代码 | [docs/DATA_MODEL.md](docs/DATA_MODEL.md)、[assets/db/schema.sql](assets/db/schema.sql) | Transaction / AccountBook / PeriodicBill / SavingsPlan 四张表，含索引、外键、事务用法 |
+| 本地数据层实现 | [lib/data/](lib/data) | `DatabaseHelper`（建表/升级/事务）、4 个模型、`TransactionRepository` 等仓储 |
+| 主页账单列表 UI + 业务逻辑 | [lib/ui/home/](lib/ui/home)、[lib/state/home_controller.dart](lib/state/home_controller.dart) | 月度过滤、按日倒序分组、日小计/月汇总、空状态插画、FAB |
+| 快速记账弹窗 | [lib/ui/quick_entry/quick_entry_sheet.dart](lib/ui/quick_entry/quick_entry_sheet.dart) | 数字键盘 + 分类网格，弹窗内完成记账，不跳页面 |
+| 抽屉 / 设置 | [lib/ui/drawer/](lib/ui/drawer)、[lib/ui/settings/settings_page.dart](lib/ui/settings/settings_page.dart) | 钱迹风格侧边栏、暗黑模式、密码锁、CSV 备份、清空数据 |
+
+## 二、快速开始
+
+本仓库提供的是 **完整的 `lib/` 源码 + 资源 + 文档**，用 Flutter 官方脚手架生成平台壳后即可运行：
+
+```bash
+# 1. 生成 Android / iOS 平台壳（在仓库同级目录执行）
+flutter create qianji_local --platforms android,ios --org com.huijizhang
+
+# 2. 用本仓库内容覆盖 pubspec.yaml / lib / assets / docs
+# 3. 拉取依赖
+flutter pub get
+
+# 4. 运行（真机或模拟器）
+flutter run
+```
+
+- 依赖：`provider`、`sqflite`、`path`、`path_provider`、`shared_preferences`。
+  **注意 `pubspec.yaml` 里没有任何网络库（http / dio / web_socket）**，这是刻意的。
+- 数据库文件：`getApplicationDocumentsDirectory()/qianji_local.db`，随 App 卸载而删除。
+- 建表语句唯一来源：`assets/db/schema.sql`，App 首次启动时由 `DatabaseHelper` 执行。
+
+> 提示：`flutter run` 调试模式依赖 IDE 与设备的调试通道，Android `AndroidManifest.xml` 中
+> 调试期保留 `INTERNET` 权限即可；**发布包请移除该权限**（见 ARCHITECTURE.md「隐私与安全」），
+> 以保证 App 在系统层也无法联网。
+
+## 三、功能总览
+
+**核心（本次已实现 UI 与业务逻辑）**
+
+- ✅ 主页：顶部栏（汉堡菜单 / 月份选择器 / 日历 / 统计 / 扫码占位）
+- ✅ 月度汇总头：当月总支出、总收入大字展示
+- ✅ 账单流水：按日期**倒序**分组（今天 / 昨天 / 10 月 14 日），每天标题右侧显示当日支出/收入小计
+- ✅ 空状态：北极熊坐在冰块上钓鱼的手绘风插画（纯 `CustomPainter`，零图片资源）
+- ✅ 底部大号蓝色 FAB → 快速记账弹窗（支出/收入/转账 + 分类网格 + 数字键盘 + 备注）
+- ✅ 分类支持**自定义**：分类网格末尾「自定义」可添加自己的分类名（本地保存）
+- ✅ 金额配色：支出 `-¥` **绿色**、收入 `+¥` **红色**（按产品要求）
+- ✅ 点击账单 → 详情弹窗（编辑 / 删除 / 标记可报销 / 标记已报销）
+- ✅ 顶部月份 → 滚轮日期选择器，切换后列表与统计即时刷新
+- ✅ **日历账本**（右上角日历图标进入）：白色圆角日历卡片 + 农历/节气 + 当日结余联动（绿+/红-）+ 收&支/结余/收入/支出统计面板 + 记账/「今」双悬浮按钮
+- ✅ 侧边栏：应用标题 + 七项菜单（本地版不做账号体系，头像 / 用户名 / VIP 等已移除）
+- ✅ 设置：暗黑模式、密码锁、导出 CSV 备份、清除本地数据
+
+**二期（本次已实现 UI 与业务逻辑，接入侧边栏菜单）**
+
+- ✅ **我的账本**（多账本）：账本卡片列表、新建 / 重命名 / 归档 / 删除、点击切换当前账本
+  （「当前账本」= 默认账本，记一笔、主页过滤、抽屉显示三处永远一致；删除当前账本自动回落到剩余账本）
+- ✅ **搜索账单**：关键词防抖搜索 + 类型（全部/支出/收入/转账）+ 时间（全部/本月/近三月/今年）筛选，
+  汇总行「共 N 笔 · 支出 ¥X · 收入 ¥Y」，结果按日分组展示
+- ✅ **报销管理**：可报销 / 已报销账单清单，全部 / 待报销 / 已报销三档筛选 + 金额汇总卡
+- ✅ **分期 · 周期**：周期计划管理（每天/每周/每月/每年 + 间隔 + 锚点日 + 截止日期 + 分期），
+  **到期生成器**在 App 启动时本地校验 `next_run_date` 批量落库（单计划一次最多补 24 期，
+  账单写入与顺延在同一事务里完成），支持手动立即生成本期、编辑 / 结束 / 恢复 / 删除
+- ✅ **存钱计划**：进度条 + 已存/目标/还差展示，存一笔累计入账（存满自动标记达成），
+  灵活存钱 / 固定月存两种计划类型，编辑 / 终止 / 恢复 / 删除
+
+**通知自动记账（本次新增，Android）**
+
+- ✅ **通知监听自动记账**：`NotificationListenerService` 捕获支付类通知（微信 / 支付宝 / QQ钱包 / 云闪付
+  及含金额+支付关键词的银行短信等）→ 暂存本地队列 → 解析金额 / 收支方向 / 分类 / 商户 → 自动落库为账单
+  （App 启动时与设置页「立即同步」都会解析入账；无法确定金额或方向的宁可不记不误记）
+- ✅ **设置页「自动记账」段**：总开关（关闭即丢弃暂存通知）、通知读取权限状态 + 「去授权」跳转系统设置、
+  手动「立即同步」（显示上次同步时间与新增笔数）
+- ✅ 解析规则全部在 Dart 端（`NotificationParser`），微信付款 / 支付宝支付成功 / 银行短信 /
+  转账 / 提现 / 还款 / 工资 / 红包等场景均有测试覆盖；金额识别自动跳过「余额 / 结余 / 剩余 / 可用」干扰数字
+- ✅ 包名与版本：Android `com.huijizhang.huiwanji`（versionName 0.5，versionCode 50），
+  iOS `com.huijizhang.huiwanji`，应用名「汇记账」
+
+## 四、目录结构
+
+```
+qianji_local/
+├── pubspec.yaml
+├── assets/db/schema.sql          # 核心建表代码（唯一数据源）
+├── docs/
+│   ├── ARCHITECTURE.md           # 整体架构设计
+│   └── DATA_MODEL.md             # 数据模型详解
+└── lib/
+    ├── main.dart                 # 启动：初始化本地库 → runApp
+    ├── app.dart                  # Provider 装配 + 主题切换
+    ├── core/
+    │   ├── constants/categories.dart   # 分类（图标 key / 名称 / 类型）
+    │   ├── theme/app_theme.dart        # 明暗两套主题
+    │   └── utils/formatters.dart       # 金额 / 日期 / 日期分组文案
+    ├── data/
+    │   ├── db/database_helper.dart     # 建表、升级、事务、清库
+    │   ├── models/                     # transaction / account_book / periodic_bill / savings_plan
+    │   ├── repositories/               # 事务化读写 + 月度查询 + 搜索 + 统计
+    │   └── services/
+    │       ├── backup_service.dart     # 本地 CSV 导出
+    │       ├── notification_parser.dart# ★ 支付通知解析（金额/方向/分类/商户）
+    │       └── auto_record_service.dart# ★ 自动记账桥接（通知队列 → 解析 → 落库）
+    ├── state/
+    │   ├── home_controller.dart        # ★ 主页业务逻辑（分组/汇总/排序/账本过滤）
+    │   ├── books_controller.dart       # ★ 账本切换（当前账本 = 默认账本）
+    │   ├── auto_record_controller.dart # ★ 自动记账开关 / 授权状态 / 手动同步
+    │   └── settings_controller.dart    # 暗黑模式、密码锁
+    └── ui/
+        ├── home/                       # ★ 主页：顶部栏 / 汇总 / 流水列表 / 空状态
+        ├── quick_entry/                # ★ 记一笔弹窗（数字键盘 + 分类网格）
+        ├── transaction/                # 账单详情、统计弹窗
+        ├── books/                      # ★ 我的账本（多账本管理）
+        ├── search/                     # ★ 搜索账单
+        ├── reimburse/                  # ★ 报销管理
+        ├── periodic/                   # ★ 分期 · 周期（到期生成器）
+        ├── savings/                    # ★ 存钱计划
+        ├── drawer/                     # 侧边栏菜单（无账号信息）
+        ├── settings/                   # 设置·关于
+        └── common/                     # 占位页等通用组件
+```
+
+## 五、如何运行与测试
+
+### 5.1 环境准备（Windows）
+
+> **本机已自动完成**：Flutter 3.47.7（stable / Dart 3.13.5）安装于 `D:\flutter`，
+> `D:\flutter\bin` 已加入用户 PATH，国内镜像已写入用户环境变量
+> （`PUB_HOSTED_URL=https://pub.flutter-io.cn`、
+> `FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn`）。
+> **新开一个终端**即可直接使用 `flutter` 命令。
+
+```powershell
+# 自检（可选）
+flutter doctor
+```
+
+> 跑 **Android 真机**还需要：手机开启「开发者选项 + USB 调试」，或安装 Android Studio
+> （含 Android SDK + 模拟器）。只跑 **单元/集成测试**不需要任何设备。
+
+### 5.2 运行 App
+
+本仓库已含 `android/`、`ios/` 平台壳（Android 包名 `com.huijizhang.huiwanji`，versionName 0.5 / versionCode 50；iOS Bundle ID `com.huijizhang.huiwanji`），直接运行：
+
+```powershell
+cd <本仓库>\qianji_local
+flutter pub get
+
+# 连接真机或启动模拟器后
+flutter run
+```
+
+若要重新生成平台壳：`flutter create . --platforms android,ios --org com.huijizhang`。
+
+**打包安装到手机（release，无需签名配置）**：
+
+```powershell
+flutter build apk --release                # 通用包（含 arm64/arm32/x86_64，约 50MB）
+flutter build apk --release --split-per-abi  # 按 CPU 分包（每包约 14~18MB，装对应即可）
+```
+
+产物在 `build\app\outputs\flutter-apk\`（`--split-per-abi` 时）或 `build\app\outputs\apk\release\`（通用包）；
+首次安装需在手机上允许「安装未知来源应用」。
+
+### 5.3 自动化测试（不需要设备）
+
+```powershell
+flutter analyze     # 静态检查 → 期望输出 "No issues found!"
+flutter test        # 53 个测试：13 逻辑 + 16 数据库集成（真实 SQLite）+ 24 自动记账（19 解析 + 5 落库）
+```
+
+- `test/logic_test.dart`：金额/日期格式化、主页按日倒序分组与小计、周期顺延、
+  存钱进度、模型往返、分类映射。
+- `test/db_test.dart`（基于 `sqflite_common_ffi` 内存库）：`schema.sql` 建表 + 默认账本初始化、
+  月度半开区间查询与倒序、软删除语义、报销打标持久化、搜索过滤、外键约束。
+- `test/phase2_db_test.dart`（每用例独立内存库）：周期账单到期生成器（逐期生成顺延 /
+  分期还清自动结束 / 截止日期截断 / 24 期补账上限 / 手动生成单期）、存钱累计与自动达成、
+  账本管理（新建 / 切换 / 重命名 / 删除回落）、报销状态搜索、默认账本唯一性。
+
+### 5.4 手工验收清单（对照需求逐条点一遍）
+
+| # | 操作 | 预期结果 |
+| --- | --- | --- |
+| 1 | 打开 App | 直接进入主页：顶部栏 + 月度汇总 + 当月流水（或空状态），无任何登录/联网提示 |
+| 2 | 无数据时 | 浅蓝灰底「北极熊坐冰块钓鱼」插画 +「本月还没有账单哦」+ 切换月份说明文案 |
+| 3 | 点 FAB「+」 | 弹出记账弹窗：支出/收入/转账切换、分类网格、数字键盘、备注框，不跳页 |
+| 4 | 输金额 30 → 选「餐饮」→「记一笔」 | 弹窗关闭，列表出现该笔，日分组头与月度汇总同步更新 |
+| 5 | 再记一笔收入 100 | 金额显示 `+¥100.00` **红色**；支出显示 `-¥xx` **绿色** |
+| 6 | 列表顺序 | 按日期倒序（今天 → 昨天 → 10月14日），每天标题右侧显示当日 `支/收` 小计 |
+| 7 | 点月份 `2026-10` | 弹出**年/月/日 三列滚轮**日期选择器（平面化滚轮，上下滑动字体不变形，边缘渐变淡出；「今天 / 确定」按钮）；确认后切换到所选月份，按钮仍显示年月 |
+| 8 | 点右上角日历图标 | 进入**日历账本页**：自定义星期栏（一~日）、日期下显示农历/节气、有账单的日期显示日总结余（+红 / -绿）、选中日期浅蓝高亮；下方「收&支/收入/支出」Tab 过滤当日账单（「收&支」额外显示月度小字与日期下的日总结余）；底部蓝色「+」记账、白色「今」回今天 |
+| 9 | 点一条账单 | 详情弹窗：编辑 / 删除（二次确认）/ 可报销→已报销→取消报销 循环打标 |
+| 10 | 编辑账单 | 复用记账弹窗并回填原值，保存后列表刷新 |
+| 11 | 汉堡菜单 | 抽屉：应用标题 + 七项菜单（本地版无账号信息） |
+| 12 | 设置·关于 | 暗黑模式即时生效；密码锁可设 4 位密码；导出 CSV 生成到文档目录；清除数据后列表清空并保留「日常账本」 |
+| 13 | 抽屉「我的账本」 | 账本卡片列表（当前账本绿标「使用中」）；新建 / 重命名 / 归档 / 删除；点其他账本卡片切换，主页流水随账本过滤 |
+| 14 | 抽屉「搜索账单」 | 输入关键词（350ms 防抖）+ 类型/时间筛选；汇总行「共 N 笔 · 支出 · 收入」；点结果进详情弹窗 |
+| 15 | 抽屉「报销管理」 | 顶部三档筛选（全部/待报销/已报销）+ 两汇总卡；账单详情里打「可报销」标后出现在此 |
+| 16 | 抽屉「分期·周期」 | 新建周期计划（如每月房租）；顶部「同步」或 App 重启后到期自动生成账单；点卡片可立即生成本期/编辑/结束/删除 |
+| 17 | 抽屉「存钱计划」 | 新建计划（灵活/固定月存）→ 存一笔 → 进度条增长，存满自动「已达成 🎉」 |
+| 18 | 设置 → 自动记账 →「去授权」 | 跳系统「通知读取权限」页，开启「汇记账自动记账」返回后状态变「已授权」 |
+| 19 | 授权后用微信/支付宝付款 | 收到支付通知后打开（或切回）App，账单自动出现（金额/收支/分类/商户·来源备注）；设置页「立即同步」可手动补记，显示新增笔数 |
+| 20 | 关闭「通知自动记账」开关 | 之后收到的支付通知不再入账，暂存通知被丢弃 |
+
+### 5.5 常见问题
+
+- **`flutter pub get` 慢/失败**：确认两个镜像环境变量已写入并**重开终端**再试。
+- **`flutter run` 找不到设备**：`flutter devices` 查看；Android 需开 USB 调试并允许调试授权。
+- **只想在 Windows 电脑上跑界面**：sqflite 官方支持 Android/iOS/macOS；Windows 桌面需额外加
+  `sqflite_common_ffi`（+ `sqlite3_flutter_libs`）并在 `DatabaseHelper` 切换到 ffi 工厂，
+  `flutter run -d windows` 即可；改动约 10 行，见 ARCHITECTURE.md。
+
