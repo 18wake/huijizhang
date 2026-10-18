@@ -1,16 +1,35 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../data/db/database_helper.dart';
 import '../../data/repositories/transaction_repository.dart';
+import '../../data/services/auto_record_service.dart';
 import '../../data/services/backup_service.dart';
 import '../../state/auto_record_controller.dart';
 import '../../state/home_controller.dart';
 import '../../state/settings_controller.dart';
 
 /// 设置·关于：暗黑模式、密码锁、本地数据备份（导出 CSV）、清除本地数据。
-class SettingsPage extends StatelessWidget {
+class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  @override
+  void initState() {
+    super.initState();
+    // 进入设置页立即刷新自动记账状态（授权 / 服务连接 / 悬浮窗），
+    // 避免显示过期状态导致「修复按钮不出现」（0.5.2）。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        context.read<AutoRecordController>().refreshListenerStatus();
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -60,14 +79,45 @@ class SettingsPage extends StatelessWidget {
                   ),
                   title: const Text('通知读取权限'),
                   subtitle: Text(
-                    auto.listenerEnabled
-                        ? '已授权，支付通知将自动解析入账'
-                        : '未授权 · 需在系统设置中开启「汇记账自动记账」',
+                    switch ((auto.listenerEnabled, auto.serviceConnected)) {
+                      (false, _) =>
+                        '未授权 · 需在系统设置中开启「汇记账自动记账」',
+                      (true, true) => '已授权 · 服务运行中，支付通知将自动解析入账',
+                      (true, false) =>
+                        '已授权 · 服务未连接（升级后可能失联），点「修复」重新连接',
+                    },
                   ),
                   trailing: auto.listenerEnabled
-                      ? null
+                      ? (auto.serviceConnected
+                          ? null
+                          : TextButton(
+                              onPressed: () => _repairService(context, auto),
+                              child: const Text('修复'),
+                            ))
                       : TextButton(
                           onPressed: () => _openListenerSettings(context, auto),
+                          child: const Text('去授权'),
+                        ),
+                ),
+                ListTile(
+                  leading: Icon(
+                    auto.overlayEnabled
+                        ? Icons.picture_in_picture_alt_outlined
+                        : Icons.picture_in_picture_outlined,
+                    color: auto.overlayEnabled
+                        ? Theme.of(context).colorScheme.primary
+                        : scheme.error,
+                  ),
+                  title: const Text('悬浮窗权限'),
+                  subtitle: Text(
+                    auto.overlayEnabled
+                        ? '已授权，支付时弹窗选择消费用途 / 重复确认'
+                        : '未授权 · 弹窗选分类与重复提醒不可用',
+                  ),
+                  trailing: auto.overlayEnabled
+                      ? null
+                      : TextButton(
+                          onPressed: () => _openOverlaySettings(context, auto),
                           child: const Text('去授权'),
                         ),
                 ),
@@ -87,6 +137,20 @@ class SettingsPage extends StatelessWidget {
                             ' · 新增 ${auto.lastSyncCount} 笔',
                   ),
                   onTap: auto.busy ? null : () => _syncNow(context, auto),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.rule_folder_outlined),
+                  title: const Text('跳过记录'),
+                  subtitle: const Text('查看未入账的通知（解析失败 / 重复），用于排查漏记'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _showSkipLog(context),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.bug_report_outlined),
+                  title: const Text('诊断日志'),
+                  subtitle: const Text('捕获 / 弹窗 / 入账全链路日志，排查漏记与弹窗问题'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _showDiagLog(context),
                 ),
               ],
             ),
@@ -165,12 +229,82 @@ class SettingsPage extends StatelessWidget {
     );
   }
 
+  /// 诊断日志查看器（0.5.2）：全链路日志，可复制 / 清空。
+  Future<void> _showDiagLog(BuildContext context) async {
+    final auto = context.read<AutoRecordController>();
+    final text = await auto.loadDiagLog();
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('诊断日志'),
+        content: SizedBox(
+          width: double.maxFinite,
+          height: 360,
+          child: SingleChildScrollView(
+            child: SelectableText(
+              text.isEmpty ? '暂无日志' : text,
+              style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+            ),
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () async {
+              await auto.clearDiagLog();
+              if (dialogContext.mounted) {
+                Navigator.of(dialogContext).pop();
+              }
+            },
+            child: const Text('清空'),
+          ),
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: text));
+              if (dialogContext.mounted) {
+                Navigator.of(dialogContext).pop();
+              }
+            },
+            child: const Text('复制'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 修复监听服务（0.5.1）：覆盖安装后服务失联时，请求系统重新绑定。
+  Future<void> _repairService(
+    BuildContext context,
+    AutoRecordController auto,
+  ) async {
+    final ok = await auto.repairService();
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            ok
+                ? '已请求系统重新连接监听服务，请再收一条支付通知试试'
+                : '修复失败 · 请到系统设置中把「通知使用权」关掉再重新开启',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _toggleAutoRecord(
     BuildContext context,
     AutoRecordController auto,
     bool value,
   ) async {
     await auto.setEnabled(value);
+    if (value) {
+      // 开启时顺带申请常驻通知权限（后台保活 + 服务状态展示）
+      await AutoRecordService.requestNotifPermission();
+    }
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -178,6 +312,88 @@ class SettingsPage extends StatelessWidget {
         ),
       );
     }
+  }
+
+  Future<void> _showSkipLog(BuildContext context) async {
+    final log = await AutoRecordService.loadSkipLog();
+    if (!context.mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(sheetContext).size.height * 0.6,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
+                child: Row(
+                  children: <Widget>[
+                    const Expanded(
+                      child: Text(
+                        '跳过记录',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () async {
+                        await AutoRecordService.clearSkipLog();
+                        if (sheetContext.mounted) {
+                          Navigator.of(sheetContext).pop();
+                        }
+                      },
+                      child: const Text('清空'),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: log.isEmpty
+                    ? const Center(child: Text('暂无跳过记录'))
+                    : ListView.separated(
+                        itemCount: log.length,
+                        separatorBuilder: (_, __) =>
+                            const Divider(height: 1),
+                        itemBuilder: (itemContext, index) {
+                          final entry = log[index];
+                          final time = entry['time'] is int
+                              ? DateTime.fromMillisecondsSinceEpoch(
+                                  entry['time'] as int,
+                                )
+                              : null;
+                          return ListTile(
+                            dense: true,
+                            leading: const Icon(
+                              Icons.error_outline,
+                              size: 20,
+                            ),
+                            title: Text(
+                              '${entry['reason'] ?? ''}',
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                            subtitle: Text(
+                              [
+                                if (time != null) _fmtTime(time),
+                                '${entry['title'] ?? ''}',
+                                '${entry['text'] ?? ''}',
+                              ].where((s) => s.isNotEmpty).join('\n'),
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _openListenerSettings(
@@ -190,6 +406,19 @@ class SettingsPage extends StatelessWidget {
     if (context.mounted && auto.listenerEnabled) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('通知读取权限已开启')),
+      );
+    }
+  }
+
+  Future<void> _openOverlaySettings(
+    BuildContext context,
+    AutoRecordController auto,
+  ) async {
+    await auto.openOverlaySettings();
+    await auto.refreshListenerStatus();
+    if (context.mounted && auto.overlayEnabled) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('悬浮窗权限已开启')),
       );
     }
   }

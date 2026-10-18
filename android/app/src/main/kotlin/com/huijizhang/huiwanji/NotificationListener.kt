@@ -1,7 +1,13 @@
 package com.huijizhang.huiwanji
 
 import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Context
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import org.json.JSONArray
@@ -11,6 +17,14 @@ import org.json.JSONObject
  * 通知监听服务：捕获支付类通知，暂存到本机 SharedPreferences 队列，
  * 交由 Flutter 侧解析入账。解析规则只存在于 Dart 端，便于统一维护与测试；
  * 本服务只做粗筛（支付类 App / 含金额与支付关键词），不解析不落库。
+ *
+ * 0.5.1 可靠性修复（升级后自动记账失效 / 无常驻通知）：
+ * 1. 所有回调用 catch(Throwable) 兜底，任何 Error 都不再让进程崩溃
+ *    （进程崩溃后系统会解绑监听服务 → 既收不到通知也没有常驻通知）；
+ * 2. 常驻通知不再依赖 startForeground（Android 12+ 后台启动前台服务会抛异常），
+ *    改为普通通知兜底 + startForeground 尽力保活；
+ * 3. 通知渠道在任何发通知的地方都会先创建（渠道缺失时通知会被系统静默丢弃）；
+ * 4. 记录服务连接时间戳，App 启动时自检并请求系统重新绑定（覆盖安装后失联的场景）。
  */
 class NotificationListener : NotificationListenerService() {
 
@@ -18,6 +32,24 @@ class NotificationListener : NotificationListenerService() {
         private const val PREFS_NAME = "auto_record_queue"
         private const val KEY_PENDING = "pending"
         private const val MAX_PENDING = 100
+
+        // 常驻前台通知（服务状态展示 + 后台保护）
+        private const val CHANNEL_ID = "auto_record_status"
+        private const val NOTIF_ID = 7102
+        private const val KEY_CAPTURED = "captured"
+
+        // 服务最近一次连接时间（自检/自愈用）
+        private const val KEY_LAST_CONNECTED = "last_connected_at"
+
+        // 超过该时长未上报连接即视为「未连接」，触发自动重绑
+        private const val CONNECTED_FRESH_MS = 5 * 60 * 1000L
+
+        // 队列读写锁：入队 / 取队互斥，消除 drainQueue 读删竞态
+        private val LOCK = Any()
+
+        // 疑似重复判定（5 分钟窗口同金额）：仅影响弹窗提示与默认值，最终防重在 Dart 端
+        private const val KEY_RECENT = "recent"
+        private const val DUP_WINDOW_MS = 5 * 60 * 1000L
 
         // 常见支付类 App 包名
         private val PAY_PACKAGES = setOf(
@@ -27,46 +59,349 @@ class NotificationListener : NotificationListenerService() {
             "com.unionpay",                // 云闪付
         )
 
-        // 金额特征：¥30.00 / ￥30 / 30.00元 / 人民币30元
-        private val MONEY_REGEX =
-            Regex("[¥￥]\\s*\\d+(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?\\s*元|人民币\\s*\\d+(?:\\.\\d{1,2})?")
-
-        // 支付语义关键词
-        private val PAY_KEYWORDS = listOf(
-            "支付", "付款", "收款", "转账", "收入", "支出", "到账", "消费",
-            "退款", "红包", "充值", "缴费", "提现", "扣款",
+        // 金额特征（0.5.1 放宽）：¥30.00 / ￥30 / 30.00元 / 人民币30元 /
+        // 金额：30.00 / 款:30 / 纯两位小数（30.00）。必须与支付关键词同时命中才入队。
+        private val MONEY_REGEX = Regex(
+            "[¥￥]\\s*\\d+(?:\\.\\d{1,2})?" +
+                "|\\d+(?:\\.\\d{1,2})?\\s*元" +
+                "|人民币\\s*\\d+(?:\\.\\d{1,2})?" +
+                "|[金额款][:：]\\s*[¥￥]?\\s*\\d+(?:\\.\\d{1,2})?" +
+                "|\\d+\\.\\d{2}",
         )
 
-        /** 取出并清空待处理通知，返回 JSON 数组字符串。 */
+        // 纯数字（从金额文本中取数值做疑似重复判定）
+        private val NUM_REGEX = Regex("\\d+(?:\\.\\d{1,2})?")
+
+        // 支付语义关键词（与 Dart 端方向词表保持同源，宁多勿漏）
+        private val PAY_KEYWORDS = listOf(
+            "支付", "付款", "收款", "转账", "收入", "支出", "到账", "消费",
+            "退款", "红包", "充值", "缴费", "提现", "扣款", "扣费", "代扣",
+            "代付", "代缴", "免密支付", "还款", "结息", "入账", "存入",
+            "转入", "转出", "打款", "汇入", "退回", "返现",
+        )
+
+        /** 自动记账总开关（与 Flutter shared_preferences 同一存储文件）。 */
+        private fun isAutoRecordEnabled(context: Context): Boolean {
+            return try {
+                context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                    .getBoolean("flutter.settings.auto_record_enabled", true)
+            } catch (_: Throwable) {
+                true
+            }
+        }
+
+        /** 通知读取权限（系统「通知使用权」）是否已授予。 */
+        fun isListenerEnabled(context: Context): Boolean {
+            return try {
+                val component = ComponentName(context, NotificationListener::class.java)
+                val flat = Settings.Secure.getString(
+                    context.contentResolver,
+                    "enabled_notification_listeners",
+                ) ?: return false
+                flat.contains(component.flattenToString())
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        /** 记录服务连接时间戳（也是心跳：每次捕获通知都会续期）。 */
+        fun markConnected(context: Context) {
+            try {
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putLong(KEY_LAST_CONNECTED, System.currentTimeMillis()).apply()
+            } catch (_: Throwable) {
+            }
+        }
+
+        /** 服务被系统解绑（进程崩溃 / 系统回收 / 升级后失联）。 */
+        fun markDisconnected(context: Context) {
+            log(context, "服务断开（onListenerDisconnected）")
+        }
+
+        /** 服务最近一次连接时间（毫秒时间戳，0 = 从未连接过）。 */
+        fun lastConnectedAt(context: Context): Long {
+            return try {
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getLong(KEY_LAST_CONNECTED, 0L)
+            } catch (_: Throwable) {
+                0L
+            }
+        }
+
+        /**
+         * 服务是否健康运行。0.5.2 改为**双重检测**（此前仅凭连接时间戳，5 分钟后误报
+         * 「未连接」，导致常驻通知误显示「自动修复」、设置页状态不可信）：
+         * 1. 常驻状态通知仍在且文案不是「未连接」→ 服务活着（通知由服务自己维护）；
+         * 2. 兜底：最近 [CONNECTED_FRESH_MS] 内有过连接/心跳上报。
+         */
+        fun isServiceConnected(context: Context): Boolean {
+            try {
+                if (hasActiveStatusNotification(context)) return true
+            } catch (_: Throwable) {
+            }
+            val at = lastConnectedAt(context)
+            return at > 0L && System.currentTimeMillis() - at < CONNECTED_FRESH_MS
+        }
+
+        /** 常驻状态通知是否在（且不是「未连接」文案）。 */
+        private fun hasActiveStatusNotification(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
+            val manager =
+                context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            for (sbn in manager.activeNotifications) {
+                if (sbn.id != NOTIF_ID) continue
+                val text = sbn.notification?.extras
+                    ?.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+                if (!text.contains("未连接")) return true
+            }
+            return false
+        }
+
+        // ───────────────────────── 诊断日志（0.5.2） ─────────────────────────
+
+        private const val DIAG_FILE = "auto_record_diag.log"
+        private const val DIAG_MAX_BYTES = 256 * 1024
+
+        /**
+         * 追加一行诊断日志（本地文件，不联网）。记录通知捕获/过滤/弹窗/入账全链路，
+         * 用于排查「为什么没记上 / 弹窗为什么消失」。
+         */
+        fun log(context: Context, msg: String) {
+            try {
+                val file = java.io.File(context.filesDir, DIAG_FILE)
+                if (file.length() > DIAG_MAX_BYTES) {
+                    // 超限只保留后半段
+                    val text = file.readText()
+                    file.writeText(text.substring(text.length / 2))
+                }
+                val ts = java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US)
+                    .format(java.util.Date())
+                file.appendText("[$ts] $msg\n")
+            } catch (_: Throwable) {
+            }
+        }
+
+        /** 读取诊断日志（时间正序，最新在最后）。 */
+        fun getDiagLog(context: Context): String {
+            return try {
+                val file = java.io.File(context.filesDir, DIAG_FILE)
+                if (file.exists()) file.readText() else ""
+            } catch (_: Throwable) {
+                ""
+            }
+        }
+
+        /** 清空诊断日志。 */
+        fun clearDiagLog(context: Context) {
+            try {
+                java.io.File(context.filesDir, DIAG_FILE).delete()
+            } catch (_: Throwable) {
+            }
+        }
+
+        /**
+         * 自愈：App 打开时调用。
+         * 1. 已授权但服务长时间未连接（典型场景：覆盖安装 / 系统回收后未重绑）→ 请求系统重新绑定；
+         * 2. 兜底补发常驻状态通知（覆盖安装后通知会被系统清掉）。
+         */
+        fun selfHeal(context: Context) {
+            try {
+                if (!isListenerEnabled(context)) {
+                    log(context, "自检：通知读取权限未授权，跳过")
+                    return
+                }
+                val healthy = isServiceConnected(context)
+                if (!healthy) {
+                    log(context, "自检：服务不健康，请求系统重新绑定（requestRebind）")
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                            NotificationListenerService.requestRebind(
+                                ComponentName(context, NotificationListener::class.java),
+                            )
+                        }
+                    } catch (t: Throwable) {
+                        log(context, "requestRebind 失败：" + t.javaClass.simpleName)
+                    }
+                } else {
+                    log(context, "自检：服务健康")
+                }
+                val captured = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getInt(KEY_CAPTURED, 0)
+                updateStatusNotification(context, captured, healthy)
+            } catch (_: Throwable) {
+            }
+        }
+
+        /** 记录本次金额，返回是否为「5 分钟内同金额」的疑似重复（仅影响弹窗提示与默认值）。 */
+        private fun markRecentAndGetDuplicate(context: Context, amount: Double): Boolean {
+            if (amount <= 0.0) return false
+            return synchronized(LOCK) {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val arr = JSONArray(prefs.getString(KEY_RECENT, "[]") ?: "[]")
+                val now = System.currentTimeMillis()
+                val kept = JSONArray()
+                var dup = false
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    if (now - o.optLong("t", 0L) > DUP_WINDOW_MS) continue
+                    if (Math.abs(o.optDouble("a", -1.0) - amount) < 0.005) dup = true
+                    kept.put(o)
+                }
+                kept.put(JSONObject().apply {
+                    put("a", amount)
+                    put("t", now)
+                })
+                prefs.edit().putString(KEY_RECENT, kept.toString()).apply()
+                dup
+            }
+        }
+
+        /** 取出并清空待处理通知，返回 JSON 数组字符串（加锁 + 同步提交，避免读删竞态丢通知）。 */
         fun drainQueue(context: Context): String {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val raw = prefs.getString(KEY_PENDING, "[]") ?: "[]"
-            prefs.edit().remove(KEY_PENDING).apply()
-            return raw
+            return synchronized(LOCK) {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val raw = prefs.getString(KEY_PENDING, "[]") ?: "[]"
+                prefs.edit().remove(KEY_PENDING).commit()
+                raw
+            }
         }
 
         /** 直接丢弃待处理通知。 */
         fun clearQueue(context: Context) {
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit().remove(KEY_PENDING).apply()
+            synchronized(LOCK) {
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().remove(KEY_PENDING).commit()
+            }
         }
 
-        /** 入队（同一通知去重，超上限丢最旧）。 */
+        /** 入队（同一通知去重，超上限丢最旧），并刷新常驻状态通知。 */
         private fun enqueue(context: Context, item: JSONObject) {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val arr = JSONArray(prefs.getString(KEY_PENDING, "[]") ?: "[]")
-            val id = item.optString("id")
-            for (i in arr.length() - 1 downTo 0) {
-                if (arr.optJSONObject(i)?.optString("id") == id) {
-                    arr.remove(i)
+            val captured = synchronized(LOCK) {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val arr = JSONArray(prefs.getString(KEY_PENDING, "[]") ?: "[]")
+                val id = item.optString("id")
+                for (i in arr.length() - 1 downTo 0) {
+                    if (arr.optJSONObject(i)?.optString("id") == id) {
+                        arr.remove(i)
+                    }
                 }
+                arr.put(item)
+                while (arr.length() > MAX_PENDING) {
+                    arr.remove(0)
+                }
+                val count = prefs.getInt(KEY_CAPTURED, 0) + 1
+                prefs.edit().putString(KEY_PENDING, arr.toString())
+                    .putInt(KEY_CAPTURED, count).commit()
+                count
             }
-            arr.put(item)
-            while (arr.length() > MAX_PENDING) {
-                arr.remove(0)
-            }
-            prefs.edit().putString(KEY_PENDING, arr.toString()).apply()
+            updateStatusNotification(context, captured, true)
         }
+
+        /** 创建状态通知渠道（Android 8+）。任何发通知的路径都必须先调用，缺失渠道时通知会被静默丢弃。 */
+        fun ensureChannel(context: Context) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val manager =
+                        context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+                        val channel = NotificationChannel(
+                            CHANNEL_ID, "自动记账服务", NotificationManager.IMPORTANCE_LOW
+                        )
+                        channel.setShowBadge(false)
+                        manager.createNotificationChannel(channel)
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+
+        /** 构造常驻状态通知（展示服务运行状态）。 */
+        fun buildStatusNotification(
+            context: Context,
+            captured: Int,
+            connected: Boolean = true,
+        ): Notification {
+            val text = when {
+                !connected -> "服务未连接 · 打开「汇记账」可自动修复"
+                captured > 0 -> "服务运行中 · 已捕获 $captured 条支付通知"
+                else -> "服务运行中 · 等待支付通知"
+            }
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(context, CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION") Notification.Builder(context)
+            }
+            return builder
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle("汇记账自动记账")
+                .setContentText(text)
+                .setOngoing(true)
+                .setShowWhen(false)
+                .build()
+        }
+
+        /** 刷新常驻通知文案（先建渠道再发，任何异常都不影响主流程）。 */
+        fun updateStatusNotification(context: Context, captured: Int, connected: Boolean = true) {
+            try {
+                ensureChannel(context)
+                val manager =
+                    context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                manager.notify(
+                    NOTIF_ID,
+                    buildStatusNotification(context, captured, connected),
+                )
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        // 常驻通知：普通通知兜底展示 + 前台服务尽力保活（Android 12+ 后台启动会抛异常，忽略即可）
+        try {
+            log(this, "服务已连接（onListenerConnected）")
+            markConnected(this)
+            ensureChannel(this)
+            val captured = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt(KEY_CAPTURED, 0)
+            val notification = buildStatusNotification(this, captured, true)
+            try {
+                val manager =
+                    getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                manager.notify(NOTIF_ID, notification)
+            } catch (_: Throwable) {
+            }
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    startForeground(
+                        NOTIF_ID, notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                    )
+                } else {
+                    startForeground(NOTIF_ID, notification)
+                }
+            } catch (_: Throwable) {
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    override fun onListenerDisconnected() {
+        try {
+            markDisconnected(this)
+            updateStatusNotification(
+                this,
+                getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt(KEY_CAPTURED, 0),
+                false,
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION") stopForeground(true)
+            }
+        } catch (_: Throwable) {
+        }
+        super.onListenerDisconnected()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -82,29 +417,89 @@ class NotificationListener : NotificationListenerService() {
             if (flags and Notification.FLAG_ONGOING_EVENT != 0) return
             if (flags and Notification.FLAG_GROUP_SUMMARY != 0) return
 
+            // 心跳续期：证明服务活着（供 App 端判断服务健康状态）
+            markConnected(this)
+
             val extras = notification.extras ?: return
             val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
-            val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
-                ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString() ?: ""
+            val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+            val textMain = bigText
+                ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+            val extraBits = listOfNotNull(
+                extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
+                extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString(),
+                extras.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString(),
+            ).joinToString("\n")
+            val text = if (extraBits.isEmpty()) textMain else "$textMain\n$extraBits"
             val body = "$title\n$text"
             if (body.isBlank()) return
 
-            // 粗筛：支付类 App 的通知直接收；其他来源要求「金额 + 支付关键词」同时命中
-            val fromPayPackage = pkg in PAY_PACKAGES
-            val looksLikePayment = MONEY_REGEX.containsMatchIn(body) &&
-                PAY_KEYWORDS.any { body.contains(it) }
-            if (!fromPayPackage && !looksLikePayment) return
+            // 粗筛（问题1修复）：非支付记录直接忽略——必须同时命中「金额特征 + 支付关键词」，
+            // 微信聊天等含数字的通知不再入队、不再产生「无法解析金额」噪音。
+            val hasMoney = MONEY_REGEX.containsMatchIn(body)
+            val hasKeyword = PAY_KEYWORDS.any { body.contains(it) }
+            if (!(hasMoney && hasKeyword)) {
+                // 诊断：被粗筛过滤的通知只记支付类 App 的（聊天噪音不记，避免日志泛滥）
+                if (PAY_PACKAGES.contains(pkg)) {
+                    log(
+                        this,
+                        "过滤：$pkg「" + title.take(16) + "」" +
+                            "金额=" + hasMoney + " 关键词=" + hasKeyword,
+                    )
+                }
+                return
+            }
+            log(this, "捕获：$pkg「" + title.take(16) + "」金额特征=$hasMoney")
 
-            val item = JSONObject().apply {
+            val baseItem = JSONObject().apply {
                 put("id", "${posted.key}@${posted.postTime}")
                 put("package", pkg)
                 put("title", title)
                 put("text", text)
                 put("time", posted.postTime)
             }
-            enqueue(applicationContext, item)
-        } catch (_: Exception) {
-            // 监听服务任何异常都不影响系统通知本身
+
+            // 总开关关闭：不弹窗、不入队（与 Flutter 端 settings.auto_record_enabled 同一存储）
+            if (!isAutoRecordEnabled(this)) {
+                log(this, "总开关关闭，丢弃：" + title.take(16))
+                return
+            }
+
+            // 弹窗让用户选择「使用需求」（分类）：首次超时直接入账；5 分钟内重复则提示确认
+            val amountText = MONEY_REGEX.find(body)?.value ?: title.take(20)
+            val isDuplicate = markRecentAndGetDuplicate(
+                applicationContext,
+                NUM_REGEX.find(amountText)?.value?.toDoubleOrNull() ?: 0.0,
+            )
+            val appContext = applicationContext
+            AutoRecordOverlay.show(appContext, amountText, title, isDuplicate) { action, category ->
+                // 用户「跳过」或疑似重复的默认跳过：不入队（问题2：首次直接记，重复须确认）
+                val skip = action == "skip" || (action == null && isDuplicate)
+                if (skip) {
+                    log(appContext, "不入账（skip/重复默认跳过）：" + title.take(16))
+                }
+                if (!skip) {
+                    // 用户决策后入队（把 action/category 带给 Dart 端），并实时通知 Flutter 立即落库
+                    val decided = JSONObject(baseItem.toString())
+                    if (action != null) decided.put("action", action)
+                    if (category != null) decided.put("category", category)
+                    enqueue(appContext, decided)
+                    try {
+                        val ch = MainActivity.channel
+                        if (ch != null) {
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                try {
+                                    ch.invokeMethod("onNotificationCaptured", decided.toString())
+                                } catch (_: Throwable) {
+                                }
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            // 监听服务任何异常都不影响系统通知本身，也绝不让进程崩溃（崩溃会被系统解绑监听）
         }
     }
 }

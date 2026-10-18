@@ -17,6 +17,8 @@ class RawNotificationItem {
     required this.title,
     required this.text,
     required this.time,
+    this.action,
+    this.category,
   });
 
   final String id;
@@ -24,6 +26,12 @@ class RawNotificationItem {
   final String title;
   final String text;
   final DateTime time;
+
+  /// 悬浮窗用户决策：'record'（确认入账，绕过语义去重）/ 'skip' / null（默认）。
+  final String? action;
+
+  /// 悬浮窗用户选择的分类 key（覆盖解析出的分类，方向随分类）。
+  final String? category;
 
   factory RawNotificationItem.fromMap(Map<String, dynamic> m) {
     final millis = m['time'];
@@ -35,6 +43,8 @@ class RawNotificationItem {
       time: millis is num
           ? DateTime.fromMillisecondsSinceEpoch(millis.toInt())
           : DateTime.now(),
+      action: m['action'] as String?,
+      category: m['category'] as String?,
     );
   }
 }
@@ -50,10 +60,27 @@ class AutoRecordService {
   /// 自动记账总开关（SharedPreferences）。
   static const String enabledKey = 'settings.auto_record_enabled';
 
+  /// 已处理通知 id（幂等键）持久化键。
+  static const String processedIdsKey = 'settings.auto_record_processed_ids';
+
+  /// 跳过日志持久化键（JSON 数组，时间倒序）。
+  static const String skipLogKey = 'settings.auto_record_skip_log';
+
+  /// 幂等键最多保留条数（防无限增长）。
+  static const int maxProcessedIds = 500;
+
+  /// 跳过日志最多保留条数。
+  static const int maxSkipLog = 200;
+
   /// 总开关读取。默认开启（未获通知授权前不会捕获任何内容）。
+  /// 任何异常（如存储后端不可用）都降级为开启，绝不阻塞自动记账主流程。
   static Future<bool> isEnabled() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(enabledKey) ?? true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(enabledKey) ?? true;
+    } catch (_) {
+      return true;
+    }
   }
 
   /// 总开关写入。
@@ -74,6 +101,72 @@ class AutoRecordService {
     }
   }
 
+  /// 监听服务是否处于「最近连接过」的健康状态（0.5.1 自检）。
+  /// 通道不可用时返回 false。
+  static Future<bool> isServiceConnected() async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('isServiceConnected');
+      return ok ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 请求系统重新绑定通知监听服务（覆盖安装 / 系统回收后失联时自愈）。
+  static Future<bool> rebindListener() async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('rebindListener');
+      return ok ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// ───────────────── 诊断日志（0.5.2）─────────────────
+
+  /// 写一行诊断日志（Kotlin 端落盘，与服务端日志同一份，方便全链路排查）。
+  /// 日志能力必须绝对无害：任何异常（含测试环境无 binding）都吞掉。
+  static Future<void> logEvent(String msg) async {
+    try {
+      await _channel.invokeMethod<void>('logEvent', {'msg': msg});
+    } catch (_) {
+      // 忽略：日志失败绝不影响主流程
+    }
+  }
+
+  /// 读取诊断日志全文（通道不可用返回空串）。
+  static Future<String> getDiagLog() async {
+    try {
+      return await _channel.invokeMethod<String>('getDiagLog') ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// 清空诊断日志。
+  static Future<void> clearDiagLog() async {
+    try {
+      await _channel.invokeMethod<void>('clearDiagLog');
+    } catch (_) {
+      // 忽略
+    }
+  }
+
+  /// 请求常驻通知的运行时权限（Android 13+ POST_NOTIFICATIONS）。
+  static Future<void> requestNotifPermission() async {
+    try {
+      await _channel.invokeMethod<void>('requestNotifPermission');
+    } on PlatformException {
+      // 忽略
+    } on MissingPluginException {
+      // 忽略
+    }
+  }
+
   /// 跳转系统「通知读取权限」设置页。
   static Future<void> openListenerSettings() async {
     try {
@@ -83,6 +176,41 @@ class AutoRecordService {
     } on MissingPluginException {
       // 忽略
     }
+  }
+
+  /// 悬浮窗权限是否已授予（选分类 / 重复确认弹窗需要）。
+  static Future<bool> isOverlayEnabled() async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('isOverlayEnabled');
+      return ok ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 跳转系统「悬浮窗权限」设置页。
+  static Future<void> openOverlaySettings() async {
+    try {
+      await _channel.invokeMethod<void>('openOverlaySettings');
+    } on PlatformException {
+      // 忽略
+    } on MissingPluginException {
+      // 忽略
+    }
+  }
+
+  /// Kotlin 捕获通知入队后的实时回调（问题4：无须手动「立即同步」）。
+  static Future<void> Function()? onNotificationCaptured;
+
+  /// 注册 Kotlin→Dart 反向通道处理器（幂等，main 启动时调用一次）。
+  static void ensureCaptureHandler() {
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onNotificationCaptured') {
+        await onNotificationCaptured?.call();
+      }
+    });
   }
 
   /// 取出并清空暂存通知。通道不可用时返回空列表。
@@ -127,10 +255,22 @@ class AutoRecordService {
       return 0;
     }
     final items = await drainPending();
-    return recordItems(items, transactions: transactions, books: books);
+    if (items.isEmpty) return 0;
+    await logEvent('开始入账：暂存 ${items.length} 条');
+    final count = await recordItems(items, transactions: transactions, books: books);
+    await logEvent('入账完成：成功 $count / ${items.length} 条');
+    return count;
   }
 
   /// 将一批原始通知解析入账（不依赖通道，可直接测试），返回成功入账笔数。
+  ///
+  /// 防重复三层：
+  /// 1. 幂等键：已处理过的通知 id 直接跳过（通知重发/队列重放不重复入账）；
+  /// 2. 语义去重：5 分钟内已有同金额同方向账单则跳过（同一付款多条通知），
+  ///    悬浮窗用户明确「再记一笔」（action='record'）时绕过；
+  /// 3. 跳过日志：跳过都留原始记录，可在设置页查看调规则。
+  ///
+  /// 用户在悬浮窗选过分类（category）时覆盖解析结果，方向随分类。
   static Future<int> recordItems(
     List<RawNotificationItem> items, {
     required TransactionRepository transactions,
@@ -139,19 +279,188 @@ class AutoRecordService {
   }) async {
     if (items.isEmpty) return 0;
     final targetBook = bookId ?? await _currentBookId(books);
+    final processedIds = await _loadProcessedIds();
     int count = 0;
     for (final item in items) {
+      // 悬浮窗用户明确跳过（防御：Kotlin 侧已不入队）。
+      if (item.action == 'skip') {
+        processedIds.add(item.id);
+        continue;
+      }
+      // 1. 幂等键：同一条通知只入账一次。
+      if (processedIds.contains(item.id)) {
+        await _logSkip(item, '重复通知（已处理过）');
+        continue;
+      }
       final candidate = NotificationParser.parse(
         packageName: item.packageName,
         title: item.title,
         body: item.text,
         time: item.time,
       );
-      if (candidate == null) continue;
-      await transactions.insert(_toTransaction(candidate, targetBook));
+      if (candidate == null) {
+        // 非支付样通知静默忽略（问题1），支付样但解析失败才留痕调规则。
+        if (_looksLikePayment(item)) {
+          await _logSkip(item, '无法解析金额');
+          await logEvent('解析失败（无金额）：${item.title}');
+        }
+        processedIds.add(item.id);
+        continue;
+      }
+      // 悬浮窗用户选的分类优先（方向随分类）。
+      final resolved = item.category == null
+          ? candidate
+          : _withCategory(candidate, item.category!);
+      // 2. 语义去重：5 分钟内同金额同方向视为同一笔；
+      //    用户明确「再记一笔」（action='record'）时绕过。
+      if (item.action != 'record' && await _isDuplicate(transactions, resolved)) {
+        await _logSkip(item, '重复账单（5 分钟内同金额同方向）');
+        processedIds.add(item.id);
+        continue;
+      }
+      await transactions.insert(_toTransaction(resolved, targetBook));
+      processedIds.add(item.id);
       count++;
+      final dirName = resolved.type == TxType.income
+          ? '收入'
+          : resolved.type == TxType.transfer
+              ? '转账'
+              : '支出';
+      await logEvent(
+        '已入账：${resolved.amount.toStringAsFixed(2)} $dirName ${resolved.categoryKey}',
+      );
     }
+    await _saveProcessedIds(processedIds);
     return count;
+  }
+
+  /// 非支付样通知判断（与 Kotlin 粗筛同口径：金额 + 支付关键词）。
+  static bool _looksLikePayment(RawNotificationItem item) {
+    final body = '${item.title}\n${item.text}';
+    return _moneyPattern.hasMatch(body) ||
+        _payKeywords.any(body.contains);
+  }
+
+  static final RegExp _moneyPattern = RegExp(
+    r'[¥￥]\s*\d+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?\s*元|人民币\s*\d+(?:\.\d{1,2})?',
+  );
+
+  static const List<String> _payKeywords = [
+    '支付', '付款', '收款', '转账', '收入', '支出', '到账', '消费',
+    '退款', '红包', '充值', '缴费', '提现', '扣款', '扣费', '代扣',
+    '代付', '代缴', '免密支付', '还款', '结息', '入账', '存入',
+    '转入', '转出', '打款', '汇入', '退回', '返现',
+  ];
+
+  /// 用户选择分类覆盖：全类目表（支出/收入/转账）按 key 找分类，方向随分类。
+  static AutoRecordCandidate _withCategory(
+    AutoRecordCandidate c,
+    String categoryKey,
+  ) {
+    for (final type in const [TxType.expense, TxType.income, TxType.transfer]) {
+      for (final d in AppCategories.of(type)) {
+        if (d.key == categoryKey) {
+          return AutoRecordCandidate(
+            amount: c.amount,
+            type: d.type,
+            categoryKey: d.key,
+            merchant: c.merchant,
+            source: c.source,
+            time: c.time,
+            raw: c.raw,
+            needsConfirm: false,
+          );
+        }
+      }
+    }
+    return c;
+  }
+
+  /// 5 分钟内是否已有同金额同方向账单。
+  static Future<bool> _isDuplicate(
+    TransactionRepository transactions,
+    AutoRecordCandidate candidate,
+  ) async {
+    final from = candidate.time.subtract(const Duration(minutes: 5));
+    final to = candidate.time.add(const Duration(minutes: 5));
+    final rows = await transactions.search(
+      from: from,
+      to: to,
+      type: candidate.type,
+    );
+    return rows.any((t) => (t.amount - candidate.amount).abs() < 0.005);
+  }
+
+  /// 已处理通知 id 集合（JSON 数组持久化，最多保留 500 条）。
+  static Future<Set<String>> _loadProcessedIds() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(processedIdsKey);
+      if (raw == null || raw.isEmpty) return <String>{};
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list.whereType<String>().toSet();
+    } catch (_) {
+      return <String>{};
+    }
+  }
+
+  static Future<void> _saveProcessedIds(Set<String> ids) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = ids.toList();
+      final trimmed = list.length > maxProcessedIds
+          ? list.sublist(list.length - maxProcessedIds)
+          : list;
+      await prefs.setString(processedIdsKey, jsonEncode(trimmed));
+    } catch (_) {
+      // 幂等键保存失败不影响入账主流程
+    }
+  }
+
+  /// 跳过日志：记录原始通知与原因，便于持续调规则。
+  static Future<void> _logSkip(RawNotificationItem item, String reason) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(skipLogKey);
+      final list = raw == null || raw.isEmpty
+          ? <dynamic>[]
+          : (jsonDecode(raw) as List<dynamic>);
+      list.insert(0, {
+        'id': item.id,
+        'package': item.packageName,
+        'title': item.title,
+        'text': item.text,
+        'time': item.time.millisecondsSinceEpoch,
+        'reason': reason,
+      });
+      final trimmed = list.length > maxSkipLog ? list.sublist(0, maxSkipLog) : list;
+      await prefs.setString(skipLogKey, jsonEncode(trimmed));
+    } catch (_) {
+      // 日志失败不影响主流程
+    }
+  }
+
+  /// 跳过日志（时间倒序）。
+  static Future<List<Map<String, dynamic>>> loadSkipLog() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(skipLogKey);
+      if (raw == null || raw.isEmpty) return const [];
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list.whereType<Map<String, dynamic>>().toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// 清空跳过日志。
+  static Future<void> clearSkipLog() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(skipLogKey);
+    } catch (_) {
+      // 忽略
+    }
   }
 
   static Future<int> _currentBookId(AccountBookRepository books) async {

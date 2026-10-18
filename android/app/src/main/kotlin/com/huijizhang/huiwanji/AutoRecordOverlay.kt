@@ -1,0 +1,407 @@
+package com.huijizhang.huiwanji
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/**
+ * 悬浮窗弹窗（SYSTEM_ALERT_WINDOW）：支付通知捕获后让用户选择「使用需求」（分类）。
+ *
+ * 0.5.2 体验改版：
+ * - 居中卡片式弹窗（不再是顶部横条），四周留白，圆角卡片 + 柔和配色；
+ * - 分类分「支出 / 收入」两档切换：支出 4 列 × 3 排、收入 3 列 × 2 排，一点即记；
+ * - 超时延长到 30 秒，且**触摸弹窗即重置倒计时**——用户正在选择时绝不自动消失；
+ * - 弹窗排队：连续多条支付通知逐条展示，不再互相顶掉（此前会「突然消失」）。
+ *
+ * 选择结果通过 [Callback] 回传，由 NotificationListener 写入队列条目后推送 Flutter 落库。
+ */
+object AutoRecordOverlay {
+
+    /** action: "record"（入账）/ "skip"（跳过）/ null（默认：首次入账、重复跳过） */
+    fun interface Callback {
+        fun onDecide(action: String?, category: String?)
+    }
+
+    /** 无操作自动决策时间；用户触摸弹窗会重新计时。 */
+    private const val TIMEOUT_MS = 30_000L
+
+    /** 同时最多排队的弹窗数（超出丢最旧，避免长时间遮挡）。 */
+    private const val MAX_PENDING = 3
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** 单条弹窗请求的独立状态（并发互不污染）。 */
+    private class RequestState {
+        lateinit var appContext: Context
+        var amountText: String = ""
+        var subtitle: String = ""
+        var decided = false
+        var view: View? = null
+        var windowManager: WindowManager? = null
+        var callback: Callback? = null
+        var isDuplicate = false
+        var timeout: Runnable? = null
+    }
+
+    private var currentRequest: RequestState? = null
+    private val waiting = ArrayDeque<RequestState>()
+
+    private val expenseCategories = listOf(
+        "restaurant" to "餐饮", "bus" to "交通", "shopping" to "购物",
+        "game" to "娱乐", "home" to "居住", "daily" to "日用",
+        "phone" to "通讯", "medical" to "医疗", "education" to "教育",
+        "gift" to "人情", "pet" to "宠物", "other_expense" to "其他支出",
+    )
+    private val incomeCategories = listOf(
+        "salary" to "工资", "bonus" to "奖金", "invest" to "理财",
+        "redpacket" to "红包", "parttime" to "兼职", "other_income" to "其他收入",
+    )
+
+    /** 显示弹窗。无悬浮窗权限或任何异常时直接按默认值回调，绝不阻塞入账主流程。 */
+    fun show(
+        context: Context,
+        amountText: String,
+        subtitle: String,
+        isDuplicate: Boolean,
+        callback: Callback,
+    ) {
+        mainHandler.post {
+            try {
+                if (!Settings.canDrawOverlays(context)) {
+                    NotificationListener.log(
+                        context,
+                        "悬浮窗无权限，按默认决策（duplicate=" + isDuplicate + "）",
+                    )
+                    callback.onDecide(if (isDuplicate) "skip" else null, null)
+                    return@post
+                }
+                val request = RequestState().also {
+                    it.appContext = context.applicationContext
+                    it.amountText = amountText
+                    it.subtitle = subtitle
+                    it.callback = callback
+                    it.isDuplicate = isDuplicate
+                }
+                if (currentRequest != null) {
+                    // 已有弹窗正在展示：排队，不再顶掉当前弹窗（0.5.2 修复「弹窗突然消失」）
+                    while (waiting.size >= MAX_PENDING) {
+                        val dropped = waiting.removeFirst()
+                        settle(dropped, if (dropped.isDuplicate) "skip" else null, null, "队列溢出丢弃")
+                    }
+                    waiting.addLast(request)
+                    NotificationListener.log(
+                        context,
+                        "悬浮窗排队（第 " + waiting.size + " 条）：" + amountText,
+                    )
+                    return@post
+                }
+                present(request)
+            } catch (t: Throwable) {
+                try {
+                    NotificationListener.log(context, "悬浮窗异常：" + t.javaClass.simpleName)
+                    settleAll(if (isDuplicate) "skip" else null, null)
+                    callback.onDecide(if (isDuplicate) "skip" else null, null)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    /** 展示一条弹窗（必须在主线程）。 */
+    private fun present(request: RequestState) {
+        currentRequest = request
+        val wm =
+            request.appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        request.windowManager = wm
+        val root = buildView(
+            request.appContext,
+            request.amountText,
+            request.subtitle,
+            request.isDuplicate,
+        ) { action, category -> settle(request, action, category, "用户决策") }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            android.graphics.PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.CENTER
+            horizontalMargin = 0.05f
+        }
+        wm.addView(root, params)
+        request.view = root
+        NotificationListener.log(
+            request.appContext,
+            "悬浮窗展示：" + request.amountText +
+                "（duplicate=" + request.isDuplicate + "，" +
+                TIMEOUT_MS / 1000 + "s 无操作按默认决策）",
+        )
+        armTimeout(request)
+    }
+
+    /** 启动/重置超时倒计时：用户触摸弹窗即重新计时，选择中绝不自动消失。 */
+    private fun armTimeout(request: RequestState) {
+        request.timeout?.let { mainHandler.removeCallbacks(it) }
+        val task = Runnable {
+            settle(
+                request,
+                if (request.isDuplicate) "skip" else null,
+                null,
+                "超时无操作",
+            )
+        }
+        request.timeout = task
+        mainHandler.postDelayed(task, TIMEOUT_MS)
+    }
+
+    /** 决策落定：关弹窗 → 回调 → 展示队列中的下一条。 */
+    private fun settle(
+        request: RequestState,
+        action: String?,
+        category: String?,
+        reason: String,
+    ) {
+        if (request.decided) return
+        request.decided = true
+        request.timeout?.let { mainHandler.removeCallbacks(it) }
+        request.timeout = null
+        if (currentRequest === request) currentRequest = null
+        val view = request.view
+        request.view = null
+        val wm = request.windowManager
+        request.windowManager = null
+        if (view != null && wm != null) {
+            try {
+                wm.removeView(view)
+            } catch (_: Throwable) {
+            }
+        }
+        val callback = request.callback
+        request.callback = null
+        try {
+            callback?.onDecide(action, category)
+        } catch (_: Throwable) {
+        }
+        try {
+            NotificationListener.log(
+                request.appContext,
+                "悬浮窗决策：" + request.amountText +
+                    " → action=" + (action ?: "默认") +
+                    " category=" + (category ?: "识别分类") + "（" + reason + "）",
+            )
+        } catch (_: Throwable) {
+        }
+        // 队列中的下一条
+        val next = waiting.removeFirstOrNull()
+        if (next != null) {
+            mainHandler.post {
+                try {
+                    present(next)
+                } catch (_: Throwable) {
+                    settle(next, if (next.isDuplicate) "skip" else null, null, "展示失败")
+                }
+            }
+        }
+    }
+
+    /** 收敛全部弹窗（异常兜底用）。 */
+    private fun settleAll(action: String?, category: String?) {
+        currentRequest?.let { settle(it, action, category, "异常兜底") }
+        while (waiting.isNotEmpty()) {
+            settle(waiting.removeFirst(), action, category, "异常兜底")
+        }
+    }
+
+    private fun buildView(
+        context: Context,
+        amountText: String,
+        subtitle: String,
+        isDuplicate: Boolean,
+        onDecide: (String?, String?) -> Unit,
+    ): View {
+        val density = context.resources.displayMetrics.density
+        fun dp(v: Float): Int = (v * density + 0.5f).toInt()
+
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20f), dp(18f), dp(20f), dp(14f))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(20f).toFloat()
+                setColor(Color.WHITE)
+            }
+            elevation = dp(8f).toFloat()
+        }
+        // 任意触摸重置倒计时（用户正在选择）
+        root.setOnTouchListener { v, event ->
+            if (event.action == MotionEvent.ACTION_DOWN ||
+                event.action == MotionEvent.ACTION_MOVE
+            ) {
+                currentRequest?.let { armTimeout(it) }
+            }
+            v.performClick()
+            false
+        }
+
+        root.addView(TextView(context).apply {
+            text = "自动记账"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(Color.parseColor("#8A93A6"))
+        })
+        root.addView(TextView(context).apply {
+            text = amountText
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#1A2233"))
+            setPadding(0, dp(2f), 0, 0)
+        })
+        if (subtitle.isNotBlank()) {
+            root.addView(TextView(context).apply {
+                text = subtitle
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(Color.parseColor("#8A93A6"))
+                maxLines = 1
+            })
+        }
+        if (isDuplicate) {
+            root.addView(TextView(context).apply {
+                text = "5 分钟内已记录相同金额，可能是重复支付"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(Color.parseColor("#D64541"))
+                setPadding(0, dp(8f), 0, 0)
+            })
+        }
+
+        // 支出 / 收入 两档切换
+        val tabRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(14f), 0, dp(4f))
+        }
+        val expenseGrid = buildChipGrid(context, expenseCategories, 4, onDecide)
+        val incomeGrid = buildChipGrid(context, incomeCategories, 3, onDecide)
+        var currentTab = "expense"
+        val tabs = mutableMapOf<String, TextView>()
+        fun styleTab(tv: TextView, selected: Boolean) {
+            tv.setTextColor(
+                if (selected) Color.parseColor("#2F6BFF") else Color.parseColor("#8A93A6"),
+            )
+            tv.setTypeface(tv.typeface, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            tv.background = GradientDrawable().apply {
+                cornerRadius = 999f
+                setColor(if (selected) Color.parseColor("#E8EFFD") else Color.TRANSPARENT)
+            }
+        }
+        fun addTab(label: String, key: String) {
+            val tv = TextView(context).apply {
+                text = label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                gravity = Gravity.CENTER
+                setPadding(dp(18f), dp(6f), dp(18f), dp(6f))
+                setOnClickListener {
+                    currentTab = key
+                    expenseGrid.visibility =
+                        if (key == "expense") View.VISIBLE else View.GONE
+                    incomeGrid.visibility =
+                        if (key == "income") View.VISIBLE else View.GONE
+                    tabs.forEach { (k, v) -> styleTab(v, k == currentTab) }
+                    currentRequest?.let { armTimeout(it) }
+                }
+            }
+            tabs[key] = tv
+            tabRow.addView(tv)
+        }
+        addTab("支出", "expense")
+        addTab("收入", "income")
+        styleTab(tabs.getValue("expense"), true)
+        styleTab(tabs.getValue("income"), false)
+        root.addView(tabRow)
+        root.addView(expenseGrid)
+        incomeGrid.visibility = View.GONE
+        root.addView(incomeGrid)
+
+        // 按钮行
+        val buttons = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, dp(12f), 0, 0)
+        }
+        buttons.addView(Button(context).apply {
+            text = "跳过"
+            textSize = 13f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#8A93A6"))
+            setBackgroundColor(Color.TRANSPARENT)
+            setOnClickListener { onDecide("skip", null) }
+        })
+        buttons.addView(Button(context).apply {
+            text = if (isDuplicate) "再记一笔" else "记账"
+            textSize = 13f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12f).toFloat()
+                setColor(Color.parseColor("#2F6BFF"))
+            }
+            setOnClickListener { onDecide("record", null) }
+        })
+        root.addView(buttons)
+        return root
+    }
+
+    /** 分类网格：[perRow] 列 × N 排，点选即入账。 */
+    private fun buildChipGrid(
+        context: Context,
+        chips: List<Pair<String, String>>,
+        perRow: Int,
+        onDecide: (String?, String?) -> Unit,
+    ): View {
+        val density = context.resources.displayMetrics.density
+        fun dp(v: Float): Int = (v * density + 0.5f).toInt()
+
+        val grid = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(8f), 0, 0)
+        }
+        var row: LinearLayout? = null
+        for ((i, chip) in chips.withIndex()) {
+            if (i % perRow == 0) {
+                row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, dp(3f), 0, dp(3f))
+                }
+                grid.addView(row)
+            }
+            val (key, name) = chip
+            val tv = TextView(context).apply {
+                text = name
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(Color.parseColor("#2F6BFF"))
+                gravity = Gravity.CENTER
+                setPadding(dp(6f), dp(9f), dp(6f), dp(9f))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(10f).toFloat()
+                    setColor(Color.parseColor("#EEF3FF"))
+                }
+                setOnClickListener { onDecide("record", key) }
+            }
+            val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            lp.marginEnd = dp(6f)
+            val target = row ?: continue
+            target.addView(tv, lp)
+        }
+        return grid
+    }
+}

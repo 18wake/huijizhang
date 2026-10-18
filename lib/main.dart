@@ -22,6 +22,7 @@ Future<void> main() async {
   await PeriodicBillRepository(db).generateDue();
 
   // 通知自动记账：把暂存的支付通知解析入账（含上次退出后收到的通知）
+  AutoRecordService.ensureCaptureHandler();
   await AutoRecordService.processPending(
     transactions: TransactionRepository(db),
     books: AccountBookRepository(db),

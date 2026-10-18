@@ -77,8 +77,25 @@ void main() {
       expect(parse(body: '支付成功，商户已接单'), isNull);
     });
 
-    test('无方向关键词 → null（保守不记）', () {
-      expect(parse(body: '账单金额更新30.00元，请及时查看'), isNull);
+    test('无方向关键词 → 默认支出（尽量记录，首次直接记不标待确认）', () {
+      final c = parse(body: '账单金额更新30.00元，请及时查看');
+      expect(c, isNotNull);
+      expect(c!.type, TxType.expense);
+      expect(c.needsConfirm, isTrue);
+      expect(c.note, isNot(contains('待确认')));
+    });
+
+    test('可用余额支付30元 → 取 30（余额排除不误伤）', () {
+      final c = parse(body: '可用余额支付30元');
+      expect(c, isNotNull);
+      expect(c!.amount, 30.0);
+    });
+
+    test('代扣/免密支付等新方向词 → 支出', () {
+      final c = parse(body: '代扣30.00元成功');
+      expect(c, isNotNull);
+      expect(c!.type, TxType.expense);
+      expect(c.needsConfirm, isFalse);
     });
 
     test('空通知 → null', () {

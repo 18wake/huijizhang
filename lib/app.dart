@@ -71,6 +71,8 @@ class QianjiApp extends StatelessWidget {
                 home.setBook(books.currentBookId);
               }
             });
+            // 自动记账实时入账后刷新首页账单（问题4）
+            context.read<AutoRecordController>().afterSync = home.refresh;
             return home;
           },
         ),

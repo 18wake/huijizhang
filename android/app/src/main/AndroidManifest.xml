@@ -1,4 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 常驻前台通知：后台保活 + 展示自动记账服务状态 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 悬浮窗：支付捕获后弹窗让用户选择使用需求（分类），重复支付弹窗确认 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <application
         android:label="汇记账"
         android:name="${applicationName}"
@@ -25,12 +31,17 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <!-- 通知监听服务：捕获支付类通知，供自动记账解析（需用户在系统设置中授权「通知读取权限」） -->
+        <!-- 通知监听服务：捕获支付类通知，供自动记账解析（需用户在系统设置中授权「通知读取权限」）；
+             常驻前台通知（specialUse）用于后台保活与服务状态展示 -->
         <service
             android:name=".NotificationListener"
             android:label="汇记账自动记账"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
-            android:exported="true">
+            android:exported="true"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="notification_listener_keepalive" />
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>

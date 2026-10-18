@@ -10,6 +10,7 @@ class AutoRecordCandidate {
     required this.source,
     required this.time,
     required this.raw,
+    this.needsConfirm = false,
   });
 
   /// 金额（正数）。
@@ -33,6 +34,10 @@ class AutoRecordCandidate {
   /// 原始通知文本（title + body），供排查。
   final String raw;
 
+  /// 方向为推测（默认支出）时为 true。首次直接入账不再显示「待确认」标记，
+  /// 重复确认改由悬浮窗弹窗完成（见 NotificationListener / AutoRecordOverlay）。
+  final bool needsConfirm;
+
   /// 账单备注：「来源·商户」。
   String get note {
     final parts = <String>[
@@ -45,7 +50,8 @@ class AutoRecordCandidate {
 
 /// 支付通知解析器（纯静态逻辑，便于 flutter test 覆盖）。
 ///
-/// 保守策略：金额或方向无法确定时返回 null，宁可不记不误记。
+/// 尽量记录：金额无法确定时返回 null（跳过并记日志）；
+/// 方向无法确定时默认记为支出并标「待确认」，不轻易丢掉一条支付通知。
 class NotificationParser {
   /// 来源包名 → 展示标签。
   static const Map<String, String> sourceLabels = {
@@ -58,7 +64,7 @@ class NotificationParser {
   /// 紧邻语义关键词的金额（优先）：关键词后 12 个非数字字符内的数字。
   /// 数字后须接单位/标点/空白/结尾，避免把「尾号1234」当金额。
   static final RegExp _amountNearKeyword = RegExp(
-    r'(?:成功付款|付款成功|已付款|成功支付|支付成功|成功收款|收款成功|已收款|支出|收入|消费|转账|退款|充值|缴费|扣款|到账|提现|还款|付款|收款)'
+    r'(?:成功付款|付款成功|已付款|成功支付|支付成功|成功收款|收款成功|已收款|免密支付|代扣|扣费|代付|结息|入账|退回|返现|转出|转入|存入|支出|收入|消费|转账|退款|充值|缴费|扣款|到账|提现|还款|付款|收款)'
     r'[^0-9]{0,12}?[¥￥]?\s*(\d+(?:\.\d{1,2})?)(?:元|[，,。；;！!？?\s]|$)',
   );
 
@@ -71,11 +77,18 @@ class NotificationParser {
   /// 视为余额等干扰数字的前缀词（命中则跳过该数字）。
   static const List<String> _amountExclusions = ['余额', '结余', '剩余', '可用'];
 
+  /// 干扰词须紧贴数字（中间至多 2 个分隔符），避免误伤
+  /// 「可用余额支付30元」这类真金额（其前一词是「支付」）。
+  static final RegExp _balanceAdjacent =
+      RegExp('(?:${_amountExclusions.join('|')})[\\s:：¥￥,.，。]{0,2}\$');
+
   static const List<String> _incomeKeywords = [
     '成功收款', '收款成功', '已收款', '收款', '收入', '到账', '存入', '转入', '退款', '红包', '收益', '利息',
+    '结息', '入账', '退回', '返现', '打款', '汇入',
   ];
   static const List<String> _expenseKeywords = [
     '成功付款', '付款成功', '已付款', '成功支付', '支付成功', '支出', '消费', '转出', '扣款', '缴费', '充值', '付款',
+    '免密支付', '代扣', '扣费', '代付', '代缴',
   ];
   static const List<String> _transferKeywords = ['转账', '提现', '还款'];
 
@@ -111,7 +124,8 @@ class NotificationParser {
     RegExp(r'向\s*([^\s,，。；;、!！?？]{2,20})\s*(?:转账|付款)'),
   ];
 
-  /// 解析一条通知；无法确定金额或方向时返回 null。
+  /// 解析一条通知；无法确定金额时返回 null（跳过并记日志）。
+  /// 方向无法确定时默认记为支出并标「待确认」（尽量记录）。
   static AutoRecordCandidate? parse({
     required String packageName,
     required String title,
@@ -124,8 +138,10 @@ class NotificationParser {
     final amount = _extractAmount(text);
     if (amount == null || amount <= 0) return null;
 
-    final type = _detectType(text);
-    if (type == null) return null;
+    final detected = _detectType(text);
+    // 尽量记录：方向不明不再整条丢弃，默认支出并标「待确认」。
+    final type = detected ?? TxType.expense;
+    final needsConfirm = detected == null;
 
     final categoryKey = _guessCategory(text, type);
     final merchant = _extractMerchant(text);
@@ -139,6 +155,7 @@ class NotificationParser {
       source: source,
       time: time,
       raw: text,
+      needsConfirm: needsConfirm,
     );
   }
 
@@ -157,9 +174,10 @@ class NotificationParser {
         final start = m.start + m.group(0)!.indexOf(g1);
         // 不从数字中间起跳（如「余额123.45」中的 23.45）。
         if (start > 0 && digitEdge.hasMatch(text[start - 1])) continue;
-        // 数字前紧邻「余额/结余/剩余/可用」视为干扰数字。
-        final head = text.substring(start > 6 ? start - 6 : 0, start);
-        if (_amountExclusions.any(head.contains)) continue;
+        // 数字前紧邻「余额/结余/剩余/可用」视为干扰数字（如「余额123.45」）；
+        // 仅在排除词紧贴数字时跳过，「可用余额支付30元」的 30 照常记录。
+        final head = text.substring(0, start);
+        if (_balanceAdjacent.hasMatch(head)) continue;
         final v = double.tryParse(m.group(1)!);
         if (v != null && v > 0) return v;
       }
