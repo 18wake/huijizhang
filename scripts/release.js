@@ -205,11 +205,21 @@ async function githubRelease(versionName, apkPaths) {
     } catch (_) {
       git(['remote', 'add', 'origin', 'https://github.com/' + repoFull + '.git']);
     }
-    try {
-      git(['push', '-u', 'origin', 'HEAD']);
-      log('代码已推送到 GitHub');
-    } catch (e) {
-      log('推送失败（Release 仍会尝试创建）：' + String(e.stderr || e.message).slice(0, 200));
+    let pushed = false;
+    for (let i = 1; i <= 3 && !pushed; i++) {
+      try {
+        git(['push', '-u', 'origin', 'HEAD']);
+        log('代码已推送到 GitHub');
+        pushed = true;
+      } catch (e) {
+        log('推送失败（第 ' + i + ' 次）：' + String(e.stderr || e.message).split('\n')[0]);
+        if (i < 3) {
+          execFileSync('ping', ['-n', '4', '127.0.0.1'], { stdio: 'ignore' }); // 等 ~3 秒
+        }
+      }
+    }
+    if (!pushed) {
+      log('提示：github.com 暂时不可达，代码未推送；下次运行本脚本会自动补推');
     }
   }
 
