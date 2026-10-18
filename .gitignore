@@ -29,6 +29,7 @@ ios/Flutter/ephemeral/
 **/ios/GeneratedPluginRegistrant.*
 
 # 通用生成物
+.flutter_tool_state
 **/GeneratedPluginRegistrant.dart
 *.log
 .DS_Store
