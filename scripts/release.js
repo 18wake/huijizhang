@@ -206,13 +206,28 @@ async function githubRelease(versionName, apkPaths) {
       git(['remote', 'add', 'origin', 'https://github.com/' + repoFull + '.git']);
     }
     let pushed = false;
+    let rebased = false;
     for (let i = 1; i <= 3 && !pushed; i++) {
       try {
         git(['push', '-u', 'origin', 'HEAD']);
         log('代码已推送到 GitHub');
         pushed = true;
       } catch (e) {
-        log('推送失败（第 ' + i + ' 次）：' + String(e.stderr || e.message).split('\n')[0]);
+        const msg = String(e.stderr || e.message);
+        log('推送失败（第 ' + i + ' 次）：' + msg.split('\n')[0]);
+        // 本地与远端分叉（如远端被别处更新过）：rebase 到远端后重推，
+        // 内容相同的补丁会在 rebase 时自动消解。
+        if (!rebased && /non-fast-forward|rejected|diverg/i.test(msg)) {
+          rebased = true;
+          try {
+            git(['fetch', 'origin']);
+            git(['rebase', 'origin/main']);
+            log('已 rebase 到远端最新提交，准备重推');
+          } catch (e2) {
+            log('rebase 未成功：' + String(e2.stderr || e2.message).split('\n')[0]);
+          }
+          continue;
+        }
         if (i < 3) {
           execFileSync('ping', ['-n', '4', '127.0.0.1'], { stdio: 'ignore' }); // 等 ~3 秒
         }
