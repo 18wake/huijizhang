@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_miuix/miuix.dart';
 
 /// 明暗两套主题（设置·关于 里可切换）。
+/// 0.6.0 起配色/圆角/表面层级对齐 miuix（HyperOS 风格）。
 class AppTheme {
   AppTheme._();
 
@@ -17,28 +19,85 @@ class AppTheme {
 
   static ThemeData _build(Brightness brightness) {
     final isDark = brightness == Brightness.dark;
+    final m = isDark ? MiuixThemeData.dark() : MiuixThemeData.light();
+    final c = m.colors;
     final scheme =
-        ColorScheme.fromSeed(seedColor: primary, brightness: brightness);
+        ColorScheme.fromSeed(seedColor: primary, brightness: brightness)
+            .copyWith(
+      surface: c.surfaceContainer,
+      surfaceContainerHighest: c.surfaceContainerHigh,
+    );
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
-      scaffoldBackgroundColor:
-          isDark ? const Color(0xFF101318) : const Color(0xFFF5F7FA),
+      scaffoldBackgroundColor: c.background,
       appBarTheme: AppBarTheme(
         backgroundColor: Colors.transparent,
         elevation: 0,
         centerTitle: false,
-        foregroundColor: scheme.onSurface,
+        foregroundColor: c.onBackground,
         titleTextStyle: TextStyle(
           fontSize: 17,
           fontWeight: FontWeight.w600,
-          color: scheme.onSurface,
+          color: c.onBackground,
+        ),
+      ),
+      cardTheme: CardThemeData(
+        color: c.surfaceContainer,
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: isDark ? c.surfaceContainerHigh : Colors.white,
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
         ),
       ),
       dividerTheme: DividerThemeData(
-        color: isDark ? Colors.white10 : const Color(0xFFEDF0F4),
+        color: c.dividerLine,
         thickness: 1,
         space: 1,
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: primary,
+          foregroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: primary,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: primary,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
+      listTileTheme: ListTileThemeData(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+        iconColor: c.onSurfaceVariantActions,
       ),
       splashFactory: InkRipple.splashFactory,
     );

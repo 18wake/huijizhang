@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_miuix/miuix.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants/categories.dart';
@@ -480,9 +481,12 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
   Widget _saveButton(BuildContext context) {
     return SizedBox(
       width: double.infinity,
-      height: 50,
-      child: FilledButton(
+      height: 52,
+      child: MiuixButton(
         onPressed: _saving ? null : _save,
+        colors: MiuixButtonDefaults.buttonColorsPrimary(context),
+        cornerRadius: 16,
+        insideMargin: EdgeInsets.zero,
         child: _saving
             ? const SizedBox(
                 width: 20,
@@ -492,7 +496,11 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                   color: Colors.white,
                 ),
               )
-            : Text(widget.editing == null ? '记一笔' : '保存修改'),
+            : MiuixText(
+                widget.editing == null ? '记一笔' : '保存修改',
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
       ),
     );
   }

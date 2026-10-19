@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_miuix/miuix.dart';
 import 'package:provider/provider.dart';
 
 import '../../state/books_controller.dart';
-import '../../state/settings_controller.dart';
 import '../books/account_books_page.dart';
 import '../common/feature_placeholder.dart';
 import '../periodic/periodic_bills_page.dart';
@@ -93,18 +93,6 @@ class AppDrawer extends StatelessWidget {
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(
-                '数据仅保存在本机 · 暂不提供账号云同步\n${SettingsController.appVersion}',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 11,
-                  height: 1.6,
-                  color: isDark ? Colors.white38 : const Color(0xFFB6BEC9),
-                ),
-              ),
-            ),
           ],
         ),
       ),
@@ -155,17 +143,17 @@ class _MenuTile extends StatelessWidget {
     return ListTile(
       onTap: onTap,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      hoverColor: isDark ? Colors.white10 : const Color(0xFFF0F4FA),
+      splashColor: isDark ? Colors.white12 : const Color(0xFFE3ECFB),
       leading: Icon(
         icon,
         size: 22,
         color: isDark ? Colors.white54 : const Color(0xFF8A94A6),
       ),
-      title: Text(
+      title: MiuixText(
         title,
-        style: TextStyle(
-          fontSize: 15,
-          color: isDark ? Colors.white : const Color(0xFF3A4353),
-        ),
+        fontSize: 15,
+        fontWeight: FontWeight.w500,
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,

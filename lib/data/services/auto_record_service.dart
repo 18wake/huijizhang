@@ -292,6 +292,15 @@ class AutoRecordService {
         await _logSkip(item, '重复通知（已处理过）');
         continue;
       }
+      // 广告 / 待支付提醒过滤（0.6.0）：留痕后跳过，不入账。
+      final text = '${item.title}\n${item.text}';
+      final skip = NotificationParser.skipReason(text);
+      if (skip != null) {
+        await _logSkip(item, skip);
+        await logEvent('跳过（$skip）：${item.title}');
+        processedIds.add(item.id);
+        continue;
+      }
       final candidate = NotificationParser.parse(
         packageName: item.packageName,
         title: item.title,

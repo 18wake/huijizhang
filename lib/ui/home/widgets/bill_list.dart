@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_miuix/miuix.dart';
 
 import '../../../state/home_controller.dart';
 import '../../transaction/transaction_detail_sheet.dart';
@@ -30,12 +31,8 @@ class BillList extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             DayGroupHeader(section: section),
-            Container(
-              decoration: BoxDecoration(
-                color: cardColorOf(context),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              clipBehavior: Clip.antiAlias,
+            MiuixCard(
+              cornerRadius: 16,
               child: Column(
                 children: <Widget>[
                   for (var i = 0; i < section.items.length; i++) ...<Widget>[

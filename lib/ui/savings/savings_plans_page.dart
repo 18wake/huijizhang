@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_miuix/miuix.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
@@ -151,13 +152,8 @@ class _SavingsPlansPageState extends State<SavingsPlansPage> {
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: cardColorOf(context),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () => _showActions(context, plan),
+      child: MiuixCard(
+        onPressed: () => _showActions(context, plan),
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(

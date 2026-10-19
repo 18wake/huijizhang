@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_miuix/miuix.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../state/home_controller.dart';
 import '../drawer/app_drawer.dart';
 import '../quick_entry/quick_entry_sheet.dart';
@@ -121,32 +123,12 @@ class _QuickEntryFab extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 22),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: () => showQuickEntrySheet(context),
-          child: Container(
-            width: 66,
-            height: 66,
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: <Color>[Color(0xFF4C8DFF), Color(0xFF2F6BFF)],
-              ),
-              boxShadow: <BoxShadow>[
-                BoxShadow(
-                  color: Color(0x612F6BFF),
-                  blurRadius: 18,
-                  offset: Offset(0, 8),
-                ),
-              ],
-            ),
-            child: const Icon(Icons.add, size: 36, color: Colors.white),
-          ),
-        ),
+      child: MiuixFloatingActionButton(
+        onPressed: () => showQuickEntrySheet(context),
+        containerColor: AppTheme.primary,
+        minWidth: 66,
+        minHeight: 66,
+        child: const Icon(Icons.add, size: 32, color: Colors.white),
       ),
     );
   }

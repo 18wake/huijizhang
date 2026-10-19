@@ -183,4 +183,79 @@ void main() {
       expect(c!.time, time);
     });
   });
+
+  group('广告与待支付过滤（0.6.0）', () {
+    test('限时秒杀广告 → 不入账', () {
+      expect(
+        parse(title: 'XX商城', body: '限时秒杀！全场5折，最高立减100元，点击领取'),
+        isNull,
+      );
+    });
+
+    test('软件推销（额度/贷款广告）→ 不入账', () {
+      expect(
+        parse(title: 'XX金融', body: '您有50000元额度待领取，点击查看，0元购好礼'),
+        isNull,
+      );
+    });
+
+    test('待支付订单提醒 → 不入账', () {
+      expect(
+        parse(title: '支付宝', body: '你有一笔待支付订单30.00元，去支付'),
+        isNull,
+      );
+    });
+
+    test('还款提醒 → 不入账', () {
+      expect(
+        parse(title: '招商银行', body: '本期应还30.00元，最后还款日10月25日'),
+        isNull,
+      );
+    });
+
+    test('真实支付带优惠券 → 正常入账（广告词不误伤）', () {
+      final c = parse(
+        body: '支付成功30.00元，优惠券已抵扣5元',
+      );
+      expect(c, isNotNull);
+      expect(c!.amount, 30.0);
+    });
+
+    test('skipReason 口径', () {
+      expect(NotificationParser.skipReason('支付成功30元'), isNull);
+      expect(
+        NotificationParser.skipReason('限时抢购，最高立减50元'),
+        '广告/推销通知',
+      );
+      expect(
+        NotificationParser.skipReason('你有一笔订单待支付30元'),
+        '待支付/还款提醒（未发生交易）',
+      );
+    });
+  });
+
+  group('支付软件来源备注（0.6.0）', () {
+    test('微信支付 → 备注含支付软件与商户', () {
+      final c = parse(body: '你已成功付款¥30.00，收款方永辉超市');
+      expect(c!.note, '微信支付·永辉超市');
+    });
+
+    test('银行短信识别银行名为来源', () {
+      final c = parse(
+        pkg: 'com.android.mms',
+        title: '【工商银行】',
+        body: '您尾号1234的储蓄卡支出(消费)人民币30.00元',
+      );
+      expect(c, isNotNull);
+      expect(c!.source, '工商银行');
+      expect(c.note, contains('工商银行'));
+    });
+
+    test('来源为空时兜底「支付通知」，备注仍非空', () {
+      final c = parse(pkg: 'com.unknown.app', title: '', body: '支付成功30.00元');
+      expect(c, isNotNull);
+      expect(c!.source, '支付通知');
+      expect(c.note, '支付通知');
+    });
+  });
 }

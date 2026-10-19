@@ -53,13 +53,45 @@ class AutoRecordCandidate {
 /// 尽量记录：金额无法确定时返回 null（跳过并记日志）；
 /// 方向无法确定时默认记为支出并标「待确认」，不轻易丢掉一条支付通知。
 class NotificationParser {
-  /// 来源包名 → 展示标签。
+  /// 来源包名 → 展示标签（0.6.0：支付软件名一律进备注）。
   static const Map<String, String> sourceLabels = {
     'com.tencent.mm': '微信支付',
     'com.eg.android.AlipayGphone': '支付宝',
     'com.tencent.mobileqq': 'QQ钱包',
     'com.unionpay': '云闪付',
   };
+
+  /// 营销/推销广告词（0.6.0）：命中且无「交易完成」语义时跳过，不入账。
+  /// 与 Kotlin 端 NotificationListener.AD_KEYWORDS 保持同源。
+  static const List<String> adKeywords = [
+    '免费领取', '点击领取', '立即领取', '点击进入', '点击查看', '查看详情',
+    '秒杀', '抢购', '限时', '特惠', '立减', '可省', '折扣', '优惠券', '代金券',
+    '满减', '红包封面', '抽奖', '中奖', '恭喜', '砍价', '拼团', '邀请有礼',
+    '新人', '福利', '专场', '直播间', '预售', '定金', '开抢', '上新', '补货',
+    '积分兑换', '话费券', '体验课', '贷款', '借款', '额度', '提额', '0元购',
+    '免费试用', '开通会员', '续费提醒', '下载', '安装', '打开App', '扫码',
+    '关注', '报名', '广告', '推广',
+  ];
+
+  /// 未发生的交易提醒（待支付 / 还款提醒 …）：不是真实账单，不入账。
+  static const List<String> pendingKeywords = [
+    '待支付', '待付款', '未支付', '未付款', '去支付', '立即支付', '支付提醒',
+    '付款提醒', '待还款', '还款提醒', '账单提醒', '逾期提醒', '应还', '最后还款日',
+  ];
+
+  /// 交易完成语义：出现即认为是真实账单，广告/提醒词不再拦截。
+  static const List<String> paymentDoneKeywords = [
+    '成功', '已支付', '已付款', '已扣', '已收', '已还', '已退', '已充',
+    '已缴', '到账', '已存', '已转',
+  ];
+
+  /// 是否应跳过该通知；返回跳过原因，不跳过返回 null。
+  static String? skipReason(String text) {
+    if (paymentDoneKeywords.any(text.contains)) return null;
+    if (pendingKeywords.any(text.contains)) return '待支付/还款提醒（未发生交易）';
+    if (adKeywords.any(text.contains)) return '广告/推销通知';
+    return null;
+  }
 
   /// 紧邻语义关键词的金额（优先）：关键词后 12 个非数字字符内的数字。
   /// 数字后须接单位/标点/空白/结尾，避免把「尾号1234」当金额。
@@ -134,6 +166,9 @@ class NotificationParser {
   }) {
     final text = ('$title\n$body').trim();
     if (text.isEmpty) return null;
+
+    // 广告 / 待支付提醒不入账（0.6.0）。
+    if (skipReason(text) != null) return null;
 
     final amount = _extractAmount(text);
     if (amount == null || amount <= 0) return null;
@@ -246,12 +281,18 @@ class NotificationParser {
     return '';
   }
 
-  /// 无包名映射时的来源标签：取标题（去掉常见前后缀）。
+  /// 无包名映射时的来源标签：优先识别银行名，其次取标题（去掉常见前后缀）。
+  /// 保证非空——支付软件/来源一律进备注（0.6.0）。
   static String _fallbackSource(String title) {
     var t = title.trim();
     for (final s in ['【', '】', '[', ']']) {
       t = t.replaceAll(s, '');
     }
+    final bank = RegExp(
+      '((?:工商|建设|农业|中国|招商|交通|邮储|浦发|中信|光大|民生|兴业|平安|广发|华夏|北京|上海)银行)',
+    ).firstMatch(t);
+    if (bank != null) return bank.group(1)!;
+    if (t.isEmpty) return '支付通知';
     return t.length > 8 ? t.substring(0, 8) : t;
   }
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_miuix/miuix.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
@@ -15,8 +16,11 @@ class MonthSummaryHeader extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 6, 20, 14),
-      child: Row(
-        children: <Widget>[
+      child: MiuixCard(
+        cornerRadius: 18,
+        insideMargin: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+        child: Row(
+          children: <Widget>[
           Expanded(
             child: _SummaryItem(
               label: '本月总支出',
@@ -38,6 +42,7 @@ class MonthSummaryHeader extends StatelessWidget {
             ),
           ),
         ],
+      ),
       ),
     );
   }

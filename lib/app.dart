@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_miuix/miuix.dart';
 import 'package:provider/provider.dart';
 import 'package:sqflite/sqflite.dart' as sq;
 
@@ -84,6 +85,16 @@ class QianjiApp extends StatelessWidget {
           theme: AppTheme.light(),
           darkTheme: AppTheme.dark(),
           themeMode: settings.themeMode,
+          // miuix 主题随明暗模式切换（HyperOS 风格组件库）
+          builder: (context, child) {
+            final brightness = Theme.of(context).brightness;
+            return MiuixTheme(
+              data: brightness == Brightness.dark
+                  ? MiuixThemeData.dark()
+                  : MiuixThemeData.light(),
+              child: child ?? const SizedBox.shrink(),
+            );
+          },
           home: const HomePage(),
         ),
       ),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_miuix/miuix.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
@@ -41,30 +42,33 @@ class _SettingsPageState extends State<SettingsPage> {
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: <Widget>[
           const _SectionTitle('外观'),
-          SwitchListTile(
-            title: const Text('暗黑模式'),
-            subtitle: const Text('切换深色配色（也可跟随系统）'),
-            value: settings.isDarkModeOn,
-            onChanged: settings.toggleDarkMode,
+          MiuixCard(
+            child: MiuixSwitchPreference(
+              title: '暗黑模式',
+              summary: '切换深色配色（也可跟随系统）',
+              value: settings.isDarkModeOn,
+              onChanged: settings.toggleDarkMode,
+            ),
           ),
           const _SectionTitle('安全'),
-          SwitchListTile(
-            title: const Text('密码锁'),
-            subtitle: Text(
-              settings.lockEnabled ? '已启用 · 启动时需输入 4 位数字密码' : '未启用',
+          MiuixCard(
+            child: MiuixSwitchPreference(
+              title: '密码锁',
+              summary:
+                  settings.lockEnabled ? '已启用 · 启动时需输入 4 位数字密码' : '未启用',
+              value: settings.lockEnabled,
+              onChanged: (value) => _toggleLock(context, settings, value),
             ),
-            value: settings.lockEnabled,
-            onChanged: (value) => _toggleLock(context, settings, value),
           ),
           const _SectionTitle('自动记账'),
           Consumer<AutoRecordController>(
-            builder: (context, auto, _) => Column(
+            builder: (context, auto, _) => MiuixCard(
+              child: Column(
               children: <Widget>[
-                SwitchListTile(
-                  title: const Text('通知自动记账'),
-                  subtitle: const Text(
-                    '监听微信 / 支付宝等支付通知，识别金额与收支方向自动入账',
-                  ),
+                MiuixSwitchPreference(
+                  title: '通知自动记账',
+                  summary:
+                      '监听微信 / 支付宝等支付通知，识别金额与收支方向自动入账',
                   value: auto.enabled,
                   onChanged: (value) => _toggleAutoRecord(context, auto, value),
                 ),
@@ -152,7 +156,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => _showDiagLog(context),
                 ),
-              ],
+                ],
+              ),
             ),
           ),
           const _SectionTitle('数据'),

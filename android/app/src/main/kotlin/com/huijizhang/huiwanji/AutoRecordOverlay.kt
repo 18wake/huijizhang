@@ -144,6 +144,15 @@ object AutoRecordOverlay {
         }
         wm.addView(root, params)
         request.view = root
+        // 入场动画（0.6.0）：淡入 + 轻微放大，柔和不生硬
+        root.alpha = 0f
+        root.scaleX = 0.92f
+        root.scaleY = 0.92f
+        root.animate()
+            .alpha(1f).scaleX(1f).scaleY(1f)
+            .setDuration(220)
+            .setInterpolator(android.view.animation.DecelerateInterpolator())
+            .start()
         NotificationListener.log(
             request.appContext,
             "悬浮窗展示：" + request.amountText +
@@ -185,9 +194,30 @@ object AutoRecordOverlay {
         val wm = request.windowManager
         request.windowManager = null
         if (view != null && wm != null) {
+            // 退场动画（0.6.0）：淡出 + 轻微缩小后再移除；回调不等动画，账目即时生效
             try {
-                wm.removeView(view)
+                view.animate()
+                    .alpha(0f).scaleX(0.94f).scaleY(0.94f)
+                    .setDuration(150)
+                    .withEndAction {
+                        try {
+                            wm.removeView(view)
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    .start()
+                // 兜底：动画未回调也要摘除窗口
+                mainHandler.postDelayed({
+                    try {
+                        wm.removeView(view)
+                    } catch (_: Throwable) {
+                    }
+                }, 500)
             } catch (_: Throwable) {
+                try {
+                    wm.removeView(view)
+                } catch (_: Throwable) {
+                }
             }
         }
         val callback = request.callback

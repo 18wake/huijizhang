@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_miuix/miuix.dart';
 import 'package:intl/intl.dart';
 import 'package:lunar/lunar.dart';
 import 'package:provider/provider.dart';
@@ -184,14 +185,12 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
 
   // ------------------------------------------------------------- 日历卡片
   Widget _calendarCard(bool isDark) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-      padding: const EdgeInsets.fromLTRB(6, 10, 6, 8),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1A1F27) : Colors.white,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      child: MiuixCard(
+        cornerRadius: 16,
+        insideMargin: const EdgeInsets.fromLTRB(6, 10, 6, 8),
+        child: Column(
         children: <Widget>[
           _weekBar(isDark),
           TableCalendar(
@@ -248,6 +247,7 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -364,14 +364,12 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
     final double dayNet =
         selected == null ? 0 : (_dayBalance[Fmt.ymd(selected)] ?? 0);
     final List<Transaction> dayRecords = _dayRecords;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      padding: const EdgeInsets.fromLTRB(12, 14, 12, 0),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1A1F27) : Colors.white,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      child: MiuixCard(
+        cornerRadius: 16,
+        insideMargin: const EdgeInsets.fromLTRB(12, 14, 12, 0),
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           // 分段式 Tab：收&支 / 结余 / 收入 / 支出（过滤下方当日账单）
@@ -463,6 +461,7 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
                   ),
           ),
         ],
+      ),
       ),
     );
   }

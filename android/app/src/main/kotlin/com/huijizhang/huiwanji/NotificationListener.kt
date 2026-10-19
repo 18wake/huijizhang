@@ -37,6 +37,7 @@ class NotificationListener : NotificationListenerService() {
         private const val CHANNEL_ID = "auto_record_status"
         private const val NOTIF_ID = 7102
         private const val KEY_CAPTURED = "captured"
+        private const val KEY_CAPTURED_DATE = "captured_date"
 
         // 服务最近一次连接时间（自检/自愈用）
         private const val KEY_LAST_CONNECTED = "last_connected_at"
@@ -78,6 +79,30 @@ class NotificationListener : NotificationListenerService() {
             "退款", "红包", "充值", "缴费", "提现", "扣款", "扣费", "代扣",
             "代付", "代缴", "免密支付", "还款", "结息", "入账", "存入",
             "转入", "转出", "打款", "汇入", "退回", "返现",
+        )
+
+        // 营销/推销广告词（0.6.0）：命中且无「交易完成」语义时直接过滤，不入队不弹窗。
+        // 注意勿放「优惠/会员/保险/收益」等真账单常客词，靠 payDone 兜底也保精度。
+        private val AD_KEYWORDS = listOf(
+            "免费领取", "点击领取", "立即领取", "点击进入", "点击查看", "查看详情",
+            "秒杀", "抢购", "限时", "特惠", "立减", "可省", "折扣", "优惠券", "代金券",
+            "满减", "红包封面", "抽奖", "中奖", "恭喜", "砍价", "拼团", "邀请有礼",
+            "新人", "福利", "专场", "直播间", "预售", "定金", "开抢", "上新", "补货",
+            "积分兑换", "话费券", "体验课", "贷款", "借款", "额度", "提额", "0元购",
+            "免费试用", "开通会员", "续费提醒", "下载", "安装", "打开App", "扫码",
+            "关注", "报名", "广告", "推广",
+        )
+
+        // 未发生的交易提醒（待支付/还款提醒等）：不是真实账单，不入账。
+        private val PENDING_KEYWORDS = listOf(
+            "待支付", "待付款", "未支付", "未付款", "去支付", "立即支付", "支付提醒",
+            "付款提醒", "待还款", "还款提醒", "账单提醒", "逾期提醒", "应还", "最后还款日",
+        )
+
+        // 交易完成语义：出现即认为是真实账单，广告/提醒词不再拦截。
+        private val PAY_DONE_KEYWORDS = listOf(
+            "成功", "已支付", "已付款", "已扣", "已收", "已还", "已退", "已充",
+            "已缴", "到账", "已存", "已转",
         )
 
         /** 自动记账总开关（与 Flutter shared_preferences 同一存储文件）。 */
@@ -225,11 +250,23 @@ class NotificationListener : NotificationListenerService() {
                 } else {
                     log(context, "自检：服务健康")
                 }
-                val captured = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .getInt(KEY_CAPTURED, 0)
+                val captured = todayCaptured(
+                    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+                )
                 updateStatusNotification(context, captured, healthy)
             } catch (_: Throwable) {
             }
+        }
+
+        /** 今日已捕获条数（跨天自动清零；0.6.0）。 */
+        private fun todayCaptured(prefs: android.content.SharedPreferences): Int {
+            val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                .format(java.util.Date())
+            if (prefs.getString(KEY_CAPTURED_DATE, "") != today) {
+                prefs.edit().putString(KEY_CAPTURED_DATE, today).putInt(KEY_CAPTURED, 0).commit()
+                return 0
+            }
+            return prefs.getInt(KEY_CAPTURED, 0)
         }
 
         /** 记录本次金额，返回是否为「5 分钟内同金额」的疑似重复（仅影响弹窗提示与默认值）。 */
@@ -289,8 +326,11 @@ class NotificationListener : NotificationListenerService() {
                 while (arr.length() > MAX_PENDING) {
                     arr.remove(0)
                 }
-                val count = prefs.getInt(KEY_CAPTURED, 0) + 1
+                val count = todayCaptured(prefs) + 1
+                val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                    .format(java.util.Date())
                 prefs.edit().putString(KEY_PENDING, arr.toString())
+                    .putString(KEY_CAPTURED_DATE, today)
                     .putInt(KEY_CAPTURED, count).commit()
                 count
             }
@@ -323,7 +363,7 @@ class NotificationListener : NotificationListenerService() {
         ): Notification {
             val text = when {
                 !connected -> "服务未连接 · 打开「汇记账」可自动修复"
-                captured > 0 -> "服务运行中 · 已捕获 $captured 条支付通知"
+                captured > 0 -> "服务运行中 · 今日已捕获 $captured 条支付通知"
                 else -> "服务运行中 · 等待支付通知"
             }
             val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -448,6 +488,20 @@ class NotificationListener : NotificationListenerService() {
                     )
                 }
                 return
+            }
+            // 广告 / 待支付提醒过滤（0.6.0）：营销词命中且无交易完成语义 → 不入账。
+            val payDone = PAY_DONE_KEYWORDS.any { body.contains(it) }
+            if (!payDone) {
+                val pendingHit = PENDING_KEYWORDS.firstOrNull { body.contains(it) }
+                if (pendingHit != null) {
+                    log(this, "过滤：待支付/还款提醒（$pendingHit）「" + title.take(16) + "」")
+                    return
+                }
+                val adHit = AD_KEYWORDS.firstOrNull { body.contains(it) }
+                if (adHit != null) {
+                    log(this, "过滤：广告/推销（$adHit）「" + title.take(16) + "」")
+                    return
+                }
             }
             log(this, "捕获：$pkg「" + title.take(16) + "」金额特征=$hasMoney")
 
