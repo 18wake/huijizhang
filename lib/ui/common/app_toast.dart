@@ -42,7 +42,7 @@ class AppToast {
         message: message,
         duration: duration,
         onDismiss: () {
-          _handle?.remove();
+          handle.remove();
           if (identical(_handle, handle)) {
             _handle = null;
           }
@@ -126,16 +126,17 @@ class _ToastPillState extends State<_ToastPill>
 
   @override
   Widget build(BuildContext context) {
-    return Positioned(
-      left: 24,
-      right: 24,
-      bottom: 108,
-      child: FadeTransition(
-        opacity: _fade,
-        child: ScaleTransition(
-          scale: _scale,
-          alignment: Alignment.center,
-          child: Center(
+    // 不能用 Positioned：它被 IgnorePointer 包裹而非 Stack 直接子节点，
+    // release 下 ParentData 类型断言失败 → 整屏灰底 ErrorWidget（toast 灰屏 bug）。
+    return Align(
+      alignment: Alignment.bottomCenter,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 24, right: 24, bottom: 108),
+        child: FadeTransition(
+          opacity: _fade,
+          child: ScaleTransition(
+            scale: _scale,
+            alignment: Alignment.center,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 340),
               child: Container(

@@ -6,7 +6,6 @@ import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.ServiceInfo
-import android.graphics.BitmapFactory
 import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
@@ -42,6 +41,7 @@ class NotificationListener : NotificationListenerService() {
 
         // 服务最近一次连接时间（自检/自愈用）
         private const val KEY_LAST_CONNECTED = "last_connected_at"
+private const val KEY_DIAG_DATE = "diag_log_date"
 
         // 超过该时长未上报连接即视为「未连接」，触发自动重绑
         private const val CONNECTED_FRESH_MS = 5 * 60 * 1000L
@@ -53,12 +53,34 @@ class NotificationListener : NotificationListenerService() {
         private const val KEY_RECENT = "recent"
         private const val DUP_WINDOW_MS = 5 * 60 * 1000L
 
-        // 常见支付类 App 包名
+        // 常见支付类 App 包名（问题⑤：国内外常用支付软件白名单）
         private val PAY_PACKAGES = setOf(
-            "com.tencent.mm",              // 微信
-            "com.eg.android.AlipayGphone", // 支付宝
-            "com.tencent.mobileqq",        // QQ 钱包
-            "com.unionpay",                // 云闪付
+            "com.tencent.mm",               // 微信
+            "com.eg.android.AlipayGphone",  // 支付宝
+            "com.tencent.mobileqq",         // QQ 钱包
+            "com.unionpay",                 // 云闪付
+            "com.paypal.android.p2pmobile", // PayPal
+            "com.google.android.apps.walletnfcrel", // Google Pay
+            "com.samsung.android.spay",     // Samsung Pay
+        )
+
+        // 短信应用（银行短信经短信 App 送达，靠标题识别银行）
+        private val SMS_PACKAGES = setOf(
+            "com.android.mms",
+            "com.android.mms.service",
+            "com.google.android.apps.messaging",
+            "com.samsung.android.messaging",
+            "com.xiaomi.mms",
+        )
+
+        // 银行类来源：标题命中（银行/信用卡/955xx…）或包名片段命中
+        private val BANK_TITLE_REGEX = Regex(
+            "银行|信用社|农商|信用卡|储蓄卡|955\\d{2}|Bank",
+            RegexOption.IGNORE_CASE,
+        )
+        private val BANK_PACKAGE_KEYWORDS = listOf(
+            "bank", "icbc", "cmb", "citic", "spdb", "cib", "ceb", "pab",
+            "chinamworld", "abchina", "hsbc",
         )
 
         // 金额特征（0.5.1 放宽）：¥30.00 / ￥30 / 30.00元 / 人民币30元 /
@@ -83,6 +105,7 @@ class NotificationListener : NotificationListenerService() {
         )
 
         // 营销/推销广告词（0.6.0）：命中且无「交易完成」语义时直接过滤，不入队不弹窗。
+        // 「扫码」已收窄为「扫码领取」（问题⑥：「扫码支付0.01元」曾被误当广告过滤）。
         // 注意勿放「优惠/会员/保险/收益」等真账单常客词，靠 payDone 兜底也保精度。
         private val AD_KEYWORDS = listOf(
             "免费领取", "点击领取", "立即领取", "点击进入", "点击查看", "查看详情",
@@ -90,7 +113,7 @@ class NotificationListener : NotificationListenerService() {
             "满减", "红包封面", "抽奖", "中奖", "恭喜", "砍价", "拼团", "邀请有礼",
             "新人", "福利", "专场", "直播间", "预售", "定金", "开抢", "上新", "补货",
             "积分兑换", "话费券", "体验课", "贷款", "借款", "额度", "提额", "0元购",
-            "免费试用", "开通会员", "续费提醒", "下载", "安装", "打开App", "扫码",
+            "免费试用", "开通会员", "续费提醒", "下载", "安装", "打开App", "扫码领取",
             "关注", "报名", "广告", "推广",
         )
 
@@ -195,6 +218,14 @@ class NotificationListener : NotificationListenerService() {
         fun log(context: Context, msg: String) {
             try {
                 val file = java.io.File(context.filesDir, DIAG_FILE)
+                // 问题⑧：诊断日志每天清理一次——跨天首次写入自动清空重新记录
+                val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                    .format(java.util.Date())
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                if (prefs.getString(KEY_DIAG_DATE, "") != today) {
+                    prefs.edit().putString(KEY_DIAG_DATE, today).apply()
+                    if (file.exists()) file.delete()
+                }
                 if (file.length() > DIAG_MAX_BYTES) {
                     // 超限只保留后半段
                     val text = file.readText()
@@ -372,16 +403,9 @@ class NotificationListener : NotificationListenerService() {
             } else {
                 @Suppress("DEPRECATION") Notification.Builder(context)
             }
-            // 小图标 = 白色「账」字剪影（Android 通知小图标只渲染单色）；
-            // 大图标 = 新版应用图标，MIUI/原生通知栏都会展示这张图。
-            val largeIcon = try {
-                BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher)
-            } catch (_: Throwable) {
-                null
-            }
+            // 小图标 = 白色「账」字剪影（问题⑦：不再设大图标，通知右侧不再出现应用图标）
             return builder
-                .setSmallIcon(R.mipmap.ic_notification)
-                .setLargeIcon(largeIcon)
+                .setSmallIcon(R.mipmap.ic_stat_huijizhang)
                 .setContentTitle("汇记账自动记账")
                 .setContentText(text)
                 .setOngoing(true)
@@ -482,6 +506,17 @@ class NotificationListener : NotificationListenerService() {
             val text = if (extraBits.isEmpty()) textMain else "$textMain\n$extraBits"
             val body = "$title\n$text"
             if (body.isBlank()) return
+
+            // 问题⑤：只识别国内外常用支付来源（支付 App / 银行类 / 短信应用），
+            // 购物等第三方 App 的营销推送（淘宝等）不再入队弹窗。
+            val bankish = BANK_TITLE_REGEX.containsMatchIn(title) ||
+                BANK_PACKAGE_KEYWORDS.any { pkg.contains(it, ignoreCase = true) }
+            if (!(PAY_PACKAGES.contains(pkg) || SMS_PACKAGES.contains(pkg) || bankish)) {
+                if (MONEY_REGEX.containsMatchIn(body)) {
+                    log(this, "过滤：非支付来源 $pkg「" + title.take(16) + "」")
+                }
+                return
+            }
 
             // 粗筛（问题1修复）：非支付记录直接忽略——必须同时命中「金额特征 + 支付关键词」，
             // 微信聊天等含数字的通知不再入队、不再产生「无法解析金额」噪音。

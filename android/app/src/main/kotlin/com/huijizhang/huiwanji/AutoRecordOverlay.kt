@@ -52,6 +52,9 @@ object AutoRecordOverlay {
         var windowManager: WindowManager? = null
         var callback: Callback? = null
         var isDuplicate = false
+
+        /** 用户已点选但未确认的分类（超时兜底采用；null = 未选）。 */
+        var selectedCategory: String? = null
         var timeout: Runnable? = null
     }
 
@@ -78,6 +81,7 @@ object AutoRecordOverlay {
         callback: Callback,
     ) {
         mainHandler.post {
+            var pendingRequest: RequestState? = null
             try {
                 if (!Settings.canDrawOverlays(context)) {
                     NotificationListener.log(
@@ -88,6 +92,7 @@ object AutoRecordOverlay {
                     return@post
                 }
                 val request = RequestState().also {
+                    pendingRequest = it
                     it.appContext = context.applicationContext
                     it.amountText = amountText
                     it.subtitle = subtitle
@@ -111,8 +116,16 @@ object AutoRecordOverlay {
             } catch (t: Throwable) {
                 try {
                     NotificationListener.log(context, "悬浮窗异常：" + t.javaClass.simpleName)
-                    settleAll(if (isDuplicate) "skip" else null, null)
-                    callback.onDecide(if (isDuplicate) "skip" else null, null)
+                    // 只结算失败的这一条，绝不连坐排队中的弹窗
+                    // （旧版 settleAll 会把所有弹窗瞬间默认决策 → 「不弹窗直接记成其他」）
+                    val failed = pendingRequest
+                    if (failed != null) {
+                        if (!failed.decided) {
+                            settle(failed, if (failed.isDuplicate) "skip" else null, null, "展示异常")
+                        }
+                    } else {
+                        callback.onDecide(if (isDuplicate) "skip" else null, null)
+                    }
                 } catch (_: Throwable) {
                 }
             }
@@ -130,7 +143,9 @@ object AutoRecordOverlay {
             request.amountText,
             request.subtitle,
             request.isDuplicate,
-        ) { action, category -> settle(request, action, category, "用户决策") }
+            onSelect = { key -> request.selectedCategory = key },
+            onDecide = { action, category -> settle(request, action, category, "用户决策") },
+        )
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -166,11 +181,12 @@ object AutoRecordOverlay {
     private fun armTimeout(request: RequestState) {
         request.timeout?.let { mainHandler.removeCallbacks(it) }
         val task = Runnable {
+            val picked = request.selectedCategory
             settle(
                 request,
-                if (request.isDuplicate) "skip" else null,
-                null,
-                "超时无操作",
+                if (picked != null) "record" else if (request.isDuplicate) "skip" else null,
+                picked,
+                if (picked != null) "超时采用已选分类" else "超时无操作",
             )
         }
         request.timeout = task
@@ -261,6 +277,7 @@ object AutoRecordOverlay {
         amountText: String,
         subtitle: String,
         isDuplicate: Boolean,
+        onSelect: (String?) -> Unit,
         onDecide: (String?, String?) -> Unit,
     ): View {
         val density = context.resources.displayMetrics.density
@@ -315,13 +332,33 @@ object AutoRecordOverlay {
             })
         }
 
+        // 分类点选仅高亮，需点「记账」确认（问题③：修复「点了分类弹窗直接消失」）
+        val chipViews = mutableMapOf<String, TextView>()
+        var selectedKey: String? = null
+        fun styleChip(tv: TextView, selected: Boolean) {
+            tv.setTextColor(if (selected) Color.WHITE else Color.parseColor("#2F6BFF"))
+            tv.background = GradientDrawable().apply {
+                cornerRadius = dp(10f).toFloat()
+                setColor(if (selected) Color.parseColor("#2F6BFF") else Color.parseColor("#EEF3FF"))
+            }
+        }
+        fun applySelection(key: String?) {
+            selectedKey = key
+            chipViews.forEach { (k, v) -> styleChip(v, k == key) }
+            onSelect(key)
+        }
+        fun onTapChip(key: String) {
+            applySelection(if (selectedKey == key) null else key)
+            currentRequest?.let { armTimeout(it) }
+        }
+
         // 支出 / 收入 两档切换
         val tabRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(14f), 0, dp(4f))
         }
-        val expenseGrid = buildChipGrid(context, expenseCategories, 4, onDecide)
-        val incomeGrid = buildChipGrid(context, incomeCategories, 3, onDecide)
+        val expenseGrid = buildChipGrid(context, expenseCategories, 4, chipViews, ::onTapChip)
+        val incomeGrid = buildChipGrid(context, incomeCategories, 3, chipViews, ::onTapChip)
         var currentTab = "expense"
         val tabs = mutableMapOf<String, TextView>()
         fun styleTab(tv: TextView, selected: Boolean) {
@@ -385,18 +422,19 @@ object AutoRecordOverlay {
                 cornerRadius = dp(12f).toFloat()
                 setColor(Color.parseColor("#2F6BFF"))
             }
-            setOnClickListener { onDecide("record", null) }
+            setOnClickListener { onDecide("record", selectedKey) }
         })
         root.addView(buttons)
         return root
     }
 
-    /** 分类网格：[perRow] 列 × N 排，点选即入账。 */
+    /** 分类网格：[perRow] 列 × N 排，点选仅高亮，需「记账」确认（问题③）。 */
     private fun buildChipGrid(
         context: Context,
         chips: List<Pair<String, String>>,
         perRow: Int,
-        onDecide: (String?, String?) -> Unit,
+        chipViews: MutableMap<String, TextView>,
+        onTap: (String) -> Unit,
     ): View {
         val density = context.resources.displayMetrics.density
         fun dp(v: Float): Int = (v * density + 0.5f).toInt()
@@ -425,8 +463,9 @@ object AutoRecordOverlay {
                     cornerRadius = dp(10f).toFloat()
                     setColor(Color.parseColor("#EEF3FF"))
                 }
-                setOnClickListener { onDecide("record", key) }
+                setOnClickListener { onTap(key) }
             }
+            chipViews[key] = tv
             val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             lp.marginEnd = dp(6f)
             val target = row ?: continue

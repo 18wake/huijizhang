@@ -156,6 +156,30 @@ class AutoRecordService {
     }
   }
 
+  /// ───────────── CSV 导入（其他记账 App 迁移）─────────────
+
+  /// 打开系统文件选择器挑 CSV。返回 {name, bytes}，用户取消返回 null。
+  static Future<Map<Object?, Object?>?> pickCsvFile() async {
+    try {
+      final picked =
+          await _channel.invokeMethod<Map<Object?, Object?>>('pickCsvFile');
+      return picked;
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// GBK / GB18030 字节流解码为字符串（UTF-8 解码失败时的兜底）。
+  static Future<String?> decodeGbk(Uint8List bytes) async {
+    try {
+      return await _channel.invokeMethod<String>('decodeGbk', {'bytes': bytes});
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// 请求常驻通知的运行时权限（Android 13+ POST_NOTIFICATIONS）。
   static Future<void> requestNotifPermission() async {
     try {

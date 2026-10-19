@@ -1,13 +1,20 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/constants/categories.dart';
+import '../../core/utils/formatters.dart';
 import '../../data/db/database_helper.dart';
+import '../../data/models/transaction.dart';
 import '../../data/repositories/transaction_repository.dart';
 import '../../data/services/auto_record_service.dart';
 import '../../data/services/backup_service.dart';
+import '../../data/services/csv_import_service.dart';
 import '../../state/auto_record_controller.dart';
+import '../../state/books_controller.dart';
 import '../../state/home_controller.dart';
 import '../../state/settings_controller.dart';
 import '../common/app_toast.dart';
@@ -162,6 +169,12 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const _SectionTitle('数据'),
+          ListTile(
+            leading: const Icon(Icons.file_open_outlined),
+            title: const Text('导入 CSV（其他记账 App）'),
+            subtitle: const Text('支持随手记 / 钱迹等导出的 CSV，导入前可预览确认'),
+            onTap: () => _importCsv(context),
+          ),
           ListTile(
             leading: const Icon(Icons.save_alt_outlined),
             title: const Text('导出本地备份（CSV）'),
@@ -460,6 +473,135 @@ class _SettingsPageState extends State<SettingsPage> {
     } catch (e) {
       AppToast.showIn(toastOverlay, '导出失败：$e');
     }
+  }
+
+  /// 导入其他记账 App 导出的 CSV：选文件 → 解码 → 解析 → 预览确认 → 批量入库。
+  Future<void> _importCsv(BuildContext context) async {
+    final repo = context.read<TransactionRepository>();
+    final books = context.read<BooksController>();
+    final home = context.read<HomeController>();
+    final toastOverlay = Overlay.of(context, rootOverlay: true);
+
+    final picked = await AutoRecordService.pickCsvFile();
+    if (picked == null) {
+      return; // 用户取消
+    }
+    final bytes = picked['bytes'];
+    final fileName = (picked['name'] as String?) ?? 'import.csv';
+    if (bytes == null) {
+      AppToast.showIn(toastOverlay, '读取文件失败');
+      return;
+    }
+    // 编码：UTF-8 优先（含 BOM），失败再走 GBK / GB18030。
+    String text;
+    try {
+      text = utf8.decode(bytes as List<int>);
+    } catch (_) {
+      final decoded = await AutoRecordService.decodeGbk(bytes as Uint8List);
+      if (decoded == null) {
+        AppToast.showIn(toastOverlay, '文件编码无法识别');
+        return;
+      }
+      text = decoded;
+    }
+    final CsvImportResult result;
+    try {
+      result = CsvImportService.parse(text);
+    } on FormatException catch (e) {
+      AppToast.showIn(toastOverlay, '无法导入：${e.message}');
+      return;
+    }
+    if (result.isEmpty) {
+      AppToast.showIn(
+        toastOverlay,
+        '没有可导入的记录（跳过 ${result.skipped.length} 行）',
+      );
+      return;
+    }
+    if (!context.mounted) {
+      return;
+    }
+    final confirmed = await _confirmImport(context, fileName, result);
+    if (confirmed != true) {
+      return;
+    }
+    final bookId = books.currentBookId ?? home.bookId ?? 1;
+    final txs = result.entries
+        .map((CsvImportEntry e) => Transaction(
+              amount: e.amount,
+              type: e.type,
+              categoryIcon: e.categoryKey,
+              categoryName: e.categoryName,
+              note: e.note.isEmpty ? null : e.note,
+              billTime: e.billTime,
+              accountBookId: bookId,
+            ))
+        .toList();
+    await repo.insertMany(txs);
+    await home.refresh();
+    AutoRecordService.logEvent('CSV 导入 ${txs.length} 条（$fileName）');
+    AppToast.showIn(toastOverlay, '已导入 ${txs.length} 条账单');
+  }
+
+  /// 导入预览确认：条数、收支分布、未识别分类与跳过行提示、前 5 条样本。
+  Future<bool?> _confirmImport(
+    BuildContext context,
+    String fileName,
+    CsvImportResult result,
+  ) {
+    final sample = result.entries.take(5).toList();
+    return showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('导入 ${result.entries.length} 条账单？'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                '$fileName\n'
+                '共 ${result.totalRows} 行 · 支出 '
+                '${result.countOfType(TxType.expense)} · 收入 '
+                '${result.countOfType(TxType.income)} · 转账 '
+                '${result.countOfType(TxType.transfer)}',
+              ),
+              if (result.guessedCount > 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    '其中 ${result.guessedCount} 条未识别分类，将归入「其他」',
+                  ),
+                ),
+              if (result.skipped.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    '${result.skipped.length} 行无法识别将跳过，'
+                    '例如：${result.skipped.first}',
+                  ),
+                ),
+              const SizedBox(height: 8),
+              for (final CsvImportEntry e in sample)
+                Text(
+                  '· ${Fmt.ymdhm(e.billTime)}  '
+                  '${Fmt.signed(e.type, e.amount)}  ${e.categoryName}',
+                ),
+            ],
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('导入'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _clearData(BuildContext context) async {

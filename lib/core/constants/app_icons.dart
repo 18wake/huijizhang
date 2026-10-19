@@ -55,9 +55,10 @@ class AppIcons {
   };
 
   /// 顶栏动作图标名。
+  /// stats = 支付（支出）类别图标倒数第 2 个：pet → cat（12 类里第 11 位）。
   static const Map<String, String> action = <String, String>{
     'calendar': 'calendar',
-    'stats': 'chart-increasing',
+    'stats': 'cat',
   };
 
   /// 备用图库（自定义分类挑图标）：图标名 → 展示名。

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import io.flutter.embedding.android.FlutterActivity
@@ -14,6 +15,9 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private val channelName = "com.huijizhang.huiwanji/auto_record"
+
+    /** CSV 文件选择器挂起的结果（选择完成后回传 {name, bytes}）。 */
+    private var pendingCsvResult: MethodChannel.Result? = null
 
     companion object {
         /** 供 NotificationListener 反向调用（实时入账通知）；引擎销毁后置空。 */
@@ -102,8 +106,101 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
+                // 打开系统文件选择器挑一个 CSV，回传 {name, bytes}（bytes 为原始字节，
+                // 编码交给 Dart 判断，UTF-8 失败再走 decodeGbk）
+                "pickCsvFile" -> {
+                    if (pendingCsvResult != null) {
+                        result.error("busy", "文件选择器已打开", null)
+                    } else {
+                        try {
+                            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "*/*"
+                                putExtra(
+                                    Intent.EXTRA_MIME_TYPES,
+                                    arrayOf(
+                                        "text/csv",
+                                        "text/comma-separated-values",
+                                        "application/vnd.ms-excel",
+                                        "text/plain",
+                                    ),
+                                )
+                            }
+                            pendingCsvResult = result
+                            startActivityForResult(intent, 4201)
+                        } catch (e: Throwable) {
+                            pendingCsvResult = null
+                            result.error("picker", e.message, null)
+                        }
+                    }
+                }
+                // GBK / GB18030 字节流 → 字符串（微信读书、随手记等导出常见编码）
+                "decodeGbk" -> {
+                    val bytes = call.argument<ByteArray>("bytes")
+                    if (bytes == null) {
+                        result.error("args", "缺少 bytes", null)
+                    } else {
+                        try {
+                            result.success(
+                                String(bytes, java.nio.charset.Charset.forName("GB18030")),
+                            )
+                        } catch (_: Throwable) {
+                            try {
+                                result.success(
+                                    String(bytes, java.nio.charset.Charset.forName("GBK")),
+                                )
+                            } catch (e: Throwable) {
+                                result.error("decode", e.message, null)
+                            }
+                        }
+                    }
+                }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == 4201) {
+            val pending = pendingCsvResult
+            pendingCsvResult = null
+            if (pending == null) {
+                super.onActivityResult(requestCode, resultCode, data)
+                return
+            }
+            if (resultCode != RESULT_OK || data?.data == null) {
+                // 用户取消：回 null，Dart 静默返回
+                pending.success(null)
+                return
+            }
+            try {
+                val uri = data.data!!
+                val name = queryDisplayName(uri) ?: "import.csv"
+                val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                val map = HashMap<String, Any?>()
+                map["name"] = name
+                map["bytes"] = bytes
+                pending.success(map)
+            } catch (e: Throwable) {
+                pending.error("read", e.message, null)
+            }
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(uri, null, null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) c.getString(idx) else null
+                } else {
+                    null
+                }
+            }
+        } catch (_: Throwable) {
+            null
         }
     }
 
