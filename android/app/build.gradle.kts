@@ -21,12 +21,11 @@ android {
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
-        versionCode = 52
-        versionName = "0.5.2"
+        // 版本号以 pubspec.yaml 的 version: x.y.z+code 为准（勿在此硬编码，
+        // 否则会覆盖 pubspec 导致 About/系统版本显示错误）。split APK 时 Flutter 会
+        // 自动给每个 ABI 的 versionCode 加 1000 * ABI_VERSION。
+        versionCode = flutter.versionCode
+        versionName = flutter.versionName
     }
 
     buildTypes {

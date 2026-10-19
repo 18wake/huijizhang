@@ -6,6 +6,7 @@ import '../../data/models/account_book.dart';
 import '../../state/books_controller.dart';
 import '../../state/home_controller.dart';
 import '../common/app_menu.dart';
+import '../common/app_toast.dart';
 import '../home/widgets/day_group_header.dart';
 
 /// ★ 我的账本（二期）：多账本管理——新建 / 重命名 / 归档 / 删除 / 切换。
@@ -162,9 +163,7 @@ class AccountBooksPage extends StatelessWidget {
     }
     await context.read<HomeController>().setBook(book.id);
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已切换到「${book.name}」')),
-      );
+      AppToast.show(context, '已切换到「${book.name}」');
     }
   }
 
@@ -180,8 +179,7 @@ class AccountBooksPage extends StatelessWidget {
       case 'archive':
         await books.setArchived(book, true);
         if (context.mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('已归档「${book.name}」')));
+          AppToast.show(context, '已归档「${book.name}」');
         }
       case 'unarchive':
         await books.setArchived(book, false);
@@ -221,8 +219,7 @@ class AccountBooksPage extends StatelessWidget {
     }
     await context.read<HomeController>().setBook(books.currentBookId);
     if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('已删除「${book.name}」')));
+      AppToast.show(context, '已删除「${book.name}」');
     }
   }
 
@@ -262,8 +259,7 @@ class AccountBooksPage extends StatelessWidget {
     if (book == null) {
       await books.create(trimmed);
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('已创建「$trimmed」')));
+        AppToast.show(context, '已创建「$trimmed」');
       }
     } else {
       await books.rename(book, trimmed);

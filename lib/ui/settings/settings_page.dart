@@ -10,6 +10,7 @@ import '../../data/services/backup_service.dart';
 import '../../state/auto_record_controller.dart';
 import '../../state/home_controller.dart';
 import '../../state/settings_controller.dart';
+import '../common/app_toast.dart';
 
 /// 设置·关于：暗黑模式、密码锁、本地数据备份（导出 CSV）、清除本地数据。
 class SettingsPage extends StatefulWidget {
@@ -176,7 +177,16 @@ class _SettingsPageState extends State<SettingsPage> {
           const _SectionTitle('关于'),
           const ListTile(
             title: Text('汇记账'),
-            subtitle: Text('本地存储 · 暂不提供账号云同步\n数据仅保存在本机，卸载 App 即彻底删除'),
+          ),
+          const ListTile(
+            title: Text('开源与致谢'),
+            subtitle: Text(
+              '版本 ${SettingsController.appVersion} · MIT 开源协议\n'
+              'github.com/18wake/huijizhang\n'
+              '本项目基于 flutter_miuix、sqflite、provider、shared_preferences、'
+              'table_calendar、lunar、flutter_svg（Fluent Emoji 图标，MIT）等'
+              '开源项目构建，谨向各项目作者致谢。',
+            ),
           ),
         ],
       ),
@@ -288,14 +298,11 @@ class _SettingsPageState extends State<SettingsPage> {
   ) async {
     final ok = await auto.repairService();
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            ok
-                ? '已请求系统重新连接监听服务，请再收一条支付通知试试'
-                : '修复失败 · 请到系统设置中把「通知使用权」关掉再重新开启',
-          ),
-        ),
+      AppToast.show(
+        context,
+        ok
+            ? '已请求系统重新连接监听服务，请再收一条支付通知试试'
+            : '修复失败 · 请到系统设置中把「通知使用权」关掉再重新开启',
       );
     }
   }
@@ -311,10 +318,9 @@ class _SettingsPageState extends State<SettingsPage> {
       await AutoRecordService.requestNotifPermission();
     }
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(value ? '已开启通知自动记账' : '已关闭通知自动记账'),
-        ),
+      AppToast.show(
+        context,
+        value ? '已开启通知自动记账' : '已关闭通知自动记账',
       );
     }
   }
@@ -409,9 +415,7 @@ class _SettingsPageState extends State<SettingsPage> {
     // 从系统设置返回后刷新授权状态
     await auto.refreshListenerStatus();
     if (context.mounted && auto.listenerEnabled) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('通知读取权限已开启')),
-      );
+      AppToast.show(context, '通知读取权限已开启');
     }
   }
 
@@ -422,22 +426,19 @@ class _SettingsPageState extends State<SettingsPage> {
     await auto.openOverlaySettings();
     await auto.refreshListenerStatus();
     if (context.mounted && auto.overlayEnabled) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('悬浮窗权限已开启')),
-      );
+      AppToast.show(context, '悬浮窗权限已开启');
     }
   }
 
   Future<void> _syncNow(BuildContext context, AutoRecordController auto) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final toastOverlay = Overlay.of(context, rootOverlay: true);
     final count = await auto.syncNow();
     if (context.mounted && count > 0) {
       await context.read<HomeController>().refresh();
     }
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(count > 0 ? '已自动记账 $count 笔' : '暂无新的支付通知'),
-      ),
+    AppToast.showIn(
+      toastOverlay,
+      count > 0 ? '已自动记账 $count 笔' : '暂无新的支付通知',
     );
   }
 
@@ -448,21 +449,22 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _exportCsv(BuildContext context) async {
     final repo = context.read<TransactionRepository>();
-    final messenger = ScaffoldMessenger.of(context);
+    final toastOverlay = Overlay.of(context, rootOverlay: true);
     try {
       final rows = await repo.all();
       final file = await BackupService.exportTransactions(rows);
-      messenger.showSnackBar(
-        SnackBar(content: Text('已导出 ${rows.length} 条账单：\n${file.path}')),
+      AppToast.showIn(
+        toastOverlay,
+        '已导出 ${rows.length} 条账单：\n${file.path}',
       );
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('导出失败：$e')));
+      AppToast.showIn(toastOverlay, '导出失败：$e');
     }
   }
 
   Future<void> _clearData(BuildContext context) async {
     final home = context.read<HomeController>();
-    final messenger = ScaffoldMessenger.of(context);
+    final toastOverlay = Overlay.of(context, rootOverlay: true);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -488,7 +490,7 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     await DatabaseHelper.instance.clearAllData();
     await home.refresh();
-    messenger.showSnackBar(const SnackBar(content: Text('本地数据已全部清除')));
+    AppToast.showIn(toastOverlay, '本地数据已全部清除');
   }
 }
 

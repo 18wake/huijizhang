@@ -521,16 +521,14 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Row(
           children: <Widget>[
-            Container(
+            SizedBox(
               width: 36,
               height: 36,
-              decoration: BoxDecoration(
-                color: isDark ? Colors.white10 : const Color(0xFFF0F2F5),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: CategoryIcon(
-                name: CustomCategories.iconNameOfKey(tx.categoryIcon),
-                size: 18,
+              child: Center(
+                child: CategoryIcon(
+                  name: CustomCategories.iconNameOfKey(tx.categoryIcon),
+                  size: 22,
+                ),
               ),
             ),
             const SizedBox(width: 10),
@@ -763,16 +761,14 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
                           itemBuilder: (context, index) {
                             final Transaction tx = records[index];
                             return ListTile(
-                              leading: Container(
+                              leading: SizedBox(
                                 width: 38,
                                 height: 38,
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFF0F2F5),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: CategoryIcon(
-                                  name: CustomCategories.iconNameOfKey(tx.categoryIcon),
-                                  size: 19,
+                                child: Center(
+                                  child: CategoryIcon(
+                                    name: CustomCategories.iconNameOfKey(tx.categoryIcon),
+                                    size: 22,
+                                  ),
                                 ),
                               ),
                               title: Text(tx.categoryName),

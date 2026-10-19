@@ -12,6 +12,7 @@ import '../../state/books_controller.dart';
 import '../../state/custom_categories.dart';
 import '../../state/home_controller.dart';
 import '../common/app_menu.dart';
+import '../common/app_toast.dart';
 import '../common/wheel_date_picker.dart';
 import '../home/widgets/day_group_header.dart';
 
@@ -56,8 +57,7 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
         ? '没有到期的计划'
         : '已生成 ${result.count} 笔账单'
             '${result.finished > 0 ? '，${result.finished} 个计划已结束' : ''}';
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    AppToast.show(context, message);
     // 生成的账单会影响主页 / 月度统计
     if (mounted && result.count > 0) {
       await _refreshHome();
@@ -328,14 +328,9 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
         final result = await _repository.generateNext(plan.id!);
         await _load();
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                result.count > 0
-                    ? '已生成 1 笔账单'
-                    : '该计划已结束，无法继续生成',
-              ),
-            ),
+          AppToast.show(
+            context,
+            result.count > 0 ? '已生成 1 笔账单' : '该计划已结束，无法继续生成',
           );
         }
       case 'edit':
@@ -648,14 +643,11 @@ class _PlanEditorState extends State<_PlanEditor> {
     final interval = int.tryParse(_interval.text.trim()) ?? 1;
     final periods = int.tryParse(_periods.text.trim()) ?? 0;
     if (name.isEmpty || amount <= 0 || interval < 1) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请填写名称、金额（大于 0）与合法的间隔')),
-      );
+      AppToast.show(context, '请填写名称、金额（大于 0）与合法的间隔');
       return;
     }
     if (_isInstallment && periods < 1) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('分期总期数至少为 1')));
+      AppToast.show(context, '分期总期数至少为 1');
       return;
     }
     final editing = _editing;

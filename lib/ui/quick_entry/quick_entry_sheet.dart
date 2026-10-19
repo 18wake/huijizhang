@@ -8,6 +8,8 @@ import '../../data/models/transaction.dart';
 import '../../data/repositories/account_book_repository.dart';
 import '../../state/custom_categories.dart';
 import '../../state/home_controller.dart';
+import '../common/app_menu.dart';
+import '../common/app_toast.dart';
 
 /// 快速记账弹窗：「分类网格 + 数字键盘」，弹窗内完成记一笔 / 编辑，
 /// 不跳转新页面，提升记账效率。
@@ -274,7 +276,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
     return InkWell(
       borderRadius: BorderRadius.circular(12),
       onTap: () => setState(() => _category = def),
-      onLongPress: () => _changeCategoryIcon(context, def),
+      onLongPress: () => _categoryActions(context, def),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
@@ -343,6 +345,97 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
         ],
       ),
     );
+  }
+
+  /// 长按分类格子：动作单「更换图标 / 恢复默认图标 / 删除分类」。
+  Future<void> _categoryActions(BuildContext context, CategoryDef def) async {
+    final store = context.read<CustomCategories>();
+    final isCustom = CustomCategories.isCustomKey(def.key);
+    final hasOverride = !isCustom &&
+        CustomCategories.iconNameOfKey(def.key) != AppIcons.nameOfCategory(def.key);
+    final actions = <AppMenuAction>[
+      const AppMenuAction(
+        value: 'icon',
+        label: '更换图标',
+        icon: Icons.image_outlined,
+        subtitle: '从图标库挑一个新图标',
+      ),
+      if (hasOverride)
+        const AppMenuAction(
+          value: 'reset',
+          label: '恢复默认图标',
+          icon: Icons.restart_alt_outlined,
+        ),
+      if (isCustom)
+        const AppMenuAction(
+          value: 'delete',
+          label: '删除分类',
+          icon: Icons.delete_outline,
+          subtitle: '删除后新建账单时不再出现',
+          danger: true,
+        ),
+    ];
+    final action = await showAppActionSheet(
+      context,
+      title: def.name,
+      actions: actions,
+    );
+    if (action == null || !context.mounted) {
+      return;
+    }
+    if (action == 'icon') {
+      await _changeCategoryIcon(context, def);
+    } else if (action == 'reset') {
+      await store.clearIconOverride(def.key);
+      if (mounted) {
+        setState(() {});
+      }
+    } else if (action == 'delete') {
+      await _confirmDeleteCategory(context, def, store);
+    }
+  }
+
+  /// 删除自定义分类（二次确认；已记的账单不受影响）。
+  Future<void> _confirmDeleteCategory(
+    BuildContext context,
+    CategoryDef def,
+    CustomCategories store,
+  ) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('删除「${def.name}」分类？'),
+        content: const Text('已记的账单不受影响，只是新建账单时不能再选这个分类。'),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(
+              '删除',
+              style: TextStyle(
+                color: Theme.of(dialogContext).brightness == Brightness.dark
+                    ? const Color(0xFFFF8178)
+                    : const Color(0xFFE5484D),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) {
+      return;
+    }
+    await store.remove(_type, def.name);
+    if (mounted) {
+      setState(() {
+        if (_category.key == def.key) {
+          _category = AppCategories.of(_type).first;
+        }
+      });
+    }
   }
 
   /// 长按分类格子：更换该分类的彩色图标（内置 / 自定义通用）。
@@ -622,10 +715,20 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                   color: Colors.white,
                 ),
               )
-            : MiuixText(
-                widget.editing == null ? '记一笔' : '保存修改',
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
+            : SizedBox(
+                width: double.infinity,
+                child: Center(
+                  child: Text(
+                    widget.editing == null ? '记一笔' : '保存修改',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 16,
+                      height: 1.0,
+                      fontWeight: FontWeight.w600,
+                      color: Theme.of(context).colorScheme.onPrimary,
+                    ),
+                  ),
+                ),
               ),
       ),
     );
@@ -637,9 +740,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
     }
     final amount = double.tryParse(_amount.isEmpty ? '0' : _amount) ?? 0;
     if (amount <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请输入金额后再保存')),
-      );
+      AppToast.show(context, '请输入金额后再保存');
       return;
     }
     setState(() => _saving = true);
@@ -650,7 +751,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
     // 本地写入前先解析当前账本（多账本就绪；编辑时沿用原账本）
     final books = context.read<AccountBookRepository>();
     final controller = context.read<HomeController>();
-    final messenger = ScaffoldMessenger.of(context);
+    final toastOverlay = Overlay.of(context, rootOverlay: true);
     final navigator = Navigator.of(context);
     final int bookId;
     if (editing != null) {
@@ -676,8 +777,9 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
 
     // 本地事务写入 → 列表与月度汇总一起刷新
     await controller.saveTransaction(tx, editing: editing);
-    messenger.showSnackBar(
-      SnackBar(content: Text(widget.editing == null ? '已记一笔' : '已保存修改')),
+    AppToast.showIn(
+      toastOverlay,
+      widget.editing == null ? '已记一笔' : '已保存修改',
     );
     navigator.pop();
   }

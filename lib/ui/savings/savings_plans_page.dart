@@ -8,6 +8,7 @@ import '../../data/models/savings_plan.dart';
 import '../../data/repositories/savings_plan_repository.dart';
 import '../../state/books_controller.dart';
 import '../common/app_menu.dart';
+import '../common/app_toast.dart';
 import '../common/wheel_date_picker.dart';
 import '../home/widgets/day_group_header.dart';
 
@@ -385,8 +386,7 @@ class _SavingsPlansPageState extends State<SavingsPlansPage> {
           : updated.isAchieved
               ? '恭喜！「${plan.name}」目标达成 🎉'
               : '已存入 ${Fmt.money(amount)}，还差 ${Fmt.money(updated.remaining)}';
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+      AppToast.show(context, message);
     }
   }
 
@@ -541,14 +541,11 @@ class _PlanEditorState extends State<_PlanEditor> {
     final target = double.tryParse(_target.text.trim()) ?? 0;
     final monthly = double.tryParse(_monthly.text.trim()) ?? 0;
     if (name.isEmpty || target <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请填写计划名称与目标金额（大于 0）')),
-      );
+      AppToast.show(context, '请填写计划名称与目标金额（大于 0）');
       return;
     }
     if (_planType == 'fixed' && monthly <= 0) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('固定月存需要填写每月存入金额')));
+      AppToast.show(context, '固定月存需要填写每月存入金额');
       return;
     }
     final editing = _editing;

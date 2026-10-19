@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
@@ -371,8 +372,16 @@ class NotificationListener : NotificationListenerService() {
             } else {
                 @Suppress("DEPRECATION") Notification.Builder(context)
             }
+            // 小图标 = 白色「账」字剪影（Android 通知小图标只渲染单色）；
+            // 大图标 = 新版应用图标，MIUI/原生通知栏都会展示这张图。
+            val largeIcon = try {
+                BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher)
+            } catch (_: Throwable) {
+                null
+            }
             return builder
                 .setSmallIcon(R.mipmap.ic_notification)
+                .setLargeIcon(largeIcon)
                 .setContentTitle("汇记账自动记账")
                 .setContentText(text)
                 .setOngoing(true)
