@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/constants/categories.dart';
+import '../../core/constants/app_icons.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/models/transaction.dart';
+import '../../state/custom_categories.dart';
 import '../../state/home_controller.dart';
 import '../quick_entry/quick_entry_sheet.dart';
 
@@ -68,10 +69,9 @@ class _TransactionDetailSheet extends StatelessWidget {
                   color: AppTheme.iconBackground(isDark),
                   borderRadius: BorderRadius.circular(14),
                 ),
-                child: Icon(
-                  AppCategories.iconOf(tx.categoryIcon),
+                child: CategoryIcon(
+                  name: CustomCategories.iconNameOfKey(tx.categoryIcon),
                   size: 24,
-                  color: AppTheme.iconForeground(isDark),
                 ),
               ),
               const SizedBox(width: 12),

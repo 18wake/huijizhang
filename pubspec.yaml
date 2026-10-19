@@ -1,7 +1,7 @@
 name: huijizhang
 description: "汇记账——本地优先的个人记账 App。数据仅存本机，暂不提供账号云同步。"
 publish_to: "none"
-version: 0.6.0+60
+version: 0.7.0+70
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -28,6 +28,9 @@ dependencies:
   # UI 组件库（HyperOS 风格）
   flutter_miuix: ^1.3.0
 
+  # 彩色 SVG 图标库（Fluent Emoji Flat，MIT）
+  flutter_svg: ^2.0.9
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -40,3 +43,4 @@ flutter:
   # 建表语句作为唯一数据源，随包发布、随包升级
   assets:
     - assets/db/schema.sql
+    - assets/icons/fluent/

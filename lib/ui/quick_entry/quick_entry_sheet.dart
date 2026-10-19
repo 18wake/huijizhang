@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/constants/app_icons.dart';
 import '../../core/constants/categories.dart';
-import '../../core/theme/app_theme.dart';
 import '../../data/models/transaction.dart';
 import '../../data/repositories/account_book_repository.dart';
 import '../../state/custom_categories.dart';
@@ -286,10 +286,9 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                   : (isDark ? const Color(0x0FFFFFFF) : const Color(0xFFF0F2F5)),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Icon(
-              def.icon,
-              size: 21,
-              color: selected ? Colors.white : AppTheme.iconForeground(isDark),
+            child: CategoryIcon(
+              name: def.iconName ?? AppIcons.nameOfCategory(def.key),
+              size: 22,
             ),
           ),
           const SizedBox(height: 4),
@@ -352,45 +351,102 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
   Future<void> _addCustomCategory(BuildContext context) async {
     final nameController = TextEditingController();
     final store = context.read<CustomCategories>();
-    final name = await showDialog<String>(
+    String pickedIcon = AppIcons.fallback;
+    final result = await showDialog<(String, String)>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('添加自定义分类'),
-        content: TextField(
-          controller: nameController,
-          autofocus: true,
-          maxLength: 6,
-          decoration: const InputDecoration(
-            counterText: '',
-            hintText: '例如：打车、健身、宠物',
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('添加自定义分类'),
+          content: SizedBox(
+            width: 320,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                TextField(
+                  controller: nameController,
+                  autofocus: true,
+                  maxLength: 6,
+                  decoration: const InputDecoration(
+                    counterText: '',
+                    hintText: '例如：打车、健身、宠物',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  '选个图标',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                ),
+                const SizedBox(height: 8),
+                // 备用图库：全部彩色图标可选
+                SizedBox(
+                  height: 176,
+                  child: SingleChildScrollView(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: <Widget>[
+                        for (final entry in AppIcons.gallery.entries)
+                          InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () =>
+                                setDialogState(() => pickedIcon = entry.key),
+                            child: Container(
+                              width: 46,
+                              height: 46,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: pickedIcon == entry.key
+                                      ? Theme.of(dialogContext).colorScheme.primary
+                                      : Colors.transparent,
+                                  width: 2,
+                                ),
+                                color: Theme.of(dialogContext)
+                                        .brightness ==
+                                    Brightness.dark
+                                    ? const Color(0x0DFFFFFF)
+                                    : const Color(0xFFF4F6F9),
+                              ),
+                              child: CategoryIcon(name: entry.key, size: 26),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () {
+                final text = nameController.text.trim();
+                if (text.isNotEmpty) {
+                  Navigator.of(dialogContext).pop((text, pickedIcon));
+                }
+              },
+              child: const Text('添加'),
+            ),
+          ],
         ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () {
-              final text = nameController.text.trim();
-              if (text.isNotEmpty) {
-                Navigator.of(dialogContext).pop(text);
-              }
-            },
-            child: const Text('添加'),
-          ),
-        ],
       ),
     );
-    if (name == null || !mounted) {
+    if (result == null || !mounted) {
       return;
     }
+    final (name, icon) = result;
     // 保存到本机并立即选中
-    await store.add(_type, name);
+    await store.add(_type, name, icon);
     if (!mounted) {
       return;
     }
-    setState(() => _category = CustomCategories.customDef(_type, name));
+    setState(() => _category = CustomCategories.customDef(_type, '$name|$icon'));
     nameController.dispose();
   }
 

@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/constants/app_icons.dart';
 import '../../core/constants/categories.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/models/periodic_bill.dart';
 import '../../data/repositories/periodic_bill_repository.dart';
 import '../../state/books_controller.dart';
+import '../../state/custom_categories.dart';
 import '../../state/home_controller.dart';
 import '../common/wheel_date_picker.dart';
 import '../home/widgets/day_group_header.dart';
@@ -197,10 +199,9 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
                   color: iconBackgroundOf(context),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Icon(
-                  AppCategories.iconOf(plan.categoryIcon),
+                child: CategoryIcon(
+                  name: CustomCategories.iconNameOfKey(plan.categoryIcon),
                   size: 22,
-                  color: AppTheme.iconForeground(isDark),
                 ),
               ),
               const SizedBox(width: 12),

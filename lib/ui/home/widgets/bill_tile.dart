@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 
-import '../../../core/constants/categories.dart';
+import '../../../core/constants/app_icons.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../data/models/transaction.dart';
+import '../../../state/custom_categories.dart';
 
 /// 单条账单：左=灰色系分类图标，中=分类名称 + 备注，右=带符号金额。
 class BillTile extends StatelessWidget {
@@ -37,10 +38,9 @@ class BillTile extends StatelessWidget {
                 color: AppTheme.iconBackground(isDark),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(
-                AppCategories.iconOf(tx.categoryIcon),
+              child: CategoryIcon(
+                name: CustomCategories.iconNameOfKey(tx.categoryIcon),
                 size: 22,
-                color: AppTheme.iconForeground(isDark),
               ),
             ),
             const SizedBox(width: 12),

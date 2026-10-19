@@ -8,6 +8,7 @@ import 'data/repositories/account_book_repository.dart';
 import 'data/repositories/periodic_bill_repository.dart';
 import 'data/repositories/savings_plan_repository.dart';
 import 'data/repositories/transaction_repository.dart';
+import 'data/services/hitokoto_service.dart';
 import 'state/auto_record_controller.dart';
 import 'state/books_controller.dart';
 import 'state/custom_categories.dart';
@@ -22,12 +23,14 @@ class QianjiApp extends StatelessWidget {
     required this.database,
     required this.settings,
     required this.customCategories,
+    required this.hitokoto,
   });
 
   /// 本机 SQLite 数据库句柄（由 main 预热）
   final sq.Database database;
   final SettingsController settings;
   final CustomCategories customCategories;
+  final HitokotoService hitokoto;
 
   @override
   Widget build(BuildContext context) {
@@ -36,6 +39,9 @@ class QianjiApp extends StatelessWidget {
         ChangeNotifierProvider<SettingsController>.value(value: settings),
         ChangeNotifierProvider<CustomCategories>.value(
           value: customCategories,
+        ),
+        ChangeNotifierProvider<HitokotoService>.value(
+          value: hitokoto,
         ),
         Provider<TransactionRepository>(
           create: (_) => TransactionRepository(database),

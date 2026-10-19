@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 
+import 'dart:async';
+
 import 'app.dart';
 import 'data/db/database_helper.dart';
 import 'data/repositories/account_book_repository.dart';
 import 'data/repositories/periodic_bill_repository.dart';
 import 'data/repositories/transaction_repository.dart';
 import 'data/services/auto_record_service.dart';
+import 'data/services/hitokoto_service.dart';
 import 'state/custom_categories.dart';
 import 'state/settings_controller.dart';
 
@@ -34,9 +37,14 @@ Future<void> main() async {
   // 用户自定义分类（本机 SharedPreferences）
   final customCategories = await CustomCategories.load();
 
+  // 「一言」短语：先读缓存/内置句立即展示，后台拉取新句（唯一的一处网络请求，失败不影响使用）
+  final hitokoto = await HitokotoService.load();
+  unawaited(hitokoto.refresh());
+
   runApp(QianjiApp(
     database: db,
     settings: settings,
     customCategories: customCategories,
+    hitokoto: hitokoto,
   ));
 }

@@ -10,14 +10,17 @@ abstract class TxType {
 }
 
 /// 一个记账分类：[key] 存入 `category_icon`，[name] 存入 `category_name`。
+/// [iconName] 为彩色图标名（Fluent Emoji Flat 资产名），自定义分类可自选；
+/// 空表示按 [key] 查内置映射。
 class CategoryDef {
   const CategoryDef(this.key, this.name, this.icon,
-      [this.type = TxType.expense]);
+      [this.type = TxType.expense, this.iconName]);
 
   final String key;
   final String name;
   final IconData icon;
   final int type;
+  final String? iconName;
 }
 
 /// 分类字典（本地常量，不依赖网络配置）。

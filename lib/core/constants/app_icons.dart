@@ -1,0 +1,187 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+
+/// 彩色图标库（0.6.x）：[Fluent Emoji Flat](https://github.com/microsoft/fluentui-emoji)
+/// （MIT 许可，经 Iconify 整理为 `fluent-emoji-flat` 集）。
+///
+/// 全部 SVG 已打包进 `assets/icons/fluent/`，离线可用；
+/// 分类图标、抽屉菜单、顶栏动作统一走这里，备用图库给自定义分类挑图标。
+class AppIcons {
+  AppIcons._();
+
+  /// 资产目录。
+  static const String _dir = 'assets/icons/fluent';
+
+  /// 兜底图标（未知 key）。
+  static const String fallback = 'star';
+
+  /// 图标资产路径。
+  static String asset(String name) => '$_dir/$name.svg';
+
+  /// 内置分类 key → 图标名。
+  static const Map<String, String> category = <String, String>{
+    'restaurant': 'hamburger',
+    'bus': 'bus',
+    'shopping': 'shopping-bags',
+    'game': 'video-game',
+    'home': 'house',
+    'daily': 'shopping-cart',
+    'phone': 'mobile-phone',
+    'medical': 'hospital',
+    'education': 'graduation-cap',
+    'gift': 'wrapped-gift',
+    'pet': 'cat',
+    'other_expense': 'red-question-mark',
+    'salary': 'money-bag',
+    'bonus': 'trophy',
+    'invest': 'chart-increasing',
+    'redpacket': 'red-envelope',
+    'parttime': 'briefcase',
+    'other_income': 'plus',
+    'transfer': 'left-right-arrow',
+    'repay': 'credit-card',
+    'withdraw': 'atm-sign',
+  };
+
+  /// 抽屉菜单图标名。
+  static const Map<String, String> menu = <String, String>{
+    'books': 'books',
+    'reimburse': 'receipt',
+    'search': 'magnifying-glass-tilted-left',
+    'periodic': 'calendar',
+    'savings': 'pig-face',
+    'feedback': 'memo',
+    'settings': 'gear',
+  };
+
+  /// 顶栏动作图标名。
+  static const Map<String, String> action = <String, String>{
+    'calendar': 'calendar',
+    'stats': 'chart-increasing',
+  };
+
+  /// 备用图库（自定义分类挑图标）：图标名 → 展示名。
+  static const Map<String, String> gallery = <String, String>{
+    'hamburger': '汉堡',
+    'bento-box': '便当',
+    'pizza': '披萨',
+    'sushi': '寿司',
+    'doughnut': '甜甜圈',
+    'cookie': '饼干',
+    'popcorn': '爆米花',
+    'red-apple': '苹果',
+    'leafy-green': '蔬菜',
+    'hot-beverage': '咖啡茶饮',
+    'beer-mug': '啤酒',
+    'birthday-cake': '蛋糕',
+    'fish': '鱼',
+    'bus': '公交',
+    'taxi': '出租车',
+    'automobile': '汽车',
+    'airplane': '飞机',
+    'bed': '住宿',
+    'house': '房子',
+    'shopping-bags': '购物袋',
+    'shopping-cart': '购物车',
+    'delivery-truck': '快递',
+    'dollar-banknote': '钞票',
+    'money-bag': '钱袋',
+    'pig-face': '存钱罐',
+    'credit-card': '银行卡',
+    'atm-sign': '取款机',
+    'red-envelope': '红包',
+    'trophy': '奖杯',
+    'chart-increasing': '上涨',
+    'chart-decreasing': '下跌',
+    'left-right-arrow': '转账',
+    'briefcase': '工作',
+    'mobile-phone': '手机',
+    'telephone': '座机',
+    'television': '电视',
+    'camera': '相机',
+    'video-game': '游戏',
+    'joystick': '手柄',
+    'movie-camera': '电影',
+    'musical-note': '音乐',
+    'soccer-ball': '运动',
+    'person-lifting-weights': '健身',
+    'running-shoe': '鞋子',
+    't-shirt': '上衣',
+    'dress': '裙子',
+    'lipstick': '美妆',
+    'barber-pole': '理发',
+    'hospital': '医院',
+    'wrapped-gift': '礼物',
+    'party-popper': '聚会',
+    'red-heart': '爱心',
+    'star': '星星',
+    'sunflower': '鲜花',
+    'sun-behind-cloud': '天气',
+    'droplet': '水费',
+    'high-voltage': '电费',
+    'light-bulb': '灯泡',
+    'hammer-and-wrench': '工具',
+    'graduation-cap': '学习',
+    'open-book': '书籍',
+    'notebook': '笔记',
+    'books': '书架',
+    'memo': '便签',
+    'receipt': '票据',
+    'calendar': '日历',
+    'baby': '母婴',
+    'cat': '猫咪',
+    'dog': '狗狗',
+    'world-map': '旅行',
+    'magnifying-glass-tilted-left': '搜索',
+    'magnifying-glass-tilted-right': '查找',
+    'white-question-mark': '问号',
+    'red-question-mark': '其他',
+    'plus': '加号',
+    'gear': '设置',
+    'money-with-wings': '花钱',
+    'bar-chart': '统计',
+    'coin': '硬币',
+  };
+
+  /// 分类 key → 图标名（含兜底）。
+  static String nameOfCategory(String? key) =>
+      category[key ?? ''] ?? fallback;
+
+  /// 图标名是否存在于图库。
+  static bool has(String name) => gallery.containsKey(name);
+}
+
+/// 彩色图标渲染：SVG 资产，找不到时兜底灰色圆点。
+class CategoryIcon extends StatelessWidget {
+  const CategoryIcon({
+    super.key,
+    required this.name,
+    this.size = 22,
+  });
+
+  /// 图标名（AppIcons.gallery 的 key）。
+  final String name;
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final resolved = AppIcons.has(name) ? name : AppIcons.fallback;
+    return SvgPicture.asset(
+      AppIcons.asset(resolved),
+      width: size,
+      height: size,
+      placeholderBuilder: (_) => SizedBox(
+        width: size,
+        height: size,
+        child: const Center(
+          child: SizedBox(
+            width: 12,
+            height: 12,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      ),
+    );
+  }
+}

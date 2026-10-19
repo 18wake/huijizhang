@@ -102,9 +102,13 @@ flutter run
   设置 → 自动记账 → 诊断日志，记录「通知捕获 / 粗筛过滤 / 弹窗展示与决策 / 解析入账」全链路，
   支持复制 / 清空，用于排查漏记与弹窗问题；③服务健康检测改为「常驻通知存活 + 心跳」双重判断，
   进入设置页即刷新状态（不再误报 / 不再找不到修复按钮）；④一键发布自动化（见「六、开源与发版」）
+- ✅ **0.7.0 彩色图标与一言焕新**：①全 App 彩色图标（Fluent Emoji Flat 开源库，离线 SVG 渲染）；
+  ②自定义分类可从 70+ 图标的备用图库自选图片；③侧边栏白色主题、菜单下移，标题下接入
+  开源「一言」短语（hitokoto.cn）；④首页月份位置 5 秒后显示一言（与侧边栏同句），
+  点击恢复月份并可选择，5 秒无操作再回语句；⑤右上角扫码（OCR）入口隐藏
 - ✅ 解析规则全部在 Dart 端（`NotificationParser`），微信付款 / 支付宝支付成功 / 银行短信 /
   转账 / 提现 / 还款 / 工资 / 红包等场景均有测试覆盖
-- ✅ 包名与版本：Android `com.huijizhang.huiwanji`（versionName 0.5.2，versionCode 52），
+- ✅ 包名与版本：Android `com.huijizhang.huiwanji`（versionName 0.7.0，versionCode 70），
   iOS `com.huijizhang.huiwanji`，应用名「汇记账」
 
 ## 四、目录结构

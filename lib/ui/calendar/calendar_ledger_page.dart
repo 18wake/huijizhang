@@ -5,11 +5,12 @@ import 'package:lunar/lunar.dart';
 import 'package:provider/provider.dart';
 import 'package:table_calendar/table_calendar.dart';
 
-import '../../core/constants/categories.dart';
+import '../../core/constants/app_icons.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/models/transaction.dart';
 import '../../data/repositories/transaction_repository.dart';
+import '../../state/custom_categories.dart';
 import '../../state/home_controller.dart';
 import '../common/wheel_date_picker.dart';
 import '../quick_entry/quick_entry_sheet.dart';
@@ -511,10 +512,9 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
                 color: isDark ? Colors.white10 : const Color(0xFFF0F2F5),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Icon(
-                AppCategories.iconOf(tx.categoryIcon),
+              child: CategoryIcon(
+                name: CustomCategories.iconNameOfKey(tx.categoryIcon),
                 size: 18,
-                color: AppTheme.iconForeground(isDark),
               ),
             ),
             const SizedBox(width: 10),
@@ -754,10 +754,9 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
                                   color: const Color(0xFFF0F2F5),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
-                                child: Icon(
-                                  AppCategories.iconOf(tx.categoryIcon),
+                                child: CategoryIcon(
+                                  name: CustomCategories.iconNameOfKey(tx.categoryIcon),
                                   size: 19,
-                                  color: const Color(0xFF8A94A6),
                                 ),
                               ),
                               title: Text(tx.categoryName),
