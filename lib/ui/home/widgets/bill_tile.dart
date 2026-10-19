@@ -31,16 +31,14 @@ class BillTile extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.center,
           children: <Widget>[
             // 左：分类图标（灰色系）
-            Container(
+            SizedBox(
               width: 42,
               height: 42,
-              decoration: BoxDecoration(
-                color: AppTheme.iconBackground(isDark),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: CategoryIcon(
-                name: CustomCategories.iconNameOfKey(tx.categoryIcon),
-                size: 22,
+              child: Center(
+                child: CategoryIcon(
+                  name: CustomCategories.iconNameOfKey(tx.categoryIcon),
+                  size: 28,
+                ),
               ),
             ),
             const SizedBox(width: 12),

@@ -62,16 +62,14 @@ class _TransactionDetailSheet extends StatelessWidget {
           const SizedBox(height: 18),
           Row(
             children: <Widget>[
-              Container(
+              SizedBox(
                 width: 48,
                 height: 48,
-                decoration: BoxDecoration(
-                  color: AppTheme.iconBackground(isDark),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: CategoryIcon(
-                  name: CustomCategories.iconNameOfKey(tx.categoryIcon),
-                  size: 24,
+                child: Center(
+                  child: CategoryIcon(
+                    name: CustomCategories.iconNameOfKey(tx.categoryIcon),
+                    size: 32,
+                  ),
                 ),
               ),
               const SizedBox(width: 12),

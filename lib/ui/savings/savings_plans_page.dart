@@ -7,6 +7,7 @@ import '../../core/utils/formatters.dart';
 import '../../data/models/savings_plan.dart';
 import '../../data/repositories/savings_plan_repository.dart';
 import '../../state/books_controller.dart';
+import '../common/app_menu.dart';
 import '../common/wheel_date_picker.dart';
 import '../home/widgets/day_group_header.dart';
 
@@ -269,45 +270,35 @@ class _SavingsPlansPageState extends State<SavingsPlansPage> {
       );
 
   Future<void> _showActions(BuildContext context, SavingsPlan plan) async {
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            const SizedBox(height: 8),
-            ListTile(
-              leading: const Icon(Icons.add_circle_outline),
-              title: const Text('存一笔'),
-              subtitle: const Text('记录一次存钱，进度自动累计'),
-              onTap: () => Navigator.pop(sheetContext, 'deposit'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.edit_outlined),
-              title: const Text('编辑计划'),
-              onTap: () => Navigator.pop(sheetContext, 'edit'),
-            ),
-            ListTile(
-              leading: Icon(
-                plan.status == 1
-                    ? Icons.stop_circle_outlined
-                    : Icons.play_circle_outline,
-              ),
-              title: Text(plan.status == 1 ? '终止计划' : '恢复计划'),
-              onTap: () => Navigator.pop(
-                sheetContext,
-                plan.status == 1 ? 'stop' : 'resume',
-              ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete_outline, color: Colors.red),
-              title: const Text('删除计划', style: TextStyle(color: Colors.red)),
-              onTap: () => Navigator.pop(sheetContext, 'delete'),
-            ),
-            const SizedBox(height: 8),
-          ],
+    final action = await showAppActionSheet(
+      context,
+      title: plan.name,
+      actions: <AppMenuAction>[
+        const AppMenuAction(
+          value: 'deposit',
+          label: '存一笔',
+          subtitle: '记录一次存钱，进度自动累计',
+          icon: Icons.add_circle_outline,
         ),
-      ),
+        const AppMenuAction(
+          value: 'edit',
+          label: '编辑计划',
+          icon: Icons.edit_outlined,
+        ),
+        AppMenuAction(
+          value: plan.status == 1 ? 'stop' : 'resume',
+          label: plan.status == 1 ? '终止计划' : '恢复计划',
+          icon: plan.status == 1
+              ? Icons.stop_circle_outlined
+              : Icons.play_circle_outline,
+        ),
+        const AppMenuAction(
+          value: 'delete',
+          label: '删除计划',
+          icon: Icons.delete_outline,
+          danger: true,
+        ),
+      ],
     );
     if (action == null || !context.mounted) {
       return;

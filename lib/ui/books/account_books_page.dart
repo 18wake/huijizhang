@@ -5,6 +5,7 @@ import '../../core/theme/app_theme.dart';
 import '../../data/models/account_book.dart';
 import '../../state/books_controller.dart';
 import '../../state/home_controller.dart';
+import '../common/app_menu.dart';
 import '../home/widgets/day_group_header.dart';
 
 /// ★ 我的账本（二期）：多账本管理——新建 / 重命名 / 归档 / 删除 / 切换。
@@ -98,19 +99,37 @@ class AccountBooksPage extends StatelessWidget {
           isCurrent ? '当前账本 · 主页与记一笔都使用它' : '点击切换为当前账本',
           style: const TextStyle(fontSize: 12),
         ),
-        trailing: PopupMenuButton<String>(
-          onSelected: (action) => _onMenu(context, books, book, action),
-          itemBuilder: (_) => <PopupMenuEntry<String>>[
-            const PopupMenuItem(value: 'rename', child: Text('重命名')),
-            PopupMenuItem(
-              value: book.isArchived ? 'unarchive' : 'archive',
-              child: Text(book.isArchived ? '取消归档' : '归档'),
-            ),
-            const PopupMenuItem(
-              value: 'delete',
-              child: Text('删除', style: TextStyle(color: Colors.red)),
-            ),
-          ],
+        trailing: IconButton(
+          icon: const Icon(Icons.more_horiz, size: 20),
+          onPressed: () async {
+            final action = await showAppActionSheet(
+              context,
+              title: book.name,
+              actions: <AppMenuAction>[
+                const AppMenuAction(
+                  value: 'rename',
+                  label: '重命名',
+                  icon: Icons.edit_outlined,
+                ),
+                AppMenuAction(
+                  value: book.isArchived ? 'unarchive' : 'archive',
+                  label: book.isArchived ? '取消归档' : '归档',
+                  icon: book.isArchived
+                      ? Icons.unarchive_outlined
+                      : Icons.archive_outlined,
+                ),
+                const AppMenuAction(
+                  value: 'delete',
+                  label: '删除',
+                  icon: Icons.delete_outline,
+                  danger: true,
+                ),
+              ],
+            );
+            if (action != null && context.mounted) {
+              _onMenu(context, books, book, action);
+            }
+          },
         ),
       ),
     );

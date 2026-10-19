@@ -15,9 +15,13 @@ class CustomCategories extends ChangeNotifier {
   }
 
   static const String _prefix = 'custom_categories.';
+  static const String _overridePrefix = 'category_icon_override.';
 
   /// custom key → 图标名（全局静态注册表，供账单列表等只知道 key 的场景查图标）。
   static final Map<String, String> _iconByKey = <String, String>{};
+
+  /// 任意分类 key（含内置）→ 用户自定义图标名覆盖。
+  static final Map<String, String> _overrideByKey = <String, String>{};
 
   final SharedPreferences _prefs;
 
@@ -55,11 +59,30 @@ class CustomCategories extends ChangeNotifier {
   }
 
   /// custom key → 图标名；非自定义 key 走内置分类映射。
+  /// 任意 key 若有用户图标覆盖则优先。
   static String iconNameOfKey(String key) {
+    final override = _overrideByKey[key];
+    if (override != null && override.isNotEmpty) {
+      return override;
+    }
     if (isCustomKey(key)) {
       return _iconByKey[key] ?? AppIcons.fallback;
     }
     return AppIcons.nameOfCategory(key);
+  }
+
+  /// 为任意分类（含内置）设置自定义图标。
+  Future<void> setIconOverride(String key, String icon) async {
+    await _prefs.setString('$_overridePrefix$key', icon);
+    _rebuildRegistry();
+    notifyListeners();
+  }
+
+  /// 清除某分类的自定义图标覆盖（回到默认）。
+  Future<void> clearIconOverride(String key) async {
+    await _prefs.remove('$_overridePrefix$key');
+    _rebuildRegistry();
+    notifyListeners();
   }
 
   /// 是否为自定义分类 key。
@@ -95,7 +118,7 @@ class CustomCategories extends ChangeNotifier {
     }
   }
 
-  /// 重建 custom key → 图标名 注册表。
+  /// 重建 custom key → 图标名 注册表与图标覆盖表。
   void _rebuildRegistry() {
     _iconByKey.clear();
     for (final type in const <int>[0, 1, 2]) {
@@ -103,6 +126,15 @@ class CustomCategories extends ChangeNotifier {
       for (final entry in entries) {
         final (name, icon) = _split(entry);
         _iconByKey['custom:$type:$name'] = icon;
+      }
+    }
+    _overrideByKey.clear();
+    for (final entry in _prefs.getKeys()) {
+      if (entry.startsWith(_overridePrefix)) {
+        final icon = _prefs.getString(entry);
+        if (icon != null && icon.isNotEmpty) {
+          _overrideByKey[entry.substring(_overridePrefix.length)] = icon;
+        }
       }
     }
   }

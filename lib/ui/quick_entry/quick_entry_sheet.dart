@@ -274,21 +274,18 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
     return InkWell(
       borderRadius: BorderRadius.circular(12),
       onTap: () => setState(() => _category = def),
+      onLongPress: () => _changeCategoryIcon(context, def),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
-          Container(
+          SizedBox(
             width: 40,
             height: 40,
-            decoration: BoxDecoration(
-              color: selected
-                  ? scheme.primary
-                  : (isDark ? const Color(0x0FFFFFFF) : const Color(0xFFF0F2F5)),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: CategoryIcon(
-              name: def.iconName ?? AppIcons.nameOfCategory(def.key),
-              size: 22,
+            child: Center(
+              child: CategoryIcon(
+                name: CustomCategories.iconNameOfKey(def.key),
+                size: selected ? 30 : 27,
+              ),
             ),
           ),
           const SizedBox(height: 4),
@@ -346,6 +343,79 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
         ],
       ),
     );
+  }
+
+  /// 长按分类格子：更换该分类的彩色图标（内置 / 自定义通用）。
+  Future<void> _changeCategoryIcon(BuildContext context, CategoryDef def) async {
+    final store = context.read<CustomCategories>();
+    final icon = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        String temp = CustomCategories.iconNameOfKey(def.key);
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) => AlertDialog(
+            title: Text('更换「${def.name}」图标'),
+            content: SizedBox(
+              width: 320,
+              height: 232,
+              child: SingleChildScrollView(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: <Widget>[
+                    for (final entry in AppIcons.gallery.entries)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => setDialogState(() => temp = entry.key),
+                        child: Container(
+                          width: 46,
+                          height: 46,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: temp == entry.key
+                                  ? Theme.of(dialogContext).colorScheme.primary
+                                  : Colors.transparent,
+                              width: 2,
+                            ),
+                            color: Theme.of(dialogContext).brightness ==
+                                    Brightness.dark
+                                ? const Color(0x0DFFFFFF)
+                                : const Color(0xFFF4F6F9),
+                          ),
+                          child: CategoryIcon(name: entry.key, size: 26),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('取消'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(temp),
+                child: const Text('确定'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (icon == null || !mounted) {
+      return;
+    }
+    if (CustomCategories.isCustomKey(def.key)) {
+      await store.add(_type, def.name, icon);
+    } else {
+      await store.setIconOverride(def.key, icon);
+    }
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   Future<void> _addCustomCategory(BuildContext context) async {

@@ -372,7 +372,7 @@ class NotificationListener : NotificationListenerService() {
                 @Suppress("DEPRECATION") Notification.Builder(context)
             }
             return builder
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.mipmap.ic_notification)
                 .setContentTitle("汇记账自动记账")
                 .setContentText(text)
                 .setOngoing(true)

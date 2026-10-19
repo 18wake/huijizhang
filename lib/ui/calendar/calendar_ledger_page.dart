@@ -12,6 +12,7 @@ import '../../data/models/transaction.dart';
 import '../../data/repositories/transaction_repository.dart';
 import '../../state/custom_categories.dart';
 import '../../state/home_controller.dart';
+import '../common/app_menu.dart';
 import '../common/wheel_date_picker.dart';
 import '../quick_entry/quick_entry_sheet.dart';
 import '../transaction/transaction_detail_sheet.dart';
@@ -171,14 +172,29 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
       ),
       centerTitle: true,
       actions: <Widget>[
-        PopupMenuButton<String>(
+        IconButton(
           icon: Icon(Icons.more_horiz,
               color: isDark ? Colors.white54 : const Color(0xFF5B6472)),
-          onSelected: _onMenuSelected,
-          itemBuilder: (context) => const <PopupMenuEntry<String>>[
-            PopupMenuItem<String>(value: 'today', child: Text('回到今日')),
-            PopupMenuItem<String>(value: 'detail', child: Text('当月账单明细')),
-          ],
+          onPressed: () async {
+            final action = await showAppActionSheet(
+              context,
+              actions: const <AppMenuAction>[
+                AppMenuAction(
+                  value: 'today',
+                  label: '回到今日',
+                  icon: Icons.today_outlined,
+                ),
+                AppMenuAction(
+                  value: 'detail',
+                  label: '当月账单明细',
+                  icon: Icons.receipt_long_outlined,
+                ),
+              ],
+            );
+            if (action != null) {
+              _onMenuSelected(action);
+            }
+          },
         ),
       ],
     );

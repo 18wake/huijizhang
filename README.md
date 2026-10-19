@@ -108,7 +108,7 @@ flutter run
   点击恢复月份并可选择，5 秒无操作再回语句；⑤右上角扫码（OCR）入口隐藏
 - ✅ 解析规则全部在 Dart 端（`NotificationParser`），微信付款 / 支付宝支付成功 / 银行短信 /
   转账 / 提现 / 还款 / 工资 / 红包等场景均有测试覆盖
-- ✅ 包名与版本：Android `com.huijizhang.huiwanji`（versionName 0.7.0，versionCode 70），
+- ✅ 包名与版本：Android `com.huijizhang.huiwanji`（versionName 7.0.1019，versionCode 701019），
   iOS `com.huijizhang.huiwanji`，应用名「汇记账」
 
 ## 四、目录结构
@@ -174,7 +174,7 @@ flutter doctor
 
 ### 5.2 运行 App
 
-本仓库已含 `android/`、`ios/` 平台壳（Android 包名 `com.huijizhang.huiwanji`，versionName 0.5 / versionCode 50；iOS Bundle ID `com.huijizhang.huiwanji`），直接运行：
+本仓库已含 `android/`、`ios/` 平台壳（Android 包名 `com.huijizhang.huiwanji`，versionName 7.0.1019 / versionCode 701019；iOS Bundle ID `com.huijizhang.huiwanji`），直接运行：
 
 ```powershell
 cd <本仓库>\qianji_local

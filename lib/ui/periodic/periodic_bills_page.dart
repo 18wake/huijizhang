@@ -11,6 +11,7 @@ import '../../data/repositories/periodic_bill_repository.dart';
 import '../../state/books_controller.dart';
 import '../../state/custom_categories.dart';
 import '../../state/home_controller.dart';
+import '../common/app_menu.dart';
 import '../common/wheel_date_picker.dart';
 import '../home/widgets/day_group_header.dart';
 
@@ -289,45 +290,35 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
       );
 
   Future<void> _showActions(BuildContext context, PeriodicBill plan) async {
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            const SizedBox(height: 8),
-            ListTile(
-              leading: const Icon(Icons.add_circle_outline),
-              title: const Text('立即生成本期账单'),
-              subtitle: const Text('不等到期，马上入账一期'),
-              onTap: () => Navigator.pop(sheetContext, 'generate'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.edit_outlined),
-              title: const Text('编辑计划'),
-              onTap: () => Navigator.pop(sheetContext, 'edit'),
-            ),
-            ListTile(
-              leading: Icon(
-                plan.status == 1
-                    ? Icons.pause_circle_outline
-                    : Icons.play_circle_outline,
-              ),
-              title: Text(plan.status == 1 ? '结束计划' : '恢复计划'),
-              onTap: () => Navigator.pop(
-                sheetContext,
-                plan.status == 1 ? 'finish' : 'resume',
-              ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete_outline, color: Colors.red),
-              title: const Text('删除计划', style: TextStyle(color: Colors.red)),
-              onTap: () => Navigator.pop(sheetContext, 'delete'),
-            ),
-            const SizedBox(height: 8),
-          ],
+    final action = await showAppActionSheet(
+      context,
+      title: plan.name,
+      actions: <AppMenuAction>[
+        const AppMenuAction(
+          value: 'generate',
+          label: '立即生成本期账单',
+          subtitle: '不等到期，马上入账一期',
+          icon: Icons.add_circle_outline,
         ),
-      ),
+        const AppMenuAction(
+          value: 'edit',
+          label: '编辑计划',
+          icon: Icons.edit_outlined,
+        ),
+        AppMenuAction(
+          value: plan.status == 1 ? 'finish' : 'resume',
+          label: plan.status == 1 ? '结束计划' : '恢复计划',
+          icon: plan.status == 1
+              ? Icons.pause_circle_outline
+              : Icons.play_circle_outline,
+        ),
+        const AppMenuAction(
+          value: 'delete',
+          label: '删除计划',
+          icon: Icons.delete_outline,
+          danger: true,
+        ),
+      ],
     );
     if (action == null || !context.mounted) {
       return;

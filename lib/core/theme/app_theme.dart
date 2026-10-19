@@ -59,6 +59,13 @@ class AppTheme {
           borderRadius: BorderRadius.circular(20),
         ),
       ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: isDark ? c.surfaceContainerHigh : Colors.white,
+        surfaceTintColor: Colors.transparent,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+      ),
       dividerTheme: DividerThemeData(
         color: c.dividerLine,
         thickness: 1,
