@@ -9,7 +9,6 @@ import '../books/account_books_page.dart';
 import '../common/feature_placeholder.dart';
 import '../periodic/periodic_bills_page.dart';
 import '../reimburse/reimburse_page.dart';
-import '../savings/savings_plans_page.dart';
 import '../search/search_page.dart';
 import '../settings/settings_page.dart';
 
@@ -17,6 +16,7 @@ import '../settings/settings_page.dart';
 /// 本地版不做账号体系，头像 / 用户名 / VIP / 使用天数等账号信息全部移除。
 /// 0.7.0：整体白色主题与主界面一致；标题「汇记账」下接入开源「一言」短语；
 /// 菜单项整体下移，彩色图标（Fluent Emoji Flat）。
+/// 存钱计划入口已移至首页顶栏（原扫码记账位置）。
 class AppDrawer extends StatelessWidget {
   const AppDrawer({super.key});
 
@@ -83,11 +83,6 @@ class AppDrawer extends StatelessWidget {
                     icon: AppIcons.menu['periodic']!,
                     title: '分期·周期',
                     onTap: () => _push(context, const PeriodicBillsPage()),
-                  ),
-                  _MenuTile(
-                    icon: AppIcons.menu['savings']!,
-                    title: '存钱计划',
-                    onTap: () => _push(context, const SavingsPlansPage()),
                   ),
                   _MenuTile(
                     icon: AppIcons.menu['feedback']!,

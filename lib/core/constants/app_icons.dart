@@ -55,10 +55,10 @@ class AppIcons {
   };
 
   /// 顶栏动作图标名。
-  /// stats = 支付（支出）类别图标倒数第 2 个：pet → cat（12 类里第 11 位）。
+  /// stats = bar-chart 柱状图（用户从 79 图标一览中选定 #5）。
   static const Map<String, String> action = <String, String>{
     'calendar': 'calendar',
-    'stats': 'cat',
+    'stats': 'bar-chart',
   };
 
   /// 备用图库（自定义分类挑图标）：图标名 → 展示名。

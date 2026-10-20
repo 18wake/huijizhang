@@ -13,7 +13,8 @@ class AccountBookRepository {
     final rows = await _db.query(
       table,
       where: 'deleted_at IS NULL',
-      orderBy: 'is_default DESC, sort_order ASC, id ASC',
+      // 排序恒定（sort_order → id）：切换账本只挪「使用中」徽标，列表顺序不变。
+      orderBy: 'sort_order ASC, id ASC',
     );
     return rows.map(AccountBook.fromMap).toList();
   }

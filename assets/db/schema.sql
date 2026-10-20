@@ -84,6 +84,8 @@ CREATE TABLE IF NOT EXISTS savings_plans (
     deadline        INTEGER,
     plan_type       TEXT    NOT NULL DEFAULT 'flexible' CHECK (plan_type IN ('fixed','flexible')),
     monthly_amount  REAL,
+    note            TEXT,
+    image_paths     TEXT,
     start_date      INTEGER NOT NULL,
     status          INTEGER NOT NULL DEFAULT 1,
     account_book_id INTEGER,

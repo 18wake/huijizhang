@@ -2,10 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-/// 轻量 toast（深色圆角胶囊、底部居中、自动淡出）。
+/// 轻量 toast（白色圆角卡片、底部居中、自动淡出）。
 ///
 /// 替代 ScaffoldMessenger 的 SnackBar 黑色横幅：不遮挡操作区、无须滑动关闭、
 /// 同时只保留一条（新 toast 立即替换旧的）。
+///
+/// 样式：浅色模式白色卡片 + 深灰文字，深色模式深灰卡片 + 浅色文字；
+/// 文字显式关闭装饰线（`decoration: TextDecoration.none`），
+/// 杜绝任何系统字体 / 主题带来的下划线渲染。
 ///
 /// 用法一：AppToast.show(context, '已记一笔');
 ///
@@ -29,138 +33,132 @@ class AppToast {
     showIn(overlay, message, duration: duration);
   }
 
-  /// 在指定 Overlay 上显示 toast（适合 await 之后调用）。
+  /// 在指定 Overlay 上显示 toast（await 之后调用更安全）。
   static void showIn(
     OverlayState overlay,
     String message, {
     Duration duration = const Duration(milliseconds: 1900),
   }) {
-    _handle?.remove();
-    late final _ToastHandle handle;
-    handle = _ToastHandle(
-      _ToastPill(
-        message: message,
-        duration: duration,
-        onDismiss: () {
-          handle.remove();
-          if (identical(_handle, handle)) {
-            _handle = null;
-          }
-        },
+    // 新 toast 立即替换旧的（不残留旧文案）
+    _handle?.dismiss(immediate: true);
+    final handle = _ToastHandle._();
+    _handle = handle;
+    handle._show(overlay, message, duration);
+  }
+
+  /// 立即收起当前 toast（可选）。
+  static void hide() {
+    _handle?.dismiss(immediate: true);
+    _handle = null;
+  }
+}
+
+class _ToastHandle {
+  _ToastHandle._();
+
+  OverlayEntry? _entry;
+  Timer? _timer;
+  Timer? _fadeTimer;
+  final ValueNotifier<double> _opacity = ValueNotifier<double>(0);
+
+  void _show(OverlayState overlay, String message, Duration duration) {
+    _entry = OverlayEntry(
+      builder: (_) => IgnorePointer(
+        child: _ToastCard(message: message, opacity: _opacity),
       ),
     );
-    _handle = handle;
-    overlay.insert(handle.entry);
+    overlay.insert(_entry!);
+    // 下一帧淡入
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_entry != null) {
+        _opacity.value = 1;
+      }
+    });
+    _timer = Timer(duration, dismiss);
   }
-}
 
-/// 负责保证 OverlayEntry 只被移除一次。
-class _ToastHandle {
-  _ToastHandle(Widget child)
-      : entry = OverlayEntry(builder: (_) => IgnorePointer(child: child));
-
-  final OverlayEntry entry;
-  bool _removed = false;
-
-  void remove() {
-    if (_removed) {
-      return;
+  void dismiss({bool immediate = false}) {
+    _timer?.cancel();
+    _timer = null;
+    _fadeTimer?.cancel();
+    _fadeTimer = null;
+    final entry = _entry;
+    _entry = null;
+    if (immediate) {
+      // 替换 / 手动隐藏：立即移除，不残留旧文案
+      entry?.remove();
+    } else {
+      // 自动消失：淡出动画结束后再移除，避免视觉跳变
+      _opacity.value = 0;
+      if (entry != null) {
+        _fadeTimer = Timer(const Duration(milliseconds: 180), entry.remove);
+      }
     }
-    _removed = true;
-    entry.remove();
+    if (identical(AppToast._handle, this)) {
+      AppToast._handle = null;
+    }
   }
 }
 
-class _ToastPill extends StatefulWidget {
-  const _ToastPill({
-    required this.message,
-    required this.duration,
-    required this.onDismiss,
-  });
+/// toast 卡片：白色圆角矩形 + 柔和投影（浅色）/ 深灰卡片（深色）。
+class _ToastCard extends StatelessWidget {
+  const _ToastCard({required this.message, required this.opacity});
 
   final String message;
-  final Duration duration;
-  final VoidCallback onDismiss;
-
-  @override
-  State<_ToastPill> createState() => _ToastPillState();
-}
-
-class _ToastPillState extends State<_ToastPill>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 190),
-    reverseDuration: const Duration(milliseconds: 240),
-  );
-  late final CurvedAnimation _fade = CurvedAnimation(
-    parent: _controller,
-    curve: Curves.easeOutCubic,
-    reverseCurve: Curves.easeInCubic,
-  );
-  late final Animation<double> _scale =
-      Tween<double>(begin: 0.92, end: 1.0).animate(_fade);
-
-  @override
-  void initState() {
-    super.initState();
-    _controller.forward();
-    Timer(widget.duration, _dismiss);
-  }
-
-  Future<void> _dismiss() async {
-    if (!mounted) {
-      return;
-    }
-    await _controller.reverse();
-    if (mounted) {
-      widget.onDismiss();
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
+  final ValueNotifier<double> opacity;
 
   @override
   Widget build(BuildContext context) {
-    // 不能用 Positioned：它被 IgnorePointer 包裹而非 Stack 直接子节点，
-    // release 下 ParentData 类型断言失败 → 整屏灰底 ErrorWidget（toast 灰屏 bug）。
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cardColor = isDark ? const Color(0xFF32363D) : Colors.white;
+    final textColor = isDark ? const Color(0xFFEDEFF2) : const Color(0xFF1F2329);
+
     return Align(
       alignment: Alignment.bottomCenter,
       child: Padding(
         padding: const EdgeInsets.only(left: 24, right: 24, bottom: 108),
-        child: FadeTransition(
-          opacity: _fade,
-          child: ScaleTransition(
-            scale: _scale,
-            alignment: Alignment.center,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 340),
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-                decoration: BoxDecoration(
-                  color: const Color(0xF030343B),
-                  borderRadius: BorderRadius.circular(999),
-                  boxShadow: const <BoxShadow>[
-                    BoxShadow(
-                      color: Color(0x33000000),
-                      blurRadius: 16,
-                      offset: Offset(0, 6),
+        child: ValueListenableBuilder<double>(
+          valueListenable: opacity,
+          builder: (context, value, _) => AnimatedOpacity(
+            opacity: value,
+            duration: const Duration(milliseconds: 160),
+            child: AnimatedScale(
+              scale: 0.94 + 0.06 * value,
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeOutCubic,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 340),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: cardColor,
+                    borderRadius: BorderRadius.circular(14),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: isDark
+                            ? const Color(0x66000000)
+                            : const Color(0x24000000),
+                        blurRadius: 18,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 18, vertical: 12),
+                    child: Text(
+                      message,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: textColor,
+                        fontSize: 13.5,
+                        height: 1.35,
+                        fontWeight: FontWeight.w500,
+                        // 显式关闭任何文字装饰（防系统字体 / 主题画出下划线）
+                        decoration: TextDecoration.none,
+                        decorationColor: Colors.transparent,
+                        decorationThickness: 0,
+                      ),
                     ),
-                  ],
-                ),
-                child: Text(
-                  widget.message,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 13.5,
-                    height: 1.3,
-                    fontWeight: FontWeight.w500,
                   ),
                 ),
               ),

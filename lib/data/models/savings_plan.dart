@@ -9,6 +9,8 @@ class SavingsPlan {
     this.deadline,
     this.planType = 'flexible',
     this.monthlyAmount,
+    this.note,
+    this.imagePaths,
     required this.startDate,
     this.status = 1,
     this.accountBookId,
@@ -28,6 +30,26 @@ class SavingsPlan {
   /// fixed 固定月存 / flexible 灵活存
   final String planType;
   final double? monthlyAmount;
+
+  /// 用户备注（可选）
+  final String? note;
+
+  /// 图片路径（多张以换行分隔，应用私有目录绝对路径）
+  final String? imagePaths;
+
+  /// 图片路径列表（空表示无图）
+  List<String> get images {
+    final raw = imagePaths;
+    if (raw == null || raw.trim().isEmpty) {
+      return const <String>[];
+    }
+    return raw
+        .split('\n')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+  }
+
   final DateTime startDate;
 
   /// 1 进行中 / 2 已达成 / 0 已终止
@@ -60,6 +82,8 @@ class SavingsPlan {
         deadline: _toDate(map['deadline']),
         planType: map['plan_type'] as String? ?? 'flexible',
         monthlyAmount: (map['monthly_amount'] as num?)?.toDouble(),
+        note: map['note'] as String?,
+        imagePaths: map['image_paths'] as String?,
         startDate: _toDate(map['start_date'])!,
         status: map['status'] as int? ?? 1,
         accountBookId: map['account_book_id'] as int?,
@@ -77,6 +101,8 @@ class SavingsPlan {
         'deadline': deadline?.millisecondsSinceEpoch,
         'plan_type': planType,
         'monthly_amount': monthlyAmount,
+        'note': note,
+        'image_paths': imagePaths,
         'start_date': startDate.millisecondsSinceEpoch,
         'status': status,
         'account_book_id': accountBookId,

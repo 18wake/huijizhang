@@ -18,7 +18,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._();
 
   static const String dbName = 'qianji_local.db';
-  static const int dbVersion = 1;
+  static const int dbVersion = 2;
   static const String schemaAsset = 'assets/db/schema.sql';
 
   sq.Database? _database;
@@ -47,11 +47,13 @@ class DatabaseHelper {
         await executeScript(db, script);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
-        // v1 为初始版本，无增量迁移。
-        // 后续版本按顺序追加，例：
-        // if (oldVersion < 2) {
-        //   await db.execute('ALTER TABLE transactions ADD COLUMN currency TEXT');
-        // }
+        // v1 为初始版本。
+        // v2：存钱计划支持备注与图片。
+        if (oldVersion < 2) {
+          await db.execute('ALTER TABLE savings_plans ADD COLUMN note TEXT');
+          await db
+              .execute('ALTER TABLE savings_plans ADD COLUMN image_paths TEXT');
+        }
       },
     );
   }

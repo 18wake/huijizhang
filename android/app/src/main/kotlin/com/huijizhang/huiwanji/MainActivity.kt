@@ -19,6 +19,9 @@ class MainActivity : FlutterActivity() {
     /** CSV 文件选择器挂起的结果（选择完成后回传 {name, bytes}）。 */
     private var pendingCsvResult: MethodChannel.Result? = null
 
+    /** 图片选择器挂起的结果（选择完成后回传 [{name, bytes}, ...]）。 */
+    private var pendingImagesResult: MethodChannel.Result? = null
+
     companion object {
         /** 供 NotificationListener 反向调用（实时入账通知）；引擎销毁后置空。 */
         var channel: MethodChannel? = null
@@ -134,6 +137,37 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
+                // 选择一张或多张图片（存钱计划附件），回传 [{name, bytes}, ...]
+                "pickImageFiles" -> {
+                    if (pendingImagesResult != null) {
+                        result.error("busy", "图片选择器已打开", null)
+                    } else {
+                        try {
+                            val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "image/*"
+                                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                                putExtra(
+                                    Intent.EXTRA_MIME_TYPES,
+                                    arrayOf(
+                                        "image/png",
+                                        "image/jpeg",
+                                        "image/webp",
+                                        "image/gif",
+                                    ),
+                                )
+                            }
+                            pendingImagesResult = result
+                            startActivityForResult(
+                                Intent.createChooser(intent, "选择图片"),
+                                4202,
+                            )
+                        } catch (e: Throwable) {
+                            pendingImagesResult = null
+                            result.error("picker", e.message, null)
+                        }
+                    }
+                }
                 // GBK / GB18030 字节流 → 字符串（微信读书、随手记等导出常见编码）
                 "decodeGbk" -> {
                     val bytes = call.argument<ByteArray>("bytes")
@@ -186,7 +220,48 @@ class MainActivity : FlutterActivity() {
             }
             return
         }
+        if (requestCode == 4202) {
+            val pending = pendingImagesResult
+            pendingImagesResult = null
+            if (pending == null) {
+                super.onActivityResult(requestCode, resultCode, data)
+                return
+            }
+            if (resultCode != RESULT_OK || data == null) {
+                // 用户取消：回 null，Dart 静默返回
+                pending.success(null)
+                return
+            }
+            try {
+                val items = ArrayList<HashMap<String, Any?>>()
+                val clip = data.clipData
+                if (clip != null) {
+                    for (i in 0 until clip.itemCount) {
+                        readImageInto(items, clip.getItemAt(i).uri)
+                    }
+                } else if (data.data != null) {
+                    readImageInto(items, data.data!!)
+                }
+                pending.success(items)
+            } catch (e: Throwable) {
+                pending.error("read", e.message, null)
+            }
+            return
+        }
         super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    /** 读取一张图片为 {name, bytes} 加入列表。 */
+    private fun readImageInto(
+        items: ArrayList<HashMap<String, Any?>>,
+        uri: Uri,
+    ) {
+        val name = queryDisplayName(uri) ?: "image.bin"
+        val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+        val map = HashMap<String, Any?>()
+        map["name"] = name
+        map["bytes"] = bytes
+        items.add(map)
     }
 
     private fun queryDisplayName(uri: Uri): String? {

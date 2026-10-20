@@ -327,6 +327,7 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
       case 'generate':
         final result = await _repository.generateNext(plan.id!);
         await _load();
+        await _refreshHome();
         if (context.mounted) {
           AppToast.show(
             context,

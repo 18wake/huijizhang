@@ -109,13 +109,17 @@ class PeriodicBillRepository {
     return GenerateResult(count: total, finished: finished);
   }
 
-  /// 手动立即生成下一期账单（不受到期日限制），账单日期取计划的 [PeriodicBill.nextRunDate]。
+  /// 手动立即生成下一期账单（不受到期日限制）。
+  ///
+  /// 账单日期取**当天**（[DateTime.now]），保证「立即生成一期」的账单
+  /// 马上出现在当日 / 当月流水中；自动到期生成仍按计划的 nextRunDate 记账。
   Future<({int count, bool finished})> generateNext(int id) async {
     final bill = await byId(id);
     if (bill == null) {
       return (count: 0, finished: false);
     }
-    return _runOne(bill, bill.nextRunDate, single: true, force: true);
+    final now = DateTime.now();
+    return _runOne(bill, now, single: true, force: true, billTimeOverride: now);
   }
 
   /// 单个计划的到期生成：账单写入与期数 / 下次执行顺延在同一事务里完成。
@@ -126,6 +130,7 @@ class PeriodicBillRepository {
     DateTime now, {
     bool single = false,
     bool force = false,
+    DateTime? billTimeOverride,
   }) async {
     final id = bill.id;
     if (id == null) {
@@ -157,7 +162,7 @@ class PeriodicBillRepository {
         categoryIcon: current.categoryIcon,
         categoryName: current.categoryName,
         note: current.note,
-        billTime: current.nextRunDate,
+        billTime: billTimeOverride ?? current.nextRunDate,
         accountBookId: current.accountBookId,
         isInstallment: current.isInstallment,
         periodicBillId: id,

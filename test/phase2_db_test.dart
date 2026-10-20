@@ -150,7 +150,7 @@ void main() {
       expect(result.count, 24);
     });
 
-    test('generateNext 手动生成单期：不受到期日限制，账单日期取 nextRunDate', () async {
+    test('generateNext 手动立即生成一期：不受到期日限制，账单记在当天', () async {
       final id = await periodicRepo.insert(
         plan(
           name: '宽带',
@@ -164,8 +164,15 @@ void main() {
       expect(result.count, 1);
       expect(result.finished, isFalse);
 
+      // 手动「立即生成一期」的账单日期取当天 DateTime.now()，
+      // 这样才会立刻出现在当日 / 当月流水（自动到期生成仍按计划日期记账）。
       final rows = await txRepo.all();
-      expect(rows.single.billTime, DateTime(2027, 1, 1));
+      final now = DateTime.now();
+      expect(
+        rows.single.billTime.difference(now).inMinutes.abs(),
+        lessThan(2),
+        reason: '手动立即生成的账单应记在当天',
+      );
       expect((await periodicRepo.byId(id))!.nextRunDate, DateTime(2027, 2, 1));
     });
   });

@@ -5,9 +5,10 @@ import '../../../core/utils/formatters.dart';
 import '../../../state/home_controller.dart';
 import '../../calendar/calendar_ledger_page.dart';
 import '../../common/wheel_date_picker.dart';
+import '../../savings/savings_plans_page.dart';
 import '../../transaction/monthly_stats_sheet.dart';
 
-/// 主页顶部栏：汉堡菜单 | 月份选择器 | 日历 | 统计。
+/// 主页顶部栏：汉堡菜单 | 月份选择器 | 日历 | 统计 | 存钱计划（原 OCR 位置）。
 ///
 /// 月份位置固定显示当前月份，点击弹出年/月滚轮选择器（一言已移除）。
 class HomeTopBar extends StatelessWidget {
@@ -40,6 +41,15 @@ class HomeTopBar extends StatelessWidget {
             icon: CategoryIcon(name: AppIcons.action['stats']!, size: 22),
             tooltip: '月度统计',
             onPressed: () => showMonthlyStatsSheet(context),
+          ),
+          IconButton(
+            icon: const CategoryIcon(name: 'pig-face', size: 22),
+            tooltip: '存钱计划',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const SavingsPlansPage(),
+              ),
+            ),
           ),
         ],
       ),
