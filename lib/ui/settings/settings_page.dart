@@ -18,6 +18,7 @@ import '../../state/books_controller.dart';
 import '../../state/home_controller.dart';
 import '../../state/settings_controller.dart';
 import '../common/app_toast.dart';
+import 'open_source_page.dart';
 
 /// 设置·关于：暗黑模式、密码锁、本地数据备份（导出 CSV）、清除本地数据。
 class SettingsPage extends StatefulWidget {
@@ -52,6 +53,7 @@ class _SettingsPageState extends State<SettingsPage> {
           const _SectionTitle('外观'),
           MiuixCard(
             child: MiuixSwitchPreference(
+              startAction: _settingIcon(context, Icons.dark_mode_outlined),
               title: '暗黑模式',
               summary: '切换深色配色（也可跟随系统）',
               value: settings.isDarkModeOn,
@@ -61,6 +63,7 @@ class _SettingsPageState extends State<SettingsPage> {
           const _SectionTitle('安全'),
           MiuixCard(
             child: MiuixSwitchPreference(
+              startAction: _settingIcon(context, Icons.lock_outline),
               title: '密码锁',
               summary:
                   settings.lockEnabled ? '已启用 · 启动时需输入 4 位数字密码' : '未启用',
@@ -74,6 +77,8 @@ class _SettingsPageState extends State<SettingsPage> {
               child: Column(
               children: <Widget>[
                 MiuixSwitchPreference(
+                  startAction:
+                      _settingIcon(context, Icons.notifications_active_outlined),
                   title: '通知自动记账',
                   summary:
                       '监听微信 / 支付宝等支付通知，识别金额与收支方向自动入账',
@@ -81,14 +86,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   onChanged: (value) => _toggleAutoRecord(context, auto, value),
                 ),
                 ListTile(
-                  leading: Icon(
-                    auto.listenerEnabled
-                        ? Icons.notifications_active_outlined
-                        : Icons.notifications_off_outlined,
-                    color: auto.listenerEnabled
-                        ? Theme.of(context).colorScheme.primary
-                        : scheme.error,
-                  ),
+                  leading: _settingIcon(context, Icons.notifications_none),
                   title: const Text('通知读取权限'),
                   subtitle: Text(
                     switch ((auto.listenerEnabled, auto.serviceConnected)) {
@@ -112,14 +110,8 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                 ),
                 ListTile(
-                  leading: Icon(
-                    auto.overlayEnabled
-                        ? Icons.picture_in_picture_alt_outlined
-                        : Icons.picture_in_picture_outlined,
-                    color: auto.overlayEnabled
-                        ? Theme.of(context).colorScheme.primary
-                        : scheme.error,
-                  ),
+                  leading:
+                      _settingIcon(context, Icons.picture_in_picture_alt_outlined),
                   title: const Text('悬浮窗权限'),
                   subtitle: Text(
                     auto.overlayEnabled
@@ -140,7 +132,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           height: 24,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.sync_outlined),
+                      : _settingIcon(context, Icons.sync_outlined),
                   title: const Text('立即同步'),
                   subtitle: Text(
                     auto.lastSyncAt == null
@@ -151,14 +143,14 @@ class _SettingsPageState extends State<SettingsPage> {
                   onTap: auto.busy ? null : () => _syncNow(context, auto),
                 ),
                 ListTile(
-                  leading: const Icon(Icons.rule_folder_outlined),
+                  leading: _settingIcon(context, Icons.rule_folder_outlined),
                   title: const Text('跳过记录'),
                   subtitle: const Text('查看未入账的通知（解析失败 / 重复），用于排查漏记'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => _showSkipLog(context),
                 ),
                 ListTile(
-                  leading: const Icon(Icons.bug_report_outlined),
+                  leading: _settingIcon(context, Icons.bug_report_outlined),
                   title: const Text('诊断日志'),
                   subtitle: const Text('捕获 / 弹窗 / 入账全链路日志，排查漏记与弹窗问题'),
                   trailing: const Icon(Icons.chevron_right),
@@ -169,42 +161,82 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const _SectionTitle('数据'),
-          ListTile(
-            leading: const Icon(Icons.file_open_outlined),
-            title: const Text('导入 CSV（其他记账 App）'),
-            subtitle: const Text('支持随手记 / 钱迹等导出的 CSV，导入前可预览确认'),
-            onTap: () => _importCsv(context),
-          ),
-          ListTile(
-            leading: const Icon(Icons.save_alt_outlined),
-            title: const Text('导出本地备份（CSV）'),
-            subtitle: const Text('生成 qianji_日期.csv 到本机应用文档目录，可另存为 Excel'),
-            onTap: () => _exportCsv(context),
-          ),
-          ListTile(
-            leading: Icon(Icons.delete_outline, color: scheme.error),
-            title: Text('清除本地数据', style: TextStyle(color: scheme.error)),
-            subtitle: const Text('物理删除全部账单、账本、周期账单与存钱计划'),
-            onTap: () => _clearData(context),
+          MiuixCard(
+            child: Column(
+              children: <Widget>[
+                ListTile(
+                  leading: _settingIcon(context, Icons.file_open_outlined),
+                  title: const Text('导入 CSV（其他记账 App）'),
+                  subtitle: const Text('支持随手记 / 钱迹等导出的 CSV，导入前可预览确认'),
+                  onTap: () => _importCsv(context),
+                ),
+                ListTile(
+                  leading: _settingIcon(context, Icons.save_alt_outlined),
+                  title: const Text('导出本地备份（CSV）'),
+                  subtitle: const Text('生成 qianji_日期.csv 到本机应用文档目录，可另存为 Excel'),
+                  onTap: () => _exportCsv(context),
+                ),
+                ListTile(
+                  leading: _settingIcon(context, Icons.delete_outline,
+                      color: scheme.error),
+                  title: Text('清除本地数据',
+                      style: TextStyle(color: scheme.error)),
+                  subtitle: const Text('物理删除全部账单、账本、周期账单与存钱计划'),
+                  onTap: () => _clearData(context),
+                ),
+              ],
+            ),
           ),
           const _SectionTitle('关于'),
-          const ListTile(
-            title: Text('汇记账'),
-          ),
-          const ListTile(
-            title: Text('开源与致谢'),
-            subtitle: Text(
-              '版本 ${SettingsController.appVersion} · MIT 开源协议\n'
-              'github.com/18wake/huijizhang\n'
-              '本项目基于 flutter_miuix、sqflite、provider、shared_preferences、'
-              'table_calendar、lunar、flutter_svg（Fluent Emoji 图标，MIT）等'
-              '开源项目构建，谨向各项目作者致谢。',
+          MiuixCard(
+            child: Column(
+              children: <Widget>[
+                // 一级：应用信息（图标 + 名字 + 版本号），传统应用关于页
+                ListTile(
+                  leading: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.asset(
+                      'assets/icons/app_icon.png',
+                      width: 44,
+                      height: 44,
+                    ),
+                  ),
+                  title: const Text(
+                    '汇记账',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text(
+                    '版本 ${SettingsController.appVersion} · 本地离线记账',
+                  ),
+                ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                // 二级：开源与致谢 → 第三级内容页
+                ListTile(
+                  leading: _settingIcon(context, Icons.favorite_outline),
+                  title: const Text('开源与致谢'),
+                  subtitle: const Text('flutter_miuix、sqflite、provider 等开源项目'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const OpenSourcePage(),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
       ),
     );
   }
+
+  /// 设置项统一 Material 图标：线性（outlined）风格、同尺寸、同色，保证每个项目图标一致。
+  Widget _settingIcon(BuildContext context, IconData icon, {Color? color}) =>
+      Icon(
+        icon,
+        size: 22,
+        color: color ?? Theme.of(context).colorScheme.onSurfaceVariant,
+      );
 
   Future<void> _toggleLock(
     BuildContext context,

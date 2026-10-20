@@ -16,7 +16,7 @@ class SettingsController extends ChangeNotifier {
   /// 抽屉用户信息（本地固定值，无账号系统）
   static const String userName = 'langwei';
   static const String bookName = '日常账本';
-  static const String appVersion = 'v7.0.1022';
+  static const String appVersion = 'v7.0.1023';
 
   static Future<SettingsController> load() async =>
       SettingsController(await SharedPreferences.getInstance());

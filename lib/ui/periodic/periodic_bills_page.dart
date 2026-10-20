@@ -193,16 +193,15 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Container(
+              // 分类图标与账单流水一致：无背景、纯图标
+              SizedBox(
                 width: 42,
                 height: 42,
-                decoration: BoxDecoration(
-                  color: iconBackgroundOf(context),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: CategoryIcon(
-                  name: CustomCategories.iconNameOfKey(plan.categoryIcon),
-                  size: 22,
+                child: Center(
+                  child: CategoryIcon(
+                    name: CustomCategories.iconNameOfKey(plan.categoryIcon),
+                    size: 28,
+                  ),
                 ),
               ),
               const SizedBox(width: 12),

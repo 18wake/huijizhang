@@ -1,7 +1,7 @@
 name: huijizhang
 description: "汇记账——本地优先的个人记账 App。数据仅存本机，暂不提供账号云同步。"
 publish_to: "none"
-version: 7.0.1022+701022
+version: 7.0.1023+701023
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -31,6 +31,11 @@ dependencies:
   # 彩色 SVG 图标库（Fluent Emoji Flat，MIT）
   flutter_svg: ^2.0.9
 
+# 固定版本：shared_preferences_android 2.5.x 上游缺陷会让 release 编译报
+# GeneratedPluginRegistrant 找不到 SharedPreferencesPlugin，钉在 2.4.28
+dependency_overrides:
+  shared_preferences_android: 2.4.28
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -43,4 +48,5 @@ flutter:
   # 建表语句作为唯一数据源，随包发布、随包升级
   assets:
     - assets/db/schema.sql
+    - assets/icons/app_icon.png
     - assets/icons/fluent/
