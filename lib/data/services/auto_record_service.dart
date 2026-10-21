@@ -19,6 +19,7 @@ class RawNotificationItem {
     required this.time,
     this.action,
     this.category,
+    this.shown = true,
   });
 
   final String id;
@@ -33,6 +34,10 @@ class RawNotificationItem {
   /// 悬浮窗用户选择的分类 key（覆盖解析出的分类，方向随分类）。
   final String? category;
 
+  /// 弹窗是否真实展示过（addView 成功）。false = MIUI 等禁止后台弹窗，
+  /// 该笔按默认策略入账后记为「待补分类」，下次进 App 弹面板让用户补选。
+  final bool shown;
+
   factory RawNotificationItem.fromMap(Map<String, dynamic> m) {
     final millis = m['time'];
     return RawNotificationItem(
@@ -45,6 +50,7 @@ class RawNotificationItem {
           : DateTime.now(),
       action: m['action'] as String?,
       category: m['category'] as String?,
+      shown: m['shown'] as bool? ?? true,
     );
   }
 }
@@ -351,9 +357,14 @@ class AutoRecordService {
         processedIds.add(item.id);
         continue;
       }
-      await transactions.insert(_toTransaction(resolved, targetBook));
+      final rowId = await transactions.insert(_toTransaction(resolved, targetBook));
       processedIds.add(item.id);
       count++;
+      // 弹窗没真实展示过（MIUI 禁止后台弹窗等）：记为「待补分类」，
+      // 下次进 App 弹面板让用户确认/修改分类（问题④兜底）。
+      if (!item.shown && rowId > 0) {
+        await _appendPendingClassify(rowId, item.title, item.time);
+      }
       final dirName = resolved.type == TxType.income
           ? '收入'
           : resolved.type == TxType.transfer
@@ -447,6 +458,100 @@ class AutoRecordService {
       await prefs.setString(processedIdsKey, jsonEncode(trimmed));
     } catch (_) {
       // 幂等键保存失败不影响入账主流程
+    }
+  }
+
+  /// 「待补分类」列表：弹窗未真实展示而默认入账的账单（MIUI 禁止后台弹窗等场景）。
+  static const String pendingClassifyKey = 'pending_classify';
+
+  static Future<void> _appendPendingClassify(
+    int id,
+    String amountText,
+    DateTime time,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(pendingClassifyKey);
+      final list = raw == null ? <dynamic>[] : (jsonDecode(raw) as List<dynamic>);
+      list.add({
+        'id': id,
+        'amountText': amountText,
+        'time': time.millisecondsSinceEpoch,
+      });
+      while (list.length > 10) {
+        list.removeAt(0);
+      }
+      await prefs.setString(pendingClassifyKey, jsonEncode(list));
+    } catch (_) {}
+  }
+
+  /// 读取待补分类列表：元素 {id, amountText, time}。
+  static Future<List<Map<String, dynamic>>> getPendingClassify() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(pendingClassifyKey);
+      if (raw == null) return const [];
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// 从待补分类列表移除单条（补选完成后调用）。
+  static Future<void> removePendingClassifyId(int id) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(pendingClassifyKey);
+      if (raw == null) return;
+      final list = (jsonDecode(raw) as List<dynamic>)
+          .where((e) => (e as Map)['id'] != id)
+          .toList();
+      await prefs.setString(pendingClassifyKey, jsonEncode(list));
+    } catch (_) {}
+  }
+
+  /// 清空待补分类列表（补选完成或「以后再说」）。
+  static Future<void> clearPendingClassify() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(pendingClassifyKey);
+    } catch (_) {}
+  }
+
+  /// 电池优化白名单状态（引导页「电池无限制」检查）。
+  static Future<bool> isIgnoringBatteryOptimizations() async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'isIgnoringBatteryOptimizations',
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 跳转电池优化设置（优先 MIUI 直开无限制申请）。
+  static Future<bool> requestIgnoreBatteryOptimizations() async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'requestIgnoreBatteryOptimizations',
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 打开自启动管理页（MIUI 等；无通用检查 API，用户自行确认）。
+  static Future<bool> openAutoStartSettings() async {
+    try {
+      return await _channel.invokeMethod<bool>('openAutoStartSettings') ??
+          false;
+    } catch (_) {
+      return false;
     }
   }
 

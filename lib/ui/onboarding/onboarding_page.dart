@@ -23,7 +23,12 @@ class _OnboardingPageState extends State<OnboardingPage>
     with WidgetsBindingObserver {
   bool _listener = false;
   bool _overlay = false;
+  bool _battery = false;
+  bool _autoStartAck = false;
   bool _checked = false;
+
+  /// 自启动无法用 API 检查（厂商各写各的），用户点「我已开启」自行确认。
+  static const String _autoStartAckKey = 'autostart_acked';
 
   @override
   void initState() {
@@ -49,21 +54,38 @@ class _OnboardingPageState extends State<OnboardingPage>
   Future<void> _refresh() async {
     bool listener = false;
     bool overlay = false;
+    bool battery = false;
     try {
       listener = await AutoRecordService.isListenerEnabled();
       overlay = await AutoRecordService.isOverlayEnabled();
+      battery = await AutoRecordService.isIgnoringBatteryOptimizations();
     } catch (_) {
       // 通道异常按未授权处理
     }
+    bool ack = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      ack = prefs.getBool(_autoStartAckKey) ?? false;
+    } catch (_) {}
     if (!mounted) return;
     setState(() {
       _listener = listener;
       _overlay = overlay;
+      _battery = battery;
+      _autoStartAck = ack;
       _checked = true;
     });
-    if (listener && overlay) {
-      AppToast.showRoot('两项权限已就绪 ✓');
+    if (listener && overlay && battery && ack) {
+      AppToast.showRoot('全部就绪 ✓');
     }
+  }
+
+  Future<void> _ackAutoStart() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_autoStartAckKey, true);
+    } catch (_) {}
+    await _refresh();
   }
 
   Future<void> _enter() async {
@@ -75,7 +97,7 @@ class _OnboardingPageState extends State<OnboardingPage>
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final ready = _listener && _overlay;
+    final ready = _listener && _overlay && _battery && _autoStartAck;
     return Scaffold(
       body: SafeArea(
         child: ListView(
@@ -102,7 +124,7 @@ class _OnboardingPageState extends State<OnboardingPage>
             const SizedBox(height: 8),
             Center(
               child: Text(
-                '本地离线记账 · 无广告 · 数据只存本机\n开始前请开启下面两项权限，自动记账才能正常工作',
+                '本地离线记账 · 无广告 · 数据只存本机\n开始前请完成下面的权限设置，自动记账才能稳定工作',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 13,
@@ -124,10 +146,29 @@ class _OnboardingPageState extends State<OnboardingPage>
             _PermissionCard(
               icon: Icons.picture_in_picture_alt_outlined,
               title: '悬浮窗权限',
-              desc: '支付到达时弹出确认弹窗，选好分类再入账',
+              desc: '支付到达时弹出确认弹窗，选好分类再入账（MIUI 另需开「后台弹出界面」）',
               granted: _overlay,
               onOpen: AutoRecordService.openOverlaySettings,
               onCheck: _refresh,
+            ),
+            const SizedBox(height: 12),
+            _PermissionCard(
+              icon: Icons.battery_full,
+              title: '电池无限制',
+              desc: '省电策略会回收自动记账后台服务，设为「无限制」后服务常驻、实时记账',
+              granted: _battery,
+              onOpen: AutoRecordService.requestIgnoreBatteryOptimizations,
+              onCheck: _refresh,
+            ),
+            const SizedBox(height: 12),
+            _PermissionCard(
+              icon: Icons.bolt,
+              title: '自启动',
+              desc: '允许开机自启，重启手机后自动记账也能恢复（MIUI 在「自启动管理」里开启）',
+              granted: _autoStartAck,
+              onOpen: AutoRecordService.openAutoStartSettings,
+              onCheck: _ackAutoStart,
+              checkLabel: '我已开启',
             ),
             const SizedBox(height: 26),
             FilledButton(
@@ -139,7 +180,7 @@ class _OnboardingPageState extends State<OnboardingPage>
               ),
               onPressed: ready ? _enter : null,
               child: Text(
-                ready ? '进入汇记账' : '请先开启上面两项权限',
+                ready ? '进入汇记账' : '请先完成上面的权限设置',
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
               ),
             ),
@@ -170,6 +211,7 @@ class _PermissionCard extends StatelessWidget {
     required this.granted,
     required this.onOpen,
     required this.onCheck,
+    this.checkLabel = '重新检查',
   });
 
   final IconData icon;
@@ -178,6 +220,9 @@ class _PermissionCard extends StatelessWidget {
   final bool granted;
   final Future<void> Function() onOpen;
   final Future<void> Function() onCheck;
+
+  /// 右侧确认按钮文案（自启动无检查 API，用「我已开启」由用户确认）。
+  final String checkLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -246,7 +291,7 @@ class _PermissionCard extends StatelessWidget {
                       ),
                     ),
                     onPressed: onCheck,
-                    child: const Text('重新检查'),
+                    child: Text(checkLabel),
                   ),
                 ),
               ],

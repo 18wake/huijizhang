@@ -3,8 +3,10 @@ import 'package:flutter_miuix/miuix.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/repositories/transaction_repository.dart';
 import '../../state/home_controller.dart';
 import '../common/app_toast.dart';
+import '../common/pending_classify_panel.dart';
 import '../drawer/app_drawer.dart';
 import '../quick_entry/quick_entry_sheet.dart';
 import 'widgets/bill_list.dart';
@@ -25,6 +27,12 @@ class HomePage extends StatelessWidget {
     // 绑定全局 toast 容器：自动修复等无 BuildContext 场景用 AppToast.showRoot
     WidgetsBinding.instance.addPostFrameCallback((_) {
       AppToast.bindRoot(Overlay.of(context, rootOverlay: true));
+      // 问题④兜底：后台入账时弹窗没展示过的记录，进 App 补选分类
+      showPendingClassifyPanel(
+        context,
+        repo: context.read<TransactionRepository>(),
+        onChanged: controller.refresh,
+      );
     });
     return Scaffold(
       drawer: const AppDrawer(),

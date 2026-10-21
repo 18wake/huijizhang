@@ -598,7 +598,7 @@ private const val KEY_DIAG_DATE = "diag_log_date"
             val initialCategory = AutoRecordOverlay.guessCategory(body)
             AutoRecordOverlay.show(
                 appContext, amountText, title, isDuplicate, initialCategory,
-            ) { action, category ->
+            ) { action, category, shown ->
                 // 用户「跳过」或疑似重复的默认跳过：不入队（问题2：首次直接记，重复须确认）
                 val skip = action == "skip" || (action == null && isDuplicate)
                 if (skip) {
@@ -609,6 +609,7 @@ private const val KEY_DIAG_DATE = "diag_log_date"
                     val decided = JSONObject(baseItem.toString())
                     if (action != null) decided.put("action", action)
                     if (category != null) decided.put("category", category)
+                    decided.put("shown", shown)
                     enqueue(appContext, decided)
                     try {
                         val ch = MainActivity.channel

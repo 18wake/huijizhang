@@ -93,15 +93,63 @@ class MainActivity : FlutterActivity() {
                     startActivity(intent)
                     result.success(true)
                 }
+                // 后台驻留辅助：电池无限制 / 自启动（MIUI 保活，引导页检查用）
+                "isIgnoringBatteryOptimizations" -> {
+                    val pm = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+                    result.success(pm.isIgnoringBatteryOptimizations(packageName))
+                }
+                "requestIgnoreBatteryOptimizations" -> {
+                    val ok = try {
+                        startActivity(
+                            Intent(
+                                // ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATION（API 23+，常量未进公开 SDK，用字面量）
+                                "android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATION",
+                                Uri.parse("package:$packageName"),
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                        true
+                    } catch (_: Throwable) {
+                        try {
+                            startActivity(
+                                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                            true
+                        } catch (_: Throwable) {
+                            false
+                        }
+                    }
+                    result.success(ok)
+                }
+                "openAutoStartSettings" -> {
+                    val pkg = packageName
+                    val ok = listOf(
+                        Intent("miui.intent.action.OP_AUTO_START").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        Intent("miui.intent.action.APP_PERM_EDITOR")
+                            .putExtra("extra_pkgname", pkg)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    ).any { intent ->
+                        try {
+                            startActivity(intent)
+                            true
+                        } catch (_: Throwable) {
+                            false
+                        }
+                    }
+                    result.success(ok)
+                }
                 // 弹出悬浮窗，等用户选择后回传 {action, category}
                 "showOverlay" -> {
                     val amountText = call.argument<String>("amountText") ?: ""
                     val subtitle = call.argument<String>("subtitle") ?: ""
                     val isDuplicate = call.argument<Boolean>("isDuplicate") ?: false
-                    AutoRecordOverlay.show(this, amountText, subtitle, isDuplicate) { action, category ->
+                    AutoRecordOverlay.show(this, amountText, subtitle, isDuplicate) { action, category, shown ->
                         val map = HashMap<String, Any?>()
                         map["action"] = action
                         map["category"] = category
+                        map["shown"] = shown
                         try {
                             result.success(map)
                         } catch (_: Throwable) {

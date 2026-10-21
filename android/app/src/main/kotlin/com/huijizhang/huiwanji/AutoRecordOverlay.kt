@@ -31,7 +31,8 @@ object AutoRecordOverlay {
 
     /** action: "record"（入账）/ "skip"（跳过）/ null（默认：首次入账、重复跳过） */
     fun interface Callback {
-        fun onDecide(action: String?, category: String?)
+        /** shown = 弹窗是否真实展示过（addView 成功）。MIUI 禁止后台弹窗时为 false，Dart 侧据此补分类。 */
+        fun onDecide(action: String?, category: String?, shown: Boolean)
     }
 
     /** 无操作自动决策时间；用户触摸弹窗会重新计时。 */
@@ -48,6 +49,7 @@ object AutoRecordOverlay {
         var amountText: String = ""
         var subtitle: String = ""
         var decided = false
+        var shown = false
         var view: View? = null
         var windowManager: WindowManager? = null
         var callback: Callback? = null
@@ -177,13 +179,19 @@ object AutoRecordOverlay {
         mainHandler.post {
             var pendingRequest: RequestState? = null
             try {
-                if (!Settings.canDrawOverlays(context)) {
-                    NotificationListener.log(
-                        context,
-                        "悬浮窗无权限，按默认决策（duplicate=" + isDuplicate + "）",
-                    )
-                    callback.onDecide(if (isDuplicate) "skip" else null, null)
-                    return@post
+                // 权限检查只作诊断：MIUI/HyperOS 的 canDrawOverlays 会误报 false
+                // （用户已授权甚至已开「后台弹出界面」仍报无权限），addView 实测才准。
+                // 因此不再硬放弃：无条件尝试展示，addView 失败由下方 catch 兜底默认决策。
+                try {
+                    val canDraw = Settings.canDrawOverlays(context)
+                    val appOps = (context.getSystemService(Context.APP_OPS_SERVICE) as? android.app.AppOpsManager)
+                        ?.checkOpNoThrow(
+                            "android:system_alert_window",
+                            android.os.Process.myUid(),
+                            context.packageName,
+                        ) ?: -999
+                    NotificationListener.log(context, "悬浮窗诊断：canDrawOverlays=" + canDraw + " appOps=" + appOps)
+                } catch (_: Throwable) {
                 }
                 val request = RequestState().also {
                     pendingRequest = it
@@ -219,7 +227,7 @@ object AutoRecordOverlay {
                             settle(failed, if (failed.isDuplicate) "skip" else null, null, "展示异常")
                         }
                     } else {
-                        callback.onDecide(if (isDuplicate) "skip" else null, null)
+                        callback.onDecide(if (isDuplicate) "skip" else null, null, false)
                     }
                 } catch (_: Throwable) {
                 }
@@ -258,6 +266,7 @@ object AutoRecordOverlay {
         }
         wm.addView(root, params)
         request.view = root
+        request.shown = true
         // 入场动画（0.6.0）：淡入 + 轻微放大，柔和不生硬
         root.alpha = 0f
         root.scaleX = 0.92f
@@ -269,7 +278,7 @@ object AutoRecordOverlay {
             .start()
         NotificationListener.log(
             request.appContext,
-            "悬浮窗展示：" + request.amountText +
+            "悬浮窗展示（addView 成功）：" + request.amountText +
                 "（duplicate=" + request.isDuplicate + "，" +
                 TIMEOUT_MS / 1000 + "s 无操作按默认决策）",
         )
@@ -347,7 +356,7 @@ object AutoRecordOverlay {
         val callback = request.callback
         request.callback = null
         try {
-            callback?.onDecide(action, category)
+            callback?.onDecide(action, category, request.shown)
         } catch (_: Throwable) {
         }
         try {
@@ -355,7 +364,8 @@ object AutoRecordOverlay {
                 request.appContext,
                 "悬浮窗决策：" + request.amountText +
                     " → action=" + (action ?: "默认") +
-                    " category=" + (category ?: "识别分类") + "（" + reason + "）",
+                    " category=" + (category ?: "识别分类") +
+                    " shown=" + request.shown + "（" + reason + "）",
             )
         } catch (_: Throwable) {
         }

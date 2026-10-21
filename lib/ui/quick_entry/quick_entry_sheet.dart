@@ -280,14 +280,23 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
-          SizedBox(
-            width: 40,
-            height: 40,
-            child: Center(
-              child: CategoryIcon(
-                name: CustomCategories.iconNameOfKey(def.key),
-                size: selected ? 30 : 27,
+          Container(
+            width: 44,
+            height: 44,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              color: selected
+                  ? scheme.primary.withValues(alpha: 0.12)
+                  : Colors.transparent,
+              border: Border.all(
+                color: selected ? scheme.primary : Colors.transparent,
+                width: 1.6,
               ),
+            ),
+            child: CategoryIcon(
+              name: CustomCategories.iconNameOfKey(def.key),
+              size: 27,
             ),
           ),
           const SizedBox(height: 4),

@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 悬浮窗：支付捕获后弹窗让用户选择使用需求（分类），重复支付弹窗确认 -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- 电池优化白名单：引导页「电池无限制」，保活防系统回收监听服务 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATION" />
     <application
         android:label="汇记账"
         android:name="${applicationName}"
