@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart' as sq;
 
 import 'core/theme/app_theme.dart';
@@ -15,6 +16,52 @@ import 'state/custom_categories.dart';
 import 'state/home_controller.dart';
 import 'state/settings_controller.dart';
 import 'ui/home/home_page.dart';
+import 'ui/onboarding/onboarding_page.dart';
+
+/// 首启门禁（问题④）：首次安装先过「开始页」（两项权限就绪才进软件），
+/// 之后每次启动直接进主页。
+class AppGate extends StatefulWidget {
+  const AppGate({super.key});
+
+  @override
+  State<AppGate> createState() => _AppGateState();
+}
+
+class _AppGateState extends State<AppGate> {
+  bool? _done;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    bool done = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      done = prefs.getBool(OnboardingPage.prefsKey) ?? false;
+    } catch (_) {
+      // 读不出偏好时放行，绝不把用户卡在门外
+      done = true;
+    }
+    if (mounted) {
+      setState(() => _done = done);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final done = _done;
+    if (done == null) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (!done) {
+      return OnboardingPage(onComplete: () => setState(() => _done = true));
+    }
+    return const HomePage();
+  }
+}
 
 /// App 根组件：Provider 装配 + 明暗主题切换。
 class QianjiApp extends StatelessWidget {
@@ -101,7 +148,7 @@ class QianjiApp extends StatelessWidget {
               child: child ?? const SizedBox.shrink(),
             );
           },
-          home: const HomePage(),
+          home: const AppGate(),
         ),
       ),
     );

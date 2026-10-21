@@ -20,6 +20,25 @@ class AppToast {
 
   static _ToastHandle? _handle;
 
+  /// 全局根 Overlay（App 启动时由首页绑定）——供无 BuildContext 的场景发 toast
+  /// （如自动修复、后台自愈提示）。
+  static OverlayState? _root;
+
+  /// 绑定全局 toast 容器（HomePage 首帧调用一次即可）。
+  static void bindRoot(OverlayState overlay) {
+    _root = overlay;
+  }
+
+  /// 在全局 toast 容器上显示（未绑定时静默丢弃，绝不报错）。
+  static void showRoot(
+    String message, {
+    Duration duration = const Duration(milliseconds: 1900),
+  }) {
+    final root = _root;
+    if (root == null) return;
+    showIn(root, message, duration: duration);
+  }
+
   /// 在最近的根 Overlay 上显示一条 toast。
   static void show(
     BuildContext context,

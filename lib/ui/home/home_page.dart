@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../state/home_controller.dart';
+import '../common/app_toast.dart';
 import '../drawer/app_drawer.dart';
 import '../quick_entry/quick_entry_sheet.dart';
 import 'widgets/bill_list.dart';
@@ -21,6 +22,10 @@ class HomePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<HomeController>();
+    // 绑定全局 toast 容器：自动修复等无 BuildContext 场景用 AppToast.showRoot
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      AppToast.bindRoot(Overlay.of(context, rootOverlay: true));
+    });
     return Scaffold(
       drawer: const AppDrawer(),
       body: SafeArea(

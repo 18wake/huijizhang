@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../data/repositories/account_book_repository.dart';
+import '../ui/common/app_toast.dart';
 import '../data/repositories/transaction_repository.dart';
 import '../data/services/auto_record_service.dart';
 
@@ -15,6 +16,8 @@ class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
     AutoRecordService.onNotificationCaptured = _handleCaptured;
     WidgetsBinding.instance.addObserver(this);
     _load();
+    // 打开 App 自动修复（问题②）：失联自动重绑，成功 toast 报喜
+    autoHeal();
   }
 
   final TransactionRepository _transactions;
@@ -74,6 +77,8 @@ class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
     // App 回前台自动同步（含上次退出后暂存的通知）。
     if (state == AppLifecycleState.resumed) {
       _handleCaptured();
+      // 回到前台也顺手自愈（覆盖安装 / 系统回收后回来的场景）
+      autoHeal();
     }
   }
 
@@ -98,12 +103,84 @@ class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
   /// 清空诊断日志。
   Future<void> clearDiagLog() => AutoRecordService.clearDiagLog();
 
-  /// 修复服务（0.5.1）：请求系统重新绑定监听服务并刷新状态，
-  /// 用于覆盖安装后「已授权但收不到支付通知、常驻通知消失」的场景。
-  Future<bool> repairService() async {
-    final ok = await AutoRecordService.rebindListener();
+  /// 修复服务（问题②重构）：**立即修复 + 真验证 + toast 反馈**。
+  ///
+  /// 流程：未授权 → toast 后转系统设置；已健康 → toast「无需修复」；
+  /// 否则请求系统重新绑定并**轮询状态位**，翻绿才算修复成功——不再
+  /// 「点了修复没反应」，每一步都有 toast 告知结果。
+  Future<String> repairService() async {
+    final enabled = await AutoRecordService.isListenerEnabled();
+    if (!enabled) {
+      AppToast.showRoot('未开启通知读取权限，即将打开系统设置');
+      await AutoRecordService.openListenerSettings();
+      await refreshListenerStatus();
+      return 'unauthorized';
+    }
+    final before = await AutoRecordService.isServiceConnected();
+    if (before) {
+      await refreshListenerStatus();
+      AppToast.showRoot('服务运行正常，无需修复');
+      return 'healthy';
+    }
+    AppToast.showRoot('正在修复自动记账服务…');
+    await AutoRecordService.logEvent('修复开始（手动触发）');
+    await AutoRecordService.rebindListener();
+    final ok = await waitForConnection();
     await refreshListenerStatus();
-    return ok;
+    if (ok) {
+      AppToast.showRoot('修复成功 ✓ 自动记账服务已恢复');
+      await AutoRecordService.logEvent('修复成功（手动触发）');
+      return 'fixed';
+    }
+    AppToast.showRoot('自动修复未成功，请在系统设置中关闭再打开「汇记账自动记账」');
+    await AutoRecordService.logEvent('修复失败（手动触发），转系统设置');
+    await AutoRecordService.openListenerSettings();
+    return 'failed';
+  }
+
+  /// 轮询等待服务真正连上（状态位翻绿），约 [attempts] × 500ms。
+  Future<bool> waitForConnection({
+    int attempts = 12,
+    Duration interval = const Duration(milliseconds: 500),
+  }) async {
+    for (var i = 0; i < attempts; i++) {
+      await Future<void>.delayed(interval);
+      try {
+        if (await AutoRecordService.isServiceConnected()) return true;
+      } catch (_) {
+        // 通道异常按未连接继续等
+      }
+    }
+    return false;
+  }
+
+  bool _healing = false;
+
+  /// 打开 App 自动修复（问题②）：服务失联时自动请求重绑，
+  /// 修复成功 toast 报喜；失败每会话最多提示一次。
+  Future<void> autoHeal() async {
+    if (_healing) return;
+    _healing = true;
+    try {
+      final enabled = await AutoRecordService.isListenerEnabled();
+      if (!enabled) return;
+      if (await AutoRecordService.isServiceConnected()) return;
+      await AutoRecordService.logEvent('打开 App：服务失联，自动修复中');
+      await AutoRecordService.rebindListener();
+      final ok = await waitForConnection();
+      await refreshListenerStatus();
+      if (ok) {
+        AppToast.showRoot('自动修复成功 ✓ 自动记账服务已恢复');
+        await AutoRecordService.logEvent('自动修复成功（打开 App）');
+      } else {
+        AppToast.showRoot('自动记账服务未连接，可在设置里点「修复」');
+        await AutoRecordService.logEvent('自动修复失败（打开 App）');
+      }
+    } catch (_) {
+      // 自愈绝不能影响 App 启动
+    } finally {
+      _healing = false;
+    }
   }
 
   /// 跳转系统「悬浮窗权限」设置页。

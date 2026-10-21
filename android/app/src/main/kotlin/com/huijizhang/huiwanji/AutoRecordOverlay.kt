@@ -53,8 +53,11 @@ object AutoRecordOverlay {
         var callback: Callback? = null
         var isDuplicate = false
 
-        /** 用户已点选但未确认的分类（超时兜底采用；null = 未选）。 */
+        /** 当前高亮的分类（预选识别分类或用户点选；null = 未选）。 */
         var selectedCategory: String? = null
+
+        /** 用户是否真的点过分类（预选不算）——决定超时是「用户已选」还是「识别分类」。 */
+        var userTouched = false
         var timeout: Runnable? = null
     }
 
@@ -72,12 +75,103 @@ object AutoRecordOverlay {
         "redpacket" to "红包", "parttime" to "兼职", "other_income" to "其他收入",
     )
 
+    // ==== 识别分类预选（问题①）==============================
+    // 与 Dart 端 NotificationParser._guessCategory 严格同口径镜像，
+    // 改这张表必须同步改 lib/data/services/notification_parser.dart。
+
+    private val incomeKeywords = listOf(
+        "成功收款", "收款成功", "已收款", "收款", "收入", "到账", "存入", "转入",
+        "退款", "红包", "收益", "利息", "结息", "入账", "退回", "返现", "打款", "汇入",
+    )
+    private val expenseKeywords = listOf(
+        "成功付款", "付款成功", "已付款", "成功支付", "支付成功", "支出", "消费",
+        "转出", "扣款", "缴费", "充值", "付款", "免密支付", "代扣", "扣费", "代付", "代缴",
+    )
+    private val transferKeywords = listOf("转账", "提现", "还款")
+
+    private val expenseCategoryKeywords = listOf(
+        "restaurant" to listOf(
+            "餐", "饭", "食", "咖啡", "奶茶", "外卖", "美团", "饿了么", "肯德基",
+            "麦当劳", "星巴克", "小吃", "餐厅", "食堂", "火锅", "烧烤", "蛋糕",
+            "烘焙", "早餐", "午餐", "晚餐", "夜宵",
+        ),
+        "bus" to listOf(
+            "地铁", "公交", "交通", "打车", "滴滴", "出行", "加油", "停车",
+            "火车", "高铁", "机票", "航空", "12306", "高速", "客运",
+        ),
+        "shopping" to listOf(
+            "商场", "超市", "淘宝", "天猫", "京东", "拼多多", "购物", "商城",
+            "服装", "鞋", "数码", "电器", "唯品会", "亚马逊", "专卖",
+        ),
+        "game" to listOf(
+            "电影", "游戏", "娱乐", "KTV", "健身", "运动", "旅游", "门票",
+            "演出", "音乐", "会员", "视频", "网吧",
+        ),
+        "home" to listOf(
+            "房租", "水费", "电费", "燃气", "物业", "宽带", "家政", "家具", "装修", "采暖",
+        ),
+        "medical" to listOf("医院", "药", "诊所", "体检", "口腔", "眼科", "医疗", "挂号"),
+        "education" to listOf("书店", "学费", "培训", "课程", "教育", "图书", "文具", "考试"),
+        "phone" to listOf("话费", "流量", "移动", "联通", "电信", "通讯"),
+        "daily" to listOf("日用", "百货", "洗衣", "理发", "快递", "便利", "零食", "母婴", "宠物"),
+        "gift" to listOf("红包", "份子", "礼金", "礼物", "人情"),
+    )
+
+    private val incomeCategoryKeywords = listOf(
+        "salary" to listOf("工资", "薪资", "月薪", "薪酬"),
+        "bonus" to listOf("奖金", "年终奖", "绩效", "提成"),
+        "invest" to listOf("收益", "利息", "理财", "分红", "基金", "股票"),
+        "redpacket" to listOf("红包"),
+        "parttime" to listOf("兼职", "稿费", "劳务", "外快", "稿酬"),
+    )
+
+    private fun earliestIndex(text: String, keywords: List<String>): Int? {
+        var best: Int? = null
+        for (k in keywords) {
+            val i = text.indexOf(k)
+            if (i >= 0 && (best == null || i < best)) best = i
+        }
+        return best
+    }
+
+    private fun firstHit(text: String, table: List<Pair<String, List<String>>>): String? {
+        for ((key, kws) in table) {
+            for (kw in kws) {
+                if (text.contains(kw)) return key
+            }
+        }
+        return null
+    }
+
+    /**
+     * 识别分类预选（问题①）：与 Dart NotificationParser._guessCategory 同口径。
+     * 转账类（转账/还款/提现）不在弹窗分类网格里，返回 null（不预选）。
+     */
+    fun guessCategory(text: String): String? {
+        val incomeIdx = earliestIndex(text, incomeKeywords)
+        val expenseIdx = earliestIndex(text, expenseKeywords)
+        val transferIdx = earliestIndex(text, transferKeywords)
+        if (incomeIdx == null && expenseIdx == null && transferIdx == null) return null
+        val isExpense = expenseIdx != null &&
+            (incomeIdx == null || expenseIdx <= incomeIdx) &&
+            (transferIdx == null || expenseIdx <= transferIdx)
+        val isIncome = !isExpense && incomeIdx != null &&
+            (expenseIdx == null || incomeIdx < expenseIdx) &&
+            (transferIdx == null || incomeIdx <= transferIdx)
+        return when {
+            isExpense -> firstHit(text, expenseCategoryKeywords) ?: "other_expense"
+            isIncome -> firstHit(text, incomeCategoryKeywords) ?: "other_income"
+            else -> null
+        }
+    }
+
     /** 显示弹窗。无悬浮窗权限或任何异常时直接按默认值回调，绝不阻塞入账主流程。 */
     fun show(
         context: Context,
         amountText: String,
         subtitle: String,
         isDuplicate: Boolean,
+        initialCategory: String? = null,
         callback: Callback,
     ) {
         mainHandler.post {
@@ -98,6 +192,7 @@ object AutoRecordOverlay {
                     it.subtitle = subtitle
                     it.callback = callback
                     it.isDuplicate = isDuplicate
+                    it.selectedCategory = initialCategory
                 }
                 if (currentRequest != null) {
                     // 已有弹窗正在展示：排队，不再顶掉当前弹窗（0.5.2 修复「弹窗突然消失」）
@@ -143,7 +238,11 @@ object AutoRecordOverlay {
             request.amountText,
             request.subtitle,
             request.isDuplicate,
-            onSelect = { key -> request.selectedCategory = key },
+            request.selectedCategory,
+            onSelect = { key, touched ->
+                request.selectedCategory = key
+                if (touched) request.userTouched = true
+            },
             onDecide = { action, category -> settle(request, action, category, "用户决策") },
         )
         val params = WindowManager.LayoutParams(
@@ -182,11 +281,20 @@ object AutoRecordOverlay {
         request.timeout?.let { mainHandler.removeCallbacks(it) }
         val task = Runnable {
             val picked = request.selectedCategory
+            val action: String? = when {
+                // 用户真的点过分类：明确记录（绕过 5 分钟去重）
+                request.userTouched -> "record"
+                // 疑似重复且用户没表态：默认跳过（预选只是展示，不当作表态）
+                request.isDuplicate -> "skip"
+                // 未点选但有预选识别分类：按识别分类记录（去重照常生效）
+                else -> null
+            }
             settle(
                 request,
-                if (picked != null) "record" else if (request.isDuplicate) "skip" else null,
+                action,
                 picked,
-                if (picked != null) "超时采用已选分类" else "超时无操作",
+                if (request.userTouched) "超时采用已选分类"
+                else if (picked != null) "超时采用识别分类" else "超时无操作",
             )
         }
         request.timeout = task
@@ -277,7 +385,8 @@ object AutoRecordOverlay {
         amountText: String,
         subtitle: String,
         isDuplicate: Boolean,
-        onSelect: (String?) -> Unit,
+        initialCategory: String?,
+        onSelect: (String?, Boolean) -> Unit,
         onDecide: (String?, String?) -> Unit,
     ): View {
         val density = context.resources.displayMetrics.density
@@ -331,6 +440,17 @@ object AutoRecordOverlay {
                 setPadding(0, dp(8f), 0, 0)
             })
         }
+        // 问题①：把「目前选的是什么」明示出来，杜绝盲选
+        val initialName = (incomeCategories + expenseCategories)
+            .firstOrNull { it.first == initialCategory }?.second
+        if (initialName != null) {
+            root.addView(TextView(context).apply {
+                text = "已自动识别分类：" + initialName + "（点其他分类可修改）"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(Color.parseColor("#2F6BFF"))
+                setPadding(0, dp(8f), 0, 0)
+            })
+        }
 
         // 分类点选仅高亮，需点「记账」确认（问题③：修复「点了分类弹窗直接消失」）
         val chipViews = mutableMapOf<String, TextView>()
@@ -342,13 +462,13 @@ object AutoRecordOverlay {
                 setColor(if (selected) Color.parseColor("#2F6BFF") else Color.parseColor("#EEF3FF"))
             }
         }
-        fun applySelection(key: String?) {
+        fun applySelection(key: String?, touched: Boolean) {
             selectedKey = key
             chipViews.forEach { (k, v) -> styleChip(v, k == key) }
-            onSelect(key)
+            onSelect(key, touched)
         }
         fun onTapChip(key: String) {
-            applySelection(if (selectedKey == key) null else key)
+            applySelection(if (selectedKey == key) null else key, true)
             currentRequest?.let { armTimeout(it) }
         }
 
@@ -371,6 +491,14 @@ object AutoRecordOverlay {
                 setColor(if (selected) Color.parseColor("#E8EFFD") else Color.TRANSPARENT)
             }
         }
+        fun switchTab(key: String) {
+            currentTab = key
+            expenseGrid.visibility =
+                if (key == "expense") View.VISIBLE else View.GONE
+            incomeGrid.visibility =
+                if (key == "income") View.VISIBLE else View.GONE
+            tabs.forEach { (k, v) -> styleTab(v, k == key) }
+        }
         fun addTab(label: String, key: String) {
             val tv = TextView(context).apply {
                 text = label
@@ -378,12 +506,7 @@ object AutoRecordOverlay {
                 gravity = Gravity.CENTER
                 setPadding(dp(18f), dp(6f), dp(18f), dp(6f))
                 setOnClickListener {
-                    currentTab = key
-                    expenseGrid.visibility =
-                        if (key == "expense") View.VISIBLE else View.GONE
-                    incomeGrid.visibility =
-                        if (key == "income") View.VISIBLE else View.GONE
-                    tabs.forEach { (k, v) -> styleTab(v, k == currentTab) }
+                    switchTab(key)
                     currentRequest?.let { armTimeout(it) }
                 }
             }
@@ -392,12 +515,18 @@ object AutoRecordOverlay {
         }
         addTab("支出", "expense")
         addTab("收入", "income")
-        styleTab(tabs.getValue("expense"), true)
-        styleTab(tabs.getValue("income"), false)
         root.addView(tabRow)
         root.addView(expenseGrid)
-        incomeGrid.visibility = View.GONE
         root.addView(incomeGrid)
+
+        // 问题①：预选识别分类——高亮 + 自动切到对应档（预选不算用户点选，
+        // 超时时仍按「识别分类」记录、去重照常生效）
+        if (initialCategory != null && chipViews.containsKey(initialCategory)) {
+            switchTab(if (incomeCategories.any { it.first == initialCategory }) "income" else "expense")
+            applySelection(initialCategory, false)
+        } else {
+            switchTab("expense")
+        }
 
         // 按钮行
         val buttons = LinearLayout(context).apply {

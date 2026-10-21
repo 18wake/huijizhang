@@ -41,6 +41,10 @@ class NotificationListener : NotificationListenerService() {
 
         // 服务最近一次连接时间（自检/自愈用）
         private const val KEY_LAST_CONNECTED = "last_connected_at"
+
+        // 服务连接状态权威位（问题②重构）：onListenerConnected 置 true /
+        // onListenerDisconnected 置 false，心跳只续时间戳——状态判定唯一数据源
+        private const val KEY_CONNECTED_STATE = "listener_connected_state"
 private const val KEY_DIAG_DATE = "diag_log_date"
 
         // 超过该时长未上报连接即视为「未连接」，触发自动重绑
@@ -153,18 +157,26 @@ private const val KEY_DIAG_DATE = "diag_log_date"
             }
         }
 
-        /** 记录服务连接时间戳（也是心跳：每次捕获通知都会续期）。 */
+        /** 记录服务连接（心跳续时间戳，状态位置 true）。 */
         fun markConnected(context: Context) {
             try {
                 context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit().putLong(KEY_LAST_CONNECTED, System.currentTimeMillis()).apply()
+                    .edit()
+                    .putBoolean(KEY_CONNECTED_STATE, true)
+                    .putLong(KEY_LAST_CONNECTED, System.currentTimeMillis())
+                    .apply()
             } catch (_: Throwable) {
             }
         }
 
-        /** 服务被系统解绑（进程崩溃 / 系统回收 / 升级后失联）。 */
+        /** 服务被系统解绑（进程崩溃 / 系统回收 / 升级后失联）：状态位立即翻 false。 */
         fun markDisconnected(context: Context) {
-            log(context, "服务断开（onListenerDisconnected）")
+            try {
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putBoolean(KEY_CONNECTED_STATE, false).apply()
+            } catch (_: Throwable) {
+            }
+            log(context, "服务断开（onListenerDisconnected），状态位已置未连接")
         }
 
         /** 服务最近一次连接时间（毫秒时间戳，0 = 从未连接过）。 */
@@ -178,12 +190,20 @@ private const val KEY_DIAG_DATE = "diag_log_date"
         }
 
         /**
-         * 服务是否健康运行。0.5.2 改为**双重检测**（此前仅凭连接时间戳，5 分钟后误报
-         * 「未连接」，导致常驻通知误显示「自动修复」、设置页状态不可信）：
-         * 1. 常驻状态通知仍在且文案不是「未连接」→ 服务活着（通知由服务自己维护）；
-         * 2. 兜底：最近 [CONNECTED_FRESH_MS] 内有过连接/心跳上报。
+         * 服务是否健康运行（问题②重构，唯一数据源 = [KEY_CONNECTED_STATE] 状态位）：
+         * onListenerConnected 置 true、onListenerDisconnected 置 false，心跳只续时间戳。
+         * 状态位为 true 时再要求有存活证据（常驻通知在，或最近心跳），防「进程被杀但
+         * 断开回调没来得及跑」的假健康。此前三种信号互相打架（心跳新鲜但通知写「未连接」
+         * → 判健康不修复，通知却永远停在「打开可修复」），现全部收敛到状态位。
          */
         fun isServiceConnected(context: Context): Boolean {
+            val connected = try {
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_CONNECTED_STATE, false)
+            } catch (_: Throwable) {
+                false
+            }
+            if (!connected) return false
             try {
                 if (hasActiveStatusNotification(context)) return true
             } catch (_: Throwable) {
@@ -285,7 +305,8 @@ private const val KEY_DIAG_DATE = "diag_log_date"
                 val captured = todayCaptured(
                     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
                 )
-                updateStatusNotification(context, captured, healthy)
+                // 状态实时读取（旧版在这里用过期 healthy 覆写正确通知）
+                updateStatusNotification(context, captured)
             } catch (_: Throwable) {
             }
         }
@@ -366,7 +387,7 @@ private const val KEY_DIAG_DATE = "diag_log_date"
                     .putInt(KEY_CAPTURED, count).commit()
                 count
             }
-            updateStatusNotification(context, captured, true)
+            updateStatusNotification(context, captured)
         }
 
         /** 创建状态通知渠道（Android 8+）。任何发通知的路径都必须先调用，缺失渠道时通知会被静默丢弃。 */
@@ -413,10 +434,15 @@ private const val KEY_DIAG_DATE = "diag_log_date"
                 .build()
         }
 
-        /** 刷新常驻通知文案（先建渠道再发，任何异常都不影响主流程）。 */
-        fun updateStatusNotification(context: Context, captured: Int, connected: Boolean = true) {
+        /**
+         * 刷新常驻通知文案（先建渠道再发，任何异常都不影响主流程）。
+         * 连接状态一律实时读状态位——不再由调用方传入，杜绝「过期 healthy 覆写
+         * 正确通知」的老毛病（问题②：通知永远卡在「未连接·打开可修复」的元凶）。
+         */
+        fun updateStatusNotification(context: Context, captured: Int) {
             try {
                 ensureChannel(context)
+                val connected = isServiceConnected(context)
                 val manager =
                     context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 manager.notify(
@@ -435,8 +461,7 @@ private const val KEY_DIAG_DATE = "diag_log_date"
             log(this, "服务已连接（onListenerConnected）")
             markConnected(this)
             ensureChannel(this)
-            val captured = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getInt(KEY_CAPTURED, 0)
+            val captured = todayCaptured(getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))
             val notification = buildStatusNotification(this, captured, true)
             try {
                 val manager =
@@ -465,7 +490,6 @@ private const val KEY_DIAG_DATE = "diag_log_date"
             updateStatusNotification(
                 this,
                 getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt(KEY_CAPTURED, 0),
-                false,
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -570,7 +594,11 @@ private const val KEY_DIAG_DATE = "diag_log_date"
                 NUM_REGEX.find(amountText)?.value?.toDoubleOrNull() ?: 0.0,
             )
             val appContext = applicationContext
-            AutoRecordOverlay.show(appContext, amountText, title, isDuplicate) { action, category ->
+            // 问题①：预选识别分类，弹窗高亮展示「目前选的是什么」
+            val initialCategory = AutoRecordOverlay.guessCategory(body)
+            AutoRecordOverlay.show(
+                appContext, amountText, title, isDuplicate, initialCategory,
+            ) { action, category ->
                 // 用户「跳过」或疑似重复的默认跳过：不入队（问题2：首次直接记，重复须确认）
                 val skip = action == "skip" || (action == null && isDuplicate)
                 if (skip) {

@@ -18,7 +18,7 @@ import '../../state/books_controller.dart';
 import '../../state/home_controller.dart';
 import '../../state/settings_controller.dart';
 import '../common/app_toast.dart';
-import 'open_source_page.dart';
+import 'about_page.dart';
 
 /// 设置·关于：暗黑模式、密码锁、本地数据备份（导出 CSV）、清除本地数据。
 class SettingsPage extends StatefulWidget {
@@ -189,40 +189,23 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const _SectionTitle('关于'),
           MiuixCard(
-            child: Column(
-              children: <Widget>[
-                // 一级：应用信息（图标 + 名字 + 版本号），传统应用关于页
-                ListTile(
-                  leading: ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: Image.asset(
-                      'assets/icons/app_icon.png',
-                      width: 44,
-                      height: 44,
-                    ),
-                  ),
-                  title: const Text(
-                    '汇记账',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: const Text(
-                    '版本 ${SettingsController.appVersion} · 本地离线记账',
-                  ),
+            child: ListTile(
+              leading: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.asset(
+                  'assets/icons/app_icon.png',
+                  width: 30,
+                  height: 30,
                 ),
-                const Divider(height: 1, indent: 16, endIndent: 16),
-                // 二级：开源与致谢 → 第三级内容页
-                ListTile(
-                  leading: _settingIcon(context, Icons.favorite_outline),
-                  title: const Text('开源与致谢'),
-                  subtitle: const Text('flutter_miuix、sqflite、provider 等开源项目'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const OpenSourcePage(),
-                    ),
-                  ),
+              ),
+              title: const Text('汇记账'),
+              subtitle: const Text('版本 ${SettingsController.appVersion} · 开源与致谢'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const AboutPage(),
                 ),
-              ],
+              ),
             ),
           ),
         ],
@@ -336,20 +319,13 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  /// 修复监听服务（0.5.1）：覆盖安装后服务失联时，请求系统重新绑定。
+  /// 修复监听服务（问题②）：立即修复 + 轮询验证，过程与结果 toast 由
+  /// repairService 统一给出（正在修复 / 修复成功 / 转系统设置）。
   Future<void> _repairService(
     BuildContext context,
     AutoRecordController auto,
   ) async {
-    final ok = await auto.repairService();
-    if (context.mounted) {
-      AppToast.show(
-        context,
-        ok
-            ? '已请求系统重新连接监听服务，请再收一条支付通知试试'
-            : '修复失败 · 请到系统设置中把「通知使用权」关掉再重新开启',
-      );
-    }
+    await auto.repairService();
   }
 
   Future<void> _toggleAutoRecord(
