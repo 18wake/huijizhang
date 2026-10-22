@@ -11,6 +11,7 @@ class AutoRecordCandidate {
     required this.time,
     required this.raw,
     this.needsConfirm = false,
+    this.aiWalletHint,
   });
 
   /// 金额（正数）。
@@ -37,6 +38,10 @@ class AutoRecordCandidate {
   /// 方向为推测（默认支出）时为 true。首次直接入账不再显示「待确认」标记，
   /// 重复确认改由悬浮窗弹窗完成（见 NotificationListener / AutoRecordOverlay）。
   final bool needsConfirm;
+
+  /// AI 增强给的支付钱包提示（wechat/alipay/other/unknown），可空。
+  /// 仅在 AI 精析成功时由 AiService 设置，钱包最终以提示映射优先。
+  final String? aiWalletHint;
 
   /// 账单备注：「来源·商户」。
   String get note {

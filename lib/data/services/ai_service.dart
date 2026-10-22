@@ -1,0 +1,296 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../core/constants/categories.dart';
+import 'ai_prompts.dart';
+import 'notification_parser.dart';
+
+/// AI 增强配置（设置 → AI 增强 里填写：提供商名称 + Token + 接口地址 + 模型名）。
+///
+/// 只调用 OpenAI 兼容的 `chat/completions` 接口，凭据仅存本机 SharedPreferences。
+class AiConfig {
+  const AiConfig({
+    this.enabled = false,
+    this.provider = '',
+    this.baseUrl = '',
+    this.token = '',
+    this.model = '',
+  });
+
+  final bool enabled;
+  final String provider;
+  final String baseUrl;
+  final String token;
+  final String model;
+
+  /// 配置完整且开关打开才可用。
+  bool get usable =>
+      enabled && baseUrl.isNotEmpty && token.isNotEmpty && model.isNotEmpty;
+
+  /// 常见提供商预设：填名称自动补接口地址与推荐模型。
+  static const Map<String, Map<String, String>> presets =
+      <String, Map<String, String>>{
+    'deepseek': {'base': 'https://api.deepseek.com/v1', 'model': 'deepseek-chat'},
+    'openai': {'base': 'https://api.openai.com/v1', 'model': 'gpt-4o-mini'},
+    'moonshot': {'base': 'https://api.moonshot.cn/v1', 'model': 'moonshot-v1-8k'},
+    'kimi': {'base': 'https://api.moonshot.cn/v1', 'model': 'moonshot-v1-8k'},
+    'zhipu': {'base': 'https://open.bigmodel.cn/api/paas/v4', 'model': 'glm-4-flash'},
+    'glm': {'base': 'https://open.bigmodel.cn/api/paas/v4', 'model': 'glm-4-flash'},
+    'qwen': {
+      'base': 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      'model': 'qwen-turbo'
+    },
+    '千问': {
+      'base': 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      'model': 'qwen-turbo'
+    },
+    'doubao': {'base': 'https://ark.cn-beijing.volces.com/api/v3', 'model': 'doubao-lite-4k'},
+    '豆包': {'base': 'https://ark.cn-beijing.volces.com/api/v3', 'model': 'doubao-lite-4k'},
+  };
+
+  /// 按提供商名找预设（不区分大小写）。
+  static Map<String, String>? presetOf(String provider) {
+    final key = provider.trim().toLowerCase();
+    for (final entry in presets.entries) {
+      if (key.contains(entry.key)) return entry.value;
+    }
+    return null;
+  }
+
+  AiConfig copyWith({
+    bool? enabled,
+    String? provider,
+    String? baseUrl,
+    String? token,
+    String? model,
+  }) =>
+      AiConfig(
+        enabled: enabled ?? this.enabled,
+        provider: provider ?? this.provider,
+        baseUrl: baseUrl ?? this.baseUrl,
+        token: token ?? this.token,
+        model: model ?? this.model,
+      );
+}
+
+/// AI 图标注册表：名称 `ai:<id>` → SVG 源码。
+///
+/// 生成的 SVG 不进 assets（运行时产生），持久化在 SharedPreferences，
+/// 启动时 [load] 一次，之后 [svgOf] 同步取用（CategoryIcon 渲染需要同步）。
+class AiIconRegistry {
+  AiIconRegistry._();
+
+  static const String prefix = 'ai:';
+  static const String _prefsKey = 'ai_icons_json';
+  static const int _maxIcons = 40;
+  static Map<String, String> _icons = <String, String>{};
+
+  static Future<void> load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_prefsKey);
+      if (raw != null && raw.isNotEmpty) {
+        final map = jsonDecode(raw) as Map<String, dynamic>;
+        _icons = <String, String>{
+          for (final e in map.entries) e.key: e.value as String,
+        };
+      }
+    } catch (_) {}
+  }
+
+  static String? svgOf(String name) => _icons[name];
+
+  /// 已生成的 AI 图标名列表（供图标选择器展示复用）。
+  static List<String> get names => _icons.keys.toList();
+
+  static bool has(String name) => _icons.containsKey(name);
+
+  /// 注册一段 SVG，返回图标名（`ai:<id>`）。
+  static Future<String> add(String svg) async {
+    final id =
+        '$prefix${DateTime.now().microsecondsSinceEpoch.toString()}';
+    _icons[id] = svg;
+    if (_icons.length > _maxIcons) {
+      // 超量时按插入顺序丢最老的
+      final excess = _icons.length - _maxIcons;
+      for (final key in _icons.keys.take(excess).toList()) {
+        _icons.remove(key);
+      }
+    }
+    await _persist();
+    return id;
+  }
+
+  static Future<void> _persist() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefsKey, jsonEncode(_icons));
+    } catch (_) {}
+  }
+}
+
+/// AI 增强服务：支付通知精析 + AI 图标生成（OpenAI 兼容接口）。
+///
+/// 所有失败路径都返回 null 让调用方回退原逻辑，绝不影响记账主流程。
+class AiService {
+  AiService._();
+
+  static const String _prefsEnabled = 'ai_enabled';
+  static const String _prefsProvider = 'ai_provider';
+  static const String _prefsBaseUrl = 'ai_base_url';
+  static const String _prefsToken = 'ai_token';
+  static const String _prefsModel = 'ai_model';
+  static AiConfig? _cached;
+
+  static Future<AiConfig> config() async {
+    if (_cached != null) return _cached!;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _cached = AiConfig(
+        enabled: prefs.getBool(_prefsEnabled) ?? false,
+        provider: prefs.getString(_prefsProvider) ?? '',
+        baseUrl: prefs.getString(_prefsBaseUrl) ?? '',
+        token: prefs.getString(_prefsToken) ?? '',
+        model: prefs.getString(_prefsModel) ?? '',
+      );
+    } catch (_) {
+      _cached = const AiConfig();
+    }
+    return _cached!;
+  }
+
+  static Future<void> save(AiConfig c) async {
+    _cached = c;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefsEnabled, c.enabled);
+      await prefs.setString(_prefsProvider, c.provider);
+      await prefs.setString(_prefsBaseUrl, c.baseUrl);
+      await prefs.setString(_prefsToken, c.token);
+      await prefs.setString(_prefsModel, c.model);
+    } catch (_) {}
+  }
+
+  static Future<bool> get enabled async => (await config()).enabled;
+
+  /// 通用对话调用（模板提示词入口）：返回首个回复文本，失败返回 null。
+  static Future<String?> chat(
+    String prompt, {
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
+    final c = await config();
+    if (!c.usable) return null;
+    HttpClient? client;
+    try {
+      client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+      final base = c.baseUrl.endsWith('/')
+          ? c.baseUrl.substring(0, c.baseUrl.length - 1)
+          : c.baseUrl;
+      final req =
+          await client.postUrl(Uri.parse('$base/chat/completions')).timeout(timeout);
+      req.headers.set('Content-Type', 'application/json');
+      req.headers.set('Authorization', 'Bearer ${c.token}');
+      req.write(jsonEncode(<String, Object?>{
+        'model': c.model,
+        'messages': <Map<String, String>>[
+          <String, String>{'role': 'user', 'content': prompt},
+        ],
+        'temperature': 0.2,
+      }));
+      final resp = await req.close().timeout(timeout);
+      final body = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode != 200) return null;
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final choices = json['choices'] as List<dynamic>?;
+      if (choices == null || choices.isEmpty) return null;
+      final message =
+          (choices.first as Map<String, dynamic>)['message'] as Map<String, dynamic>?;
+      final content = message?['content'];
+      return content is String && content.trim().isNotEmpty ? content : null;
+    } catch (_) {
+      return null;
+    } finally {
+      client?.close(force: true);
+    }
+  }
+
+  /// 支付通知精析：AI 返回修正后的候选；未开启 / 调用失败 / 结果非法 → null（回退规则解析）。
+  static Future<AutoRecordCandidate?> refineNotification({
+    required String title,
+    required String body,
+    required AutoRecordCandidate fallback,
+  }) async {
+    if (!(await enabled)) return null;
+    final reply =
+        await chat(AiPrompts.notification(title: title, body: body));
+    if (reply == null) return null;
+    try {
+      var text = AiPrompts.stripFences(reply);
+      final start = text.indexOf('{');
+      final end = text.lastIndexOf('}');
+      if (start < 0 || end <= start) return null;
+      final map = jsonDecode(text.substring(start, end + 1)) as Map<String, dynamic>;
+
+      final amount = (map['amount'] as num?)?.toDouble();
+      if (amount == null || amount <= 0) return null;
+
+      final typeText = '${map['type'] ?? ''}'.toLowerCase();
+      final type = typeText.contains('income')
+          ? TxType.income
+          : typeText.contains('transfer')
+              ? TxType.transfer
+              : TxType.expense;
+
+      // 分类只认内置枚举，防止模型瞎编 key 污染分类体系。
+      final categoryText = '${map['category'] ?? ''}'.trim();
+      final categoryKey = _validCategoryKeys.contains(categoryText)
+          ? categoryText
+          : fallback.categoryKey;
+
+      final merchantText = '${map['merchant'] ?? ''}'.trim();
+      final walletText = '${map['wallet'] ?? ''}'.trim().toLowerCase();
+
+      return AutoRecordCandidate(
+        amount: amount,
+        type: type,
+        categoryKey: categoryKey,
+        merchant: merchantText.isEmpty ? fallback.merchant : merchantText,
+        source: fallback.source,
+        time: fallback.time,
+        raw: fallback.raw,
+        needsConfirm: fallback.needsConfirm,
+        aiWalletHint: walletText,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// AI 图标生成：返回可渲染的 SVG 源码，失败返回 null。
+  static Future<String?> generateIcon(String description) async {
+    if (!(await enabled)) return null;
+    final reply = await chat(
+      AiPrompts.icon(description: description),
+      timeout: const Duration(seconds: 25),
+    );
+    if (reply == null) return null;
+    var svg = AiPrompts.stripFences(reply);
+    final start = svg.indexOf('<svg');
+    if (start < 0) return null;
+    if (start > 0) svg = svg.substring(start);
+    final end = svg.indexOf('</svg>');
+    if (end < 0) return null;
+    return svg.substring(0, end + 6);
+  }
+
+  /// AI 可输出的分类 key 白名单（与悬浮窗 / 分类体系一致）。
+  static const Set<String> _validCategoryKeys = <String>{
+    'restaurant', 'bus', 'shopping', 'game', 'home', 'daily',
+    'phone', 'medical', 'education', 'gift', 'pet',
+    'other_expense', 'salary', 'bonus', 'invest', 'redpacket',
+    'parttime', 'other_income',
+  };
+}

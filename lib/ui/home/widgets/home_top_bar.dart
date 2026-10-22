@@ -65,7 +65,7 @@ class _MonthButton extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return InkWell(
       borderRadius: BorderRadius.circular(12),
-      onTap: () => showWheelDatePicker(
+      onTap: () => showWheelMonthPicker(
         context: context,
         initial: controller.month,
         onPicked: controller.pickMonth,

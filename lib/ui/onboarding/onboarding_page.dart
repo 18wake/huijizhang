@@ -3,6 +3,7 @@ import 'package:flutter_miuix/miuix.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../data/services/auto_record_service.dart';
+import '../../data/services/storage_permission.dart';
 import '../common/app_toast.dart';
 
 /// 开始页（问题④）：首次安装进入，指导用户跳系统设置开启两项权限，
@@ -25,6 +26,7 @@ class _OnboardingPageState extends State<OnboardingPage>
   bool _overlay = false;
   bool _battery = false;
   bool _autoStartAck = false;
+  bool _storage = false;
   bool _checked = false;
 
   /// 自启动无法用 API 检查（厂商各写各的），用户点「我已开启」自行确认。
@@ -55,10 +57,12 @@ class _OnboardingPageState extends State<OnboardingPage>
     bool listener = false;
     bool overlay = false;
     bool battery = false;
+    bool storage = false;
     try {
       listener = await AutoRecordService.isListenerEnabled();
       overlay = await AutoRecordService.isOverlayEnabled();
       battery = await AutoRecordService.isIgnoringBatteryOptimizations();
+      storage = await StoragePermission.isGranted();
     } catch (_) {
       // 通道异常按未授权处理
     }
@@ -73,9 +77,10 @@ class _OnboardingPageState extends State<OnboardingPage>
       _overlay = overlay;
       _battery = battery;
       _autoStartAck = ack;
+      _storage = storage;
       _checked = true;
     });
-    if (listener && overlay && battery && ack) {
+    if (listener && overlay && battery && ack && storage) {
       AppToast.showRoot('全部就绪 ✓');
     }
   }
@@ -97,7 +102,8 @@ class _OnboardingPageState extends State<OnboardingPage>
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final ready = _listener && _overlay && _battery && _autoStartAck;
+    final ready =
+        _listener && _overlay && _battery && _autoStartAck && _storage;
     return Scaffold(
       body: SafeArea(
         child: ListView(
@@ -169,6 +175,15 @@ class _OnboardingPageState extends State<OnboardingPage>
               onOpen: AutoRecordService.openAutoStartSettings,
               onCheck: _ackAutoStart,
               checkLabel: '我已开启',
+            ),
+            const SizedBox(height: 12),
+            _PermissionCard(
+              icon: Icons.folder_open_outlined,
+              title: '存储权限（备份）',
+              desc: '把备份导出到内部存储 /huiji 文件夹，换机恢复更方便',
+              granted: _storage,
+              onOpen: StoragePermission.request,
+              onCheck: _refresh,
             ),
             const SizedBox(height: 26),
             FilledButton(

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../data/services/ai_service.dart';
+
 /// 彩色图标库（0.6.x）：[Fluent Emoji Flat](https://github.com/microsoft/fluentui-emoji)
 /// （MIT 许可，经 Iconify 整理为 `fluent-emoji-flat` 集）。
 ///
@@ -161,9 +163,11 @@ class AppIcons {
   static String nameOfCategory(String? key) =>
       category[key ?? ''] ?? fallback;
 
-  /// 图标名是否存在于图库（含品牌图标）。
+  /// 图标名是否存在于图库（含品牌图标、AI 生成图标）。
   static bool has(String name) =>
-      name.startsWith('brand-') || gallery.containsKey(name);
+      name.startsWith('brand-') ||
+      name.startsWith(AiIconRegistry.prefix) ||
+      gallery.containsKey(name);
 }
 
 /// 彩色图标渲染：SVG 资产，找不到时兜底灰色圆点。
@@ -185,6 +189,19 @@ class CategoryIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // AI 生成图标：'ai:<id>' 从注册表取 SVG 源码渲染（未加载成功则走兜底）。
+    if (name.startsWith(AiIconRegistry.prefix)) {
+      final svg = AiIconRegistry.svgOf(name);
+      if (svg != null) {
+        return SvgPicture.string(
+          svg,
+          width: size,
+          height: size,
+          colorFilter:
+              color == null ? null : ColorFilter.mode(color!, BlendMode.srcIn),
+        );
+      }
+    }
     final resolved = AppIcons.has(name) ? name : AppIcons.fallback;
     final tint = color ?? AppIcons.brandColors[resolved];
     return SvgPicture.asset(

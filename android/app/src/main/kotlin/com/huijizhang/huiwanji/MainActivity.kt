@@ -150,6 +150,46 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(ok)
                 }
+                // 备份目录 /huiji（内部存储根目录）：所有文件访问权限检查与授权入口
+                "isExternalStorageManager" -> {
+                    val granted = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                        android.os.Environment.isExternalStorageManager()
+                    } else {
+                        checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                            android.content.pm.PackageManager.PERMISSION_GRANTED
+                    }
+                    result.success(granted)
+                }
+                "openAllFilesAccessSettings" -> {
+                    val ok = try {
+                        startActivity(
+                            Intent(
+                                "android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION",
+                                Uri.parse("package:$packageName"),
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                        true
+                    } catch (_: Throwable) {
+                        try {
+                            startActivity(
+                                Intent("android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION")
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                            true
+                        } catch (_: Throwable) {
+                            try {
+                                startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                                true
+                            } catch (_: Throwable) {
+                                false
+                            }
+                        }
+                    }
+                    result.success(ok)
+                }
                 // 弹出悬浮窗，等用户选择后回传 {action, category}
                 "showOverlay" -> {
                     val amountText = call.argument<String>("amountText") ?: ""

@@ -8,6 +8,7 @@ import '../models/transaction.dart';
 import '../repositories/account_book_repository.dart';
 import '../repositories/transaction_repository.dart';
 import '../repositories/wallet_repository.dart';
+import 'ai_service.dart';
 import 'notification_parser.dart';
 
 /// Kotlin 侧暂存的一条原始通知。
@@ -353,13 +354,33 @@ class AutoRecordService {
         continue;
       }
       // 悬浮窗用户选的分类优先（方向随分类）。
-      final resolved = item.category == null
+      var resolved = item.category == null
           ? candidate
           : _withCategory(candidate, item.category!);
-      // 钱包：悬浮窗用户选择 > 按支付来源（微信/支付宝）猜 > 未指定。
+      // AI 增强：用户未手选分类时交给接入的大模型精析（金额/方向/分类/商户），
+      // 失败或未开启静默回退规则解析，绝不影响记账主流程。
+      if (item.category == null && await AiService.enabled) {
+        final refined = await AiService.refineNotification(
+          title: item.title,
+          body: item.text,
+          fallback: resolved,
+        );
+        if (refined != null) {
+          resolved = refined;
+          await logEvent('AI 精析：${refined.amount} ${refined.categoryKey}');
+        }
+      }
+      // 钱包：悬浮窗用户选择 > 按支付来源（微信/支付宝）猜 > AI 提示 > 未指定。
+      final guessed =
+          WalletRepository.guessWallet('${item.title} ${item.text} ${resolved.note}');
+      final aiWallet = resolved.aiWalletHint == 'wechat'
+          ? '微信钱包'
+          : resolved.aiWalletHint == 'alipay'
+              ? '支付宝钱包'
+              : '';
       final wallet = (item.wallet != null && item.wallet!.isNotEmpty)
           ? item.wallet!
-          : WalletRepository.guessWallet('${item.title} ${item.text} ${resolved.note}');
+          : (guessed.isNotEmpty ? guessed : aiWallet);
       // 2. 语义去重：5 分钟内同金额同方向视为同一笔；
       //    用户明确「再记一笔」（action='record'）时绕过。
       if (item.action != 'record' && await _isDuplicate(transactions, resolved)) {
@@ -431,6 +452,7 @@ class AutoRecordService {
             time: c.time,
             raw: c.raw,
             needsConfirm: false,
+            aiWalletHint: c.aiWalletHint,
           );
         }
       }

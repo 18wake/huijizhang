@@ -57,10 +57,14 @@ class HomePage extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: <Widget>[
-                  _RoundActionButton(
-                    icon: const Icon(Icons.menu, size: 26, color: Color(0xFF3C4043)),
-                    tooltip: '侧边栏',
-                    onTap: () => Scaffold.of(context).openDrawer(),
+                  // Builder 必须包一层：外层 build context 在 Scaffold 之上，
+                  // Scaffold.of 找不到祖先会抛异常（表现为点了没反应）。
+                  Builder(
+                    builder: (inner) => _RoundActionButton(
+                      icon: const Icon(Icons.menu, size: 26, color: Color(0xFF3C4043)),
+                      tooltip: '侧边栏',
+                      onTap: () => Scaffold.of(inner).openDrawer(),
+                    ),
                   ),
                   const SizedBox(width: 30),
                   const _QuickEntryFab(),

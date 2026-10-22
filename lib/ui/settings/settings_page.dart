@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
@@ -11,8 +12,10 @@ import '../../data/db/database_helper.dart';
 import '../../data/models/transaction.dart';
 import '../../data/repositories/transaction_repository.dart';
 import '../../data/services/auto_record_service.dart';
+import '../../data/services/ai_service.dart';
 import '../../data/services/backup_service.dart';
 import '../../data/services/csv_import_service.dart';
+import '../../data/services/storage_permission.dart';
 import '../../state/auto_record_controller.dart';
 import '../../state/books_controller.dart';
 import '../../state/home_controller.dart';
@@ -29,6 +32,9 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  /// AI 增强配置（凭据仅存本机，只把通知文本发给用户自己配置的大模型）。
+  AiConfig _aiConfig = const AiConfig();
+
   @override
   void initState() {
     super.initState();
@@ -37,6 +43,7 @@ class _SettingsPageState extends State<SettingsPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         context.read<AutoRecordController>().refreshListenerStatus();
+        _loadAiConfig();
       }
     });
   }
@@ -165,16 +172,22 @@ class _SettingsPageState extends State<SettingsPage> {
             child: Column(
               children: <Widget>[
                 ListTile(
+                  leading: _settingIcon(context, Icons.save_alt_outlined),
+                  title: const Text('导出本地备份（CSV）'),
+                  subtitle: const Text('保存到内部存储 /huiji 文件夹（需存储权限），可另存为 Excel'),
+                  onTap: () => _exportCsv(context),
+                ),
+                ListTile(
+                  leading: _settingIcon(context, Icons.restore_outlined),
+                  title: const Text('导入备份'),
+                  subtitle: const Text('从 /huiji 文件夹选备份文件恢复账单'),
+                  onTap: () => _importHuijiBackup(context),
+                ),
+                ListTile(
                   leading: _settingIcon(context, Icons.file_open_outlined),
                   title: const Text('导入 CSV（其他记账 App）'),
                   subtitle: const Text('支持随手记 / 钱迹等导出的 CSV，导入前可预览确认'),
                   onTap: () => _importCsv(context),
-                ),
-                ListTile(
-                  leading: _settingIcon(context, Icons.save_alt_outlined),
-                  title: const Text('导出本地备份（CSV）'),
-                  subtitle: const Text('生成 qianji_日期.csv 到本机应用文档目录，可另存为 Excel'),
-                  onTap: () => _exportCsv(context),
                 ),
                 ListTile(
                   leading: _settingIcon(context, Icons.delete_outline,
@@ -183,6 +196,27 @@ class _SettingsPageState extends State<SettingsPage> {
                       style: TextStyle(color: scheme.error)),
                   subtitle: const Text('物理删除全部账单、账本、周期账单与存钱计划'),
                   onTap: () => _clearData(context),
+                ),
+              ],
+            ),
+          ),
+          const _SectionTitle('AI 增强'),
+          MiuixCard(
+            child: Column(
+              children: <Widget>[
+                MiuixSwitchPreference(
+                  startAction: _settingIcon(context, Icons.auto_awesome_outlined),
+                  title: 'AI 增强',
+                  summary: '用你接入的大模型分析支付通知（更准的金额/分类），'
+                      '并按描述生成图标；通知文本会发送给该模型',
+                  value: _aiConfig.enabled,
+                  onChanged: (value) => _toggleAi(context, value),
+                ),
+                ListTile(
+                  leading: _settingIcon(context, Icons.smart_toy_outlined),
+                  title: const Text('AI 服务配置'),
+                  subtitle: Text(_aiConfigSummary),
+                  onTap: () => _showAiConfig(context),
                 ),
               ],
             ),
@@ -210,6 +244,120 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ],
       ),
+    );
+  }
+
+  Future<void> _loadAiConfig() async {
+    final config = await AiService.config();
+    if (!mounted) return;
+    setState(() {
+      _aiConfig = config;
+    });
+  }
+
+  String get _aiConfigSummary {
+    if (!_aiConfig.usable) return '未配置 · 填写提供商名称与 Token 后可用';
+    final provider =
+        _aiConfig.provider.isEmpty ? '自定义' : _aiConfig.provider;
+    return '已配置 · $provider（${_aiConfig.model}）';
+  }
+
+  /// 开关 AI 增强；未配置时先引导填写。
+  Future<void> _toggleAi(BuildContext context, bool value) async {
+    if (value && !_aiConfig.usable) {
+      AppToast.show(context, '请先完善 AI 服务配置');
+      await _showAiConfig(context);
+      if (!mounted || !_aiConfig.usable) return;
+    }
+    final config = _aiConfig.copyWith(enabled: value);
+    await AiService.save(config);
+    if (!mounted) return;
+    setState(() {
+      _aiConfig = config;
+    });
+  }
+
+  /// AI 服务配置：提供商名称 + Token + 接口地址 + 模型名（OpenAI 兼容接口）。
+  Future<void> _showAiConfig(BuildContext context) async {
+    final provider = TextEditingController(text: _aiConfig.provider);
+    final token = TextEditingController(text: _aiConfig.token);
+    final baseUrl = TextEditingController(text: _aiConfig.baseUrl);
+    final model = TextEditingController(text: _aiConfig.model);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('AI 服务配置'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              TextField(
+                controller: provider,
+                decoration: const InputDecoration(
+                  labelText: '提供商名称',
+                  hintText: '如 DeepSeek / OpenAI / 智谱 / 千问 / 豆包',
+                ),
+                onChanged: (value) {
+                  // 常见提供商自动补接口地址与推荐模型
+                  final preset = AiConfig.presetOf(value);
+                  if (preset != null) {
+                    if (baseUrl.text.isEmpty) baseUrl.text = preset['base']!;
+                    if (model.text.isEmpty) model.text = preset['model']!;
+                  }
+                },
+              ),
+              TextField(
+                controller: token,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'API Token',
+                  hintText: 'sk-…',
+                ),
+              ),
+              TextField(
+                controller: baseUrl,
+                decoration: const InputDecoration(
+                  labelText: '接口地址（OpenAI 兼容）',
+                  hintText: 'https://api.deepseek.com/v1',
+                ),
+              ),
+              TextField(
+                controller: model,
+                decoration: const InputDecoration(
+                  labelText: '模型名',
+                  hintText: 'deepseek-chat',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    if (saved != true) return;
+    final config = _aiConfig.copyWith(
+      provider: provider.text.trim(),
+      token: token.text.trim(),
+      baseUrl: baseUrl.text.trim(),
+      model: model.text.trim(),
+    );
+    await AiService.save(config);
+    if (!context.mounted) return;
+    setState(() {
+      _aiConfig = config;
+    });
+    AppToast.show(
+      context,
+      config.usable ? 'AI 配置已保存' : '配置未填完整，AI 功能暂不可用',
     );
   }
 
@@ -468,18 +616,91 @@ class _SettingsPageState extends State<SettingsPage> {
     return '${t.year}-${two(t.month)}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
   }
 
+  /// 导出备份到 /huiji：未授予存储权限时禁止导出并引导去授权。
   Future<void> _exportCsv(BuildContext context) async {
     final repo = context.read<TransactionRepository>();
     final toastOverlay = Overlay.of(context, rootOverlay: true);
+    if (!await StoragePermission.isGranted()) {
+      AppToast.showIn(toastOverlay, '导出需要存储权限，请先在「所有文件访问」中授权');
+      await StoragePermission.request();
+      return;
+    }
     try {
       final rows = await repo.all();
-      final file = await BackupService.exportTransactions(rows);
+      final file = await BackupService.exportToHuiji(rows);
       AppToast.showIn(
         toastOverlay,
-        '已导出 ${rows.length} 条账单：\n${file.path}',
+        '已导出 ${rows.length} 条账单到：\n${file.path}',
       );
     } catch (e) {
       AppToast.showIn(toastOverlay, '导出失败：$e');
+    }
+  }
+
+  /// 从 /huiji 选备份文件恢复账单（与「导入 CSV」不同：恢复的是本应用的备份格式）。
+  Future<void> _importHuijiBackup(BuildContext context) async {
+    final repo = context.read<TransactionRepository>();
+    final home = context.read<HomeController>();
+    final toastOverlay = Overlay.of(context, rootOverlay: true);
+    if (!await StoragePermission.isGranted()) {
+      AppToast.showIn(toastOverlay, '导入需要存储权限，请先在「所有文件访问」中授权');
+      await StoragePermission.request();
+      return;
+    }
+    final files = await BackupService.listHuijiBackups();
+    if (!context.mounted) return;
+    if (files.isEmpty) {
+      AppToast.showIn(toastOverlay, '/huiji 文件夹里还没有备份文件');
+      return;
+    }
+    final picked = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('选择备份文件'),
+        children: [
+          for (var i = 0; i < files.length; i++)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(dialogContext).pop(i),
+              child: Text(
+                files[i].path.split(Platform.pathSeparator).last,
+                style: const TextStyle(fontSize: 14),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (picked == null) return;
+    try {
+      final text = await files[picked].readAsString();
+      final rows = BackupService.parseBackupCsv(text);
+      if (rows.isEmpty) {
+        AppToast.showIn(toastOverlay, '备份文件里没有可恢复的账单');
+        return;
+      }
+      if (!context.mounted) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('恢复 ${rows.length} 条账单？'),
+          content: const Text('备份中的账单会全部追加进当前账本。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('恢复'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+      await repo.insertMany(rows);
+      await home.refresh();
+      AppToast.showIn(toastOverlay, '已恢复 ${rows.length} 条账单');
+    } catch (e) {
+      AppToast.showIn(toastOverlay, '恢复失败：$e');
     }
   }
 

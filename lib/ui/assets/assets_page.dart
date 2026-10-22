@@ -5,7 +5,9 @@ import '../../data/models/user_asset.dart';
 import '../../data/models/wallet.dart';
 import '../../data/repositories/asset_repository.dart';
 import '../../data/repositories/wallet_repository.dart';
+import '../../data/services/ai_service.dart';
 import '../common/app_menu.dart';
+import '../common/wheel_date_picker.dart';
 import '../common/app_toast.dart';
 
 /// 资产页：净资产总览（流动资产 / 总资产）+ 钱包（余额、图标、流水）+ 用户资产。
@@ -111,7 +113,7 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
                       child: const Padding(
                         padding: EdgeInsets.all(18),
                         child: Text(
-                            '把有价值的东西记在这里（如金条、电脑、相机），\n填写名称、价值、购买年月即可。',
+                            '把有价值的东西记在这里（如金条、电脑、相机），\n填写名称、价值、购买日期即可。',
                             style: TextStyle(fontSize: 13, height: 1.6)),
                       ),
                     ),
@@ -354,22 +356,23 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
                 TextField(
                   controller: timeCtrl,
                   decoration: InputDecoration(
-                    labelText: '购买年月',
-                    hintText: '如 ${DateTime.now().year}-03',
+                    labelText: '购买日期',
+                    hintText: '如 ${DateTime.now().year}-03-15',
                     suffixIcon: IconButton(
                       icon: const Icon(Icons.calendar_month_outlined, size: 20),
                       onPressed: () async {
                         final now = DateTime.now();
-                        final picked = await showDatePicker(
+                        // 强制选到「日」：滚轮年/月/日选择器
+                        DateTime picked = DateTime(now.year, now.month, now.day);
+                        await showWheelDatePicker(
                           context: dialogContext,
-                          initialDate: now,
-                          firstDate: DateTime(1980),
-                          lastDate: DateTime(now.year + 5),
+                          initial: picked,
+                          onPicked: (d) {
+                            picked = d;
+                            timeCtrl.text =
+                                '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+                          },
                         );
-                        if (picked != null) {
-                          timeCtrl.text =
-                              '${picked.year}-${picked.month.toString().padLeft(2, '0')}';
-                        }
                       },
                     ),
                   ),
@@ -474,6 +477,60 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
                   spacing: 8,
                   runSpacing: 8,
                   children: <Widget>[
+                    // AI 图标：开启 AI 增强后按描述生成（生成即选中）。
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () async {
+                        final name = await _pickAiIcon(dialogContext);
+                        if (name != null) {
+                          setDialogState(() => temp = name);
+                        }
+                      },
+                      child: Container(
+                        width: 46,
+                        height: 46,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: temp.startsWith(AiIconRegistry.prefix)
+                                ? Theme.of(dialogContext).colorScheme.primary
+                                : Colors.transparent,
+                            width: 2,
+                          ),
+                          color: Theme.of(dialogContext).brightness ==
+                                  Brightness.dark
+                              ? const Color(0x0DFFFFFF)
+                              : const Color(0xFFF4F6F9),
+                        ),
+                        child: const Icon(Icons.auto_awesome,
+                            size: 22, color: Color(0xFF2F6BFF)),
+                      ),
+                    ),
+                    for (final aiName in AiIconRegistry.names)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => setDialogState(() => temp = aiName),
+                        child: Container(
+                          width: 46,
+                          height: 46,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: temp == aiName
+                                  ? Theme.of(dialogContext).colorScheme.primary
+                                  : Colors.transparent,
+                              width: 2,
+                            ),
+                            color: Theme.of(dialogContext).brightness ==
+                                    Brightness.dark
+                                ? const Color(0x0DFFFFFF)
+                                : const Color(0xFFF4F6F9),
+                          ),
+                          child: CategoryIcon(name: aiName, size: 26),
+                        ),
+                      ),
                     for (final entry in AppIcons.gallery.entries)
                       InkWell(
                         borderRadius: BorderRadius.circular(10),
@@ -516,6 +573,57 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
         );
       },
     );
+  }
+
+  /// AI 图标：按描述生成（需先在 设置 → AI 增强 开启并配置大模型）。
+  Future<String?> _pickAiIcon(BuildContext context) async {
+    if (!await AiService.enabled) {
+      if (context.mounted) {
+        AppToast.show(context, '请先在 设置 → AI 增强 里开启并配置大模型');
+      }
+      return null;
+    }
+    final controller = TextEditingController();
+    if (!context.mounted) {
+      return null;
+    }
+    final desc = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('AI 生成图标'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 40,
+          decoration: const InputDecoration(
+            hintText: '描述你想要的图标，如：金条、复古相机',
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(controller.text.trim()),
+            child: const Text('生成'),
+          ),
+        ],
+      ),
+    );
+    if (desc == null || desc.isEmpty || !context.mounted) {
+      return null;
+    }
+    AppToast.show(context, 'AI 正在生成图标…');
+    final svg = await AiService.generateIcon(desc);
+    if (svg == null) {
+      if (context.mounted) {
+        AppToast.show(context, '生成失败，请检查 AI 配置或稍后再试');
+      }
+      return null;
+    }
+    return AiIconRegistry.add(svg);
   }
 
   String _numText(double v) => v.toStringAsFixed(2);

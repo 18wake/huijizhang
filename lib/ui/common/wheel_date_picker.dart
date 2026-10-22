@@ -2,22 +2,43 @@ import 'package:flutter/material.dart';
 
 /// 年 / 月 / 日 三列滚轮日期选择器（底部弹窗）。
 ///
-/// 版式沿用最初的简版选择器：标题 + 三列滚轮 + 「今天 / 确定」按钮；
+/// 版式沿用最初的简版选择器：标题 + 滚轮 + 「今天 / 确定」按钮；
 /// 与最初的差异：
 /// 1. 支持完整「年月日」选择（调用方按钮仍只显示年月）；
 /// 2. 滚轮平面化渲染（`diameterRatio` 极大 + 关闭放大镜），
 ///    上下滑动时**不再有字体变形**；
 /// 3. 上下边缘改为**渐变淡出**（渐变遮罩），视觉柔和。
+///
+/// [showDay] 为 false 时只展示 年 / 月 两列（首页月份切换专用），
+/// 其余场景一律 true 强制选到「日」。
 Future<void> showWheelDatePicker({
   required BuildContext context,
   required DateTime initial,
   required ValueChanged<DateTime> onPicked,
+  bool showDay = true,
 }) {
   return showModalBottomSheet<void>(
     context: context,
     backgroundColor: Colors.transparent,
-    builder: (_) =>
-        _WheelDatePickerSheet(initial: initial, onPicked: onPicked),
+    builder: (_) => _WheelDatePickerSheet(
+      initial: initial,
+      onPicked: onPicked,
+      showDay: showDay,
+    ),
+  );
+}
+
+/// 年 / 月 两列滚轮选择器（首页顶部月份切换专用，不出现「日」列）。
+Future<void> showWheelMonthPicker({
+  required BuildContext context,
+  required DateTime initial,
+  required ValueChanged<DateTime> onPicked,
+}) {
+  return showWheelDatePicker(
+    context: context,
+    initial: DateTime(initial.year, initial.month),
+    onPicked: (d) => onPicked(DateTime(d.year, d.month)),
+    showDay: false,
   );
 }
 
@@ -25,10 +46,12 @@ class _WheelDatePickerSheet extends StatefulWidget {
   const _WheelDatePickerSheet({
     required this.initial,
     required this.onPicked,
+    this.showDay = true,
   });
 
   final DateTime initial;
   final ValueChanged<DateTime> onPicked;
+  final bool showDay;
 
   @override
   State<_WheelDatePickerSheet> createState() => _WheelDatePickerSheetState();
@@ -90,7 +113,7 @@ class _WheelDatePickerSheetState extends State<_WheelDatePickerSheet> {
           ),
           const SizedBox(height: 14),
           Text(
-            '选择日期',
+            widget.showDay ? '选择日期' : '选择年月',
             style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w600,
@@ -99,7 +122,7 @@ class _WheelDatePickerSheetState extends State<_WheelDatePickerSheet> {
           ),
           const SizedBox(height: 4),
           Text(
-            '滑动选择 年 / 月 / 日',
+            widget.showDay ? '滑动选择 年 / 月 / 日' : '滑动选择 年 / 月',
             style: TextStyle(
               fontSize: 12,
               color: isDark ? Colors.white54 : const Color(0xFF98A2B3),
@@ -137,17 +160,18 @@ class _WheelDatePickerSheetState extends State<_WheelDatePickerSheet> {
                         ),
                       ),
                     ),
-                    Expanded(
-                      child: _wheel(
-                        controller: _dayController,
-                        itemCount: _daysInMonth,
-                        labelOf: (index) => '${index + 1}日',
-                        selectedValue: _day,
-                        valueOf: (index) => index + 1,
-                        onSelected: (index) =>
-                            setState(() => _day = index + 1),
+                    if (widget.showDay)
+                      Expanded(
+                        child: _wheel(
+                          controller: _dayController,
+                          itemCount: _daysInMonth,
+                          labelOf: (index) => '${index + 1}日',
+                          selectedValue: _day,
+                          valueOf: (index) => index + 1,
+                          onSelected: (index) =>
+                              setState(() => _day = index + 1),
+                        ),
                       ),
-                    ),
                   ],
                 ),
                 // 渐变遮罩：顶部淡出
@@ -163,14 +187,16 @@ class _WheelDatePickerSheetState extends State<_WheelDatePickerSheet> {
               Expanded(
                 child: OutlinedButton(
                   onPressed: _goToday,
-                  child: const Text('今天'),
+                  child: Text(widget.showDay ? '今天' : '本月'),
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: FilledButton(
                   onPressed: () {
-                    widget.onPicked(DateTime(_year, _month, _day));
+                    widget.onPicked(
+                      DateTime(_year, _month, widget.showDay ? _day : 1),
+                    );
                     Navigator.of(context).pop();
                   },
                   child: const Text('确定'),

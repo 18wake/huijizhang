@@ -7,6 +7,7 @@ import '../../core/constants/categories.dart';
 import '../../data/models/transaction.dart';
 import '../../data/repositories/account_book_repository.dart';
 import '../../data/repositories/wallet_repository.dart';
+import '../../data/services/ai_service.dart';
 import '../../state/custom_categories.dart';
 import '../../state/home_controller.dart';
 import '../common/app_menu.dart';
@@ -631,6 +632,60 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                   spacing: 8,
                   runSpacing: 8,
                   children: <Widget>[
+                    // AI 图标：开启 AI 增强后按描述生成（生成即选中）。
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () async {
+                        final name = await _pickAiIcon(dialogContext);
+                        if (name != null) {
+                          setDialogState(() => temp = name);
+                        }
+                      },
+                      child: Container(
+                        width: 46,
+                        height: 46,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: temp.startsWith(AiIconRegistry.prefix)
+                                ? Theme.of(dialogContext).colorScheme.primary
+                                : Colors.transparent,
+                            width: 2,
+                          ),
+                          color: Theme.of(dialogContext).brightness ==
+                                  Brightness.dark
+                              ? const Color(0x0DFFFFFF)
+                              : const Color(0xFFF4F6F9),
+                        ),
+                        child: const Icon(Icons.auto_awesome,
+                            size: 22, color: Color(0xFF2F6BFF)),
+                      ),
+                    ),
+                    for (final aiName in AiIconRegistry.names)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => setDialogState(() => temp = aiName),
+                        child: Container(
+                          width: 46,
+                          height: 46,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: temp == aiName
+                                  ? Theme.of(dialogContext).colorScheme.primary
+                                  : Colors.transparent,
+                              width: 2,
+                            ),
+                            color: Theme.of(dialogContext).brightness ==
+                                    Brightness.dark
+                                ? const Color(0x0DFFFFFF)
+                                : const Color(0xFFF4F6F9),
+                          ),
+                          child: CategoryIcon(name: aiName, size: 26),
+                        ),
+                      ),
                     for (final entry in AppIcons.gallery.entries)
                       InkWell(
                         borderRadius: BorderRadius.circular(10),
@@ -684,6 +739,57 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
     if (mounted) {
       setState(() {});
     }
+  }
+
+  /// AI 图标：按描述生成（需先在 设置 → AI 增强 开启并配置大模型）。
+  Future<String?> _pickAiIcon(BuildContext context) async {
+    if (!await AiService.enabled) {
+      if (context.mounted) {
+        AppToast.show(context, '请先在 设置 → AI 增强 里开启并配置大模型');
+      }
+      return null;
+    }
+    final controller = TextEditingController();
+    if (!context.mounted) {
+      return null;
+    }
+    final desc = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('AI 生成图标'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 40,
+          decoration: const InputDecoration(
+            hintText: '描述你想要的图标，如：一只戴帽子的猫',
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(controller.text.trim()),
+            child: const Text('生成'),
+          ),
+        ],
+      ),
+    );
+    if (desc == null || desc.isEmpty || !context.mounted) {
+      return null;
+    }
+    AppToast.show(context, 'AI 正在生成图标…');
+    final svg = await AiService.generateIcon(desc);
+    if (svg == null) {
+      if (context.mounted) {
+        AppToast.show(context, '生成失败，请检查 AI 配置或稍后再试');
+      }
+      return null;
+    }
+    return AiIconRegistry.add(svg);
   }
 
   Future<void> _addCustomCategory(BuildContext context) async {
