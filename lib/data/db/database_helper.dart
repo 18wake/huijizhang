@@ -18,7 +18,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._();
 
   static const String dbName = 'qianji_local.db';
-  static const int dbVersion = 3;
+  static const int dbVersion = 4;
   static const String schemaAsset = 'assets/db/schema.sql';
 
   sq.Database? _database;
@@ -53,6 +53,25 @@ class DatabaseHelper {
           await db.execute('ALTER TABLE savings_plans ADD COLUMN note TEXT');
           await db
               .execute('ALTER TABLE savings_plans ADD COLUMN image_paths TEXT');
+        }
+        // v4：钱包余额与自定义图标 + 用户资产表。
+        if (oldVersion < 4) {
+          await db.execute('ALTER TABLE wallets ADD COLUMN icon TEXT NOT NULL DEFAULT \'\'');
+          await db.execute('ALTER TABLE wallets ADD COLUMN balance REAL NOT NULL DEFAULT 0');
+          await db.execute(
+              "UPDATE wallets SET icon = 'brand-wechat' WHERE kind = 'wechat' AND icon = ''");
+          await db.execute(
+              "UPDATE wallets SET icon = 'brand-alipay' WHERE kind = 'alipay' AND icon = ''");
+          await db.execute('''
+CREATE TABLE IF NOT EXISTS assets (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          TEXT    NOT NULL,
+    value         REAL    NOT NULL DEFAULT 0,
+    purchase_time TEXT    NOT NULL DEFAULT '',
+    note          TEXT    NOT NULL DEFAULT '',
+    icon          TEXT    NOT NULL DEFAULT 'gem-stone',
+    created_at    INTEGER NOT NULL
+)''');
         }
         // v3：钱包（支付方式 / 资产账户）——transactions.wallet + wallets 表。
         if (oldVersion < 3) {

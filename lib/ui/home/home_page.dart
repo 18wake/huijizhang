@@ -48,13 +48,34 @@ class HomePage extends StatelessWidget {
                 Expanded(child: _BillArea(controller: controller)),
               ],
             ),
-            // 问题③：右下角圆形「资产」入口（钱包图标）
-            const Positioned(right: 16, bottom: 20, child: _AssetsFab()),
+            // 底部按钮行：侧边栏 | 记一笔 | 资产（三钮一行、与加号平齐）
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 22,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: <Widget>[
+                  _RoundActionButton(
+                    icon: const Icon(Icons.menu, size: 26, color: Color(0xFF3C4043)),
+                    tooltip: '侧边栏',
+                    onTap: () => Scaffold.of(context).openDrawer(),
+                  ),
+                  const SizedBox(width: 30),
+                  const _QuickEntryFab(),
+                  const SizedBox(width: 30),
+                  const _RoundActionButton(
+                    icon: CategoryIcon(name: 'money-bag', size: 28),
+                    tooltip: '资产',
+                    openAssets: true,
+                  ),
+                ],
+              ),
+            ),
           ],
         ),
       ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
-      floatingActionButton: const _QuickEntryFab(),
     );
   }
 }
@@ -142,41 +163,53 @@ class _QuickEntryFab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 22),
-      child: MiuixFloatingActionButton(
-        onPressed: () => showQuickEntrySheet(context),
-        containerColor: AppTheme.primary,
-        minWidth: 66,
-        minHeight: 66,
-        child: const Icon(Icons.add, size: 32, color: Colors.white),
-      ),
+    return MiuixFloatingActionButton(
+      onPressed: () => showQuickEntrySheet(context),
+      containerColor: AppTheme.primary,
+      minWidth: 66,
+      minHeight: 66,
+      child: const Icon(Icons.add, size: 32, color: Colors.white),
     );
   }
 }
 
-/// 右下角圆形「资产」入口：钱包图标的青绿圆钮，进入资产页看各钱包收支与净资产。
-class _AssetsFab extends StatelessWidget {
-  const _AssetsFab();
+/// 白色圆形侧按钮（侧边栏 / 资产）：抠图图标配纯白圆底，与中央加号平齐。
+class _RoundActionButton extends StatelessWidget {
+  const _RoundActionButton({
+    required this.icon,
+    this.tooltip,
+    this.onTap,
+    this.openAssets = false,
+  });
+
+  final Widget icon;
+  final String? tooltip;
+
+  /// 自定义点击（如打开侧边栏）。
+  final VoidCallback? onTap;
+
+  /// true = 点击进入资产页。
+  final bool openAssets;
 
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: const Color(0xFF2E7D6B),
+      color: Colors.white,
       shape: const CircleBorder(),
-      elevation: 3,
-      shadowColor: const Color(0xFF2E7D6B).withValues(alpha: 0.4),
+      elevation: 2,
+      shadowColor: Colors.black.withValues(alpha: 0.18),
       child: InkWell(
         customBorder: const CircleBorder(),
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const AssetsPage()),
-        ),
-        child: const SizedBox(
+        onTap: onTap ??
+            (openAssets
+                ? () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const AssetsPage()),
+                    )
+                : null),
+        child: SizedBox(
           width: 54,
           height: 54,
-          child: Center(
-            child: CategoryIcon(name: 'money-bag', size: 28),
-          ),
+          child: Center(child: icon),
         ),
       ),
     );

@@ -103,14 +103,29 @@ CREATE TABLE IF NOT EXISTS wallets (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     name       TEXT    NOT NULL UNIQUE,
     kind       TEXT    NOT NULL DEFAULT 'custom' CHECK (kind IN ('wechat','alipay','custom')),
+    icon       TEXT    NOT NULL DEFAULT '',
+    balance    REAL    NOT NULL DEFAULT 0,
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
 );
 
-INSERT OR IGNORE INTO wallets (name, kind, sort_order, created_at)
-VALUES ('微信钱包', 'wechat', 0, CAST(strftime('%s','now') AS INTEGER) * 1000);
-INSERT OR IGNORE INTO wallets (name, kind, sort_order, created_at)
-VALUES ('支付宝钱包', 'alipay', 1, CAST(strftime('%s','now') AS INTEGER) * 1000);
+INSERT OR IGNORE INTO wallets (name, kind, icon, sort_order, created_at)
+VALUES ('微信钱包', 'wechat', 'brand-wechat', 0, CAST(strftime('%s','now') AS INTEGER) * 1000);
+INSERT OR IGNORE INTO wallets (name, kind, icon, sort_order, created_at)
+VALUES ('支付宝钱包', 'alipay', 'brand-alipay', 1, CAST(strftime('%s','now') AS INTEGER) * 1000);
+
+-- ---------------------------------------------------------------------------
+-- 8. assets 用户资产表（名称 / 价值 / 购买年月 / 备注 / 图标）
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS assets (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          TEXT    NOT NULL,
+    value         REAL    NOT NULL DEFAULT 0,
+    purchase_time TEXT    NOT NULL DEFAULT '',
+    note          TEXT    NOT NULL DEFAULT '',
+    icon          TEXT    NOT NULL DEFAULT 'gem-stone',
+    created_at    INTEGER NOT NULL
+);
 
 -- ---------------------------------------------------------------------------
 -- 索引：主页「当月流水倒序分组」与统计查询的性能保障

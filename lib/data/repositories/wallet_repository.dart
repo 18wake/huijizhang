@@ -28,7 +28,10 @@ class WalletRepository {
   }
 
   /// 新建钱包（重名返回已有）。[kind]：wechat / alipay / custom。
-  Future<Wallet> create(String name, {String kind = Wallet.kindCustom}) async {
+  Future<Wallet> create(String name,
+      {String kind = Wallet.kindCustom,
+      String icon = '',
+      double balance = 0}) async {
     final trimmed = name.trim();
     if (trimmed.isEmpty) {
       throw ArgumentError('钱包名不能为空');
@@ -43,11 +46,47 @@ class WalletRepository {
     final id = await db.insert('wallets', <String, Object?>{
       'name': trimmed,
       'kind': kind,
+      'icon': icon,
+      'balance': balance,
       'sort_order': now % 100000,
       'created_at': now,
     }, conflictAlgorithm: ConflictAlgorithm.ignore);
     await syncMirror();
-    return Wallet(id: id, name: trimmed, kind: kind);
+    return Wallet(
+        id: id, name: trimmed, kind: kind, icon: icon, balance: balance);
+  }
+
+  /// 编辑钱包：改名 / 图标 / 余额（改名同步更新账单）。
+  Future<void> updateWallet(String oldName,
+      {String? name, String? icon, double? balance}) async {
+    final db = await DatabaseHelper.instance.database;
+    final trimmed = name?.trim();
+    await db.transaction((txn) async {
+      final updates = <String, Object?>{};
+      if (trimmed != null && trimmed.isNotEmpty && trimmed != oldName) {
+        updates['name'] = trimmed;
+        await txn.rawUpdate(
+            'UPDATE transactions SET wallet = ? WHERE wallet = ?',
+            [trimmed, oldName]);
+      }
+      if (icon != null) updates['icon'] = icon;
+      if (balance != null) updates['balance'] = balance;
+      if (updates.isNotEmpty) {
+        await txn.update('wallets', updates,
+            where: 'name = ?', whereArgs: [oldName]);
+      }
+    });
+    await syncMirror();
+  }
+
+  /// 所有钱包余额合计（流动资产）。
+  Future<double> totalBalance() async {
+    final wallets = await list();
+    var total = 0.0;
+    for (final w in wallets) {
+      total += w.balance;
+    }
+    return total;
   }
 
   /// 改名：钱包与已归属账单一起改。

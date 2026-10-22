@@ -22,11 +22,8 @@ class HomeTopBar extends StatelessWidget {
       height: 56,
       child: Row(
         children: <Widget>[
-          IconButton(
-            icon: const Icon(Icons.menu),
-            tooltip: '菜单',
-            onPressed: () => Scaffold.of(context).openDrawer(),
-          ),
+          // 侧边栏入口移至底部按钮行（左侧圆钮），顶部不再放汉堡。
+          const SizedBox(width: 48),
           Expanded(child: Center(child: _MonthButton(controller: controller))),
           IconButton(
             icon: CategoryIcon(name: AppIcons.action['calendar']!, size: 22),

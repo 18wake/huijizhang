@@ -15,8 +15,19 @@ class AppIcons {
   /// 兜底图标（未知 key）。
   static const String fallback = 'star';
 
-  /// 图标资产路径。
-  static String asset(String name) => '$_dir/$name.svg';
+  /// 品牌图标目录（微信支付 / 支付宝，simple-icons CC0-1.0）。
+  static const String _brandDir = 'assets/icons/brands';
+
+  /// 品牌默认色：微信绿 / 支付宝蓝。
+  static const Map<String, Color> brandColors = <String, Color>{
+    'brand-wechat': Color(0xFF07C160),
+    'brand-alipay': Color(0xFF1677FF),
+  };
+
+  /// 图标资产路径（brand-* 走品牌目录，其余走 fluent 图库）。
+  static String asset(String name) => name.startsWith('brand-')
+      ? '$_brandDir/${name.substring(6)}.svg'
+      : '$_dir/$name.svg';
 
   /// 内置分类 key → 图标名。
   static const Map<String, String> category = <String, String>{
@@ -142,14 +153,17 @@ class AppIcons {
     'money-with-wings': '花钱',
     'bar-chart': '统计',
     'coin': '硬币',
+    'brand-wechat': '微信支付',
+    'brand-alipay': '支付宝',
   };
 
   /// 分类 key → 图标名（含兜底）。
   static String nameOfCategory(String? key) =>
       category[key ?? ''] ?? fallback;
 
-  /// 图标名是否存在于图库。
-  static bool has(String name) => gallery.containsKey(name);
+  /// 图标名是否存在于图库（含品牌图标）。
+  static bool has(String name) =>
+      name.startsWith('brand-') || gallery.containsKey(name);
 }
 
 /// 彩色图标渲染：SVG 资产，找不到时兜底灰色圆点。
@@ -158,6 +172,7 @@ class CategoryIcon extends StatelessWidget {
     super.key,
     required this.name,
     this.size = 22,
+    this.color,
   });
 
   /// 图标名（AppIcons.gallery 的 key）。
@@ -165,13 +180,19 @@ class CategoryIcon extends StatelessWidget {
 
   final double size;
 
+  /// 单色着色：品牌图标（brand-*）默认用品牌色，其余不着色。
+  final Color? color;
+
   @override
   Widget build(BuildContext context) {
     final resolved = AppIcons.has(name) ? name : AppIcons.fallback;
+    final tint = color ?? AppIcons.brandColors[resolved];
     return SvgPicture.asset(
       AppIcons.asset(resolved),
       width: size,
       height: size,
+      colorFilter:
+          tint == null ? null : ColorFilter.mode(tint, BlendMode.srcIn),
       placeholderBuilder: (_) => SizedBox(
         width: size,
         height: size,
