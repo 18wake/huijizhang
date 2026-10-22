@@ -172,6 +172,95 @@ function gitSync(includeWorkflows) {
   }
 }
 
+// git push 备用通道：github.com 直连不通时，用 REST API 把本地 HEAD 的内容推上去。
+// 做法：逐文件上传 blob → 基于远端树建新树 → 建提交（parent=远端头）→ 更新 main 指针。
+// 注意：API 提交与本地提交 sha 不同（远端历史以此为准），文件内容完全一致。
+async function pushViaApi(repoFull) {
+  try {
+    const ref = await gh('GET', '/repos/' + repoFull + '/git/refs/heads/main');
+    if (ref.status !== 200 && ref.status !== 404) return false;
+    const remoteSha = ref.status === 200 ? ref.data.object.sha : null;
+    let baseTree = null;
+    if (remoteSha) {
+      const rc = await gh('GET', '/repos/' + repoFull + '/git/commits/' + remoteSha);
+      if (rc.status !== 200) return false;
+      baseTree = rc.data.tree.sha;
+    }
+    let diffLines = null;
+    if (remoteSha) {
+      // 远端提交可能不在本地对象库里（git 直连不通时没 fetch 过），探测后再 diff；
+      // 拿不到增量就退回整树覆盖（base_tree + 全量条目 = HEAD 的树）。
+      let remoteKnown = true;
+      try {
+        git(['cat-file', '-e', remoteSha]);
+      } catch (_) {
+        remoteKnown = false;
+      }
+      if (remoteKnown) {
+        const d = git(['diff', '--name-status', remoteSha + '..HEAD']).trim();
+        if (!d) {
+          log('API 推送：远端已包含本地全部内容，无需推送');
+          return true;
+        }
+        diffLines = d.split('\n');
+      }
+    }
+    if (!diffLines) {
+      diffLines = git(['ls-tree', '-r', '--name-only', 'HEAD']).trim().split('\n').map((p) => 'A\t' + p);
+    }
+    const entries = [];
+    for (const line of diffLines) {
+      if (!line.trim()) continue;
+      const [status, filePath] = line.split('\t');
+      if (status === 'D') {
+        entries.push({ path: filePath, mode: '100644', type: 'blob', sha: null });
+        continue;
+      }
+      const content = execFileSync('git', ['show', 'HEAD:' + filePath], {
+        cwd: ROOT,
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      const blob = await gh('POST', '/repos/' + repoFull + '/git/blobs', {
+        content: content.toString('base64'),
+        encoding: 'base64',
+      });
+      if (blob.status !== 201) {
+        log('API 推送：blob 上传失败 ' + filePath + ' → ' + blob.status);
+        return false;
+      }
+      entries.push({ path: filePath, mode: '100644', type: 'blob', sha: blob.data.sha });
+    }
+    const treeBody = { tree: entries };
+    if (baseTree) treeBody.base_tree = baseTree;
+    const tree = await gh('POST', '/repos/' + repoFull + '/git/trees', treeBody);
+    if (tree.status !== 201) {
+      log('API 推送：建树失败 → ' + tree.status);
+      return false;
+    }
+    const commit = await gh('POST', '/repos/' + repoFull + '/git/commits', {
+      message: 'release: 更新版本与安装包',
+      tree: tree.data.sha,
+      parents: remoteSha ? [remoteSha] : [],
+    });
+    if (commit.status !== 201) {
+      log('API 推送：建提交失败 → ' + commit.status);
+      return false;
+    }
+    const upd = remoteSha
+      ? await gh('PATCH', '/repos/' + repoFull + '/git/refs/heads/main', { sha: commit.data.sha })
+      : await gh('POST', '/repos/' + repoFull + '/git/refs', { ref: 'refs/heads/main', sha: commit.data.sha });
+    if (upd.status !== 200 && upd.status !== 201) {
+      log('API 推送：更新 main 指针失败 → ' + upd.status);
+      return false;
+    }
+    log('已通过 GitHub API 推送 ' + entries.length + ' 个文件变更（git 直连不通时的备用通道；远端历史以此提交为准）');
+    return true;
+  } catch (e) {
+    log('API 推送失败：' + String(e && e.message ? e.message : e).split('\n')[0]);
+    return false;
+  }
+}
+
 // ───────────────────────── 3. GitHub 仓库 + Release ─────────────────────────
 async function githubRelease(versionName, apkPaths) {
   const t = token();
@@ -234,7 +323,10 @@ async function githubRelease(versionName, apkPaths) {
       }
     }
     if (!pushed) {
-      log('提示：github.com 暂时不可达，代码未推送；下次运行本脚本会自动补推');
+      pushed = await pushViaApi(repoFull);
+      if (!pushed) {
+        log('提示：github.com 暂时不可达，代码未推送；下次运行本脚本会自动补推');
+      }
     }
   }
 
