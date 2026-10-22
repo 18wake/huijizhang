@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -32,7 +33,8 @@ object AutoRecordOverlay {
     /** action: "record"（入账）/ "skip"（跳过）/ null（默认：首次入账、重复跳过） */
     fun interface Callback {
         /** shown = 弹窗是否真实展示过（addView 成功）。MIUI 禁止后台弹窗时为 false，Dart 侧据此补分类。 */
-        fun onDecide(action: String?, category: String?, shown: Boolean)
+        /** wallet = 用户选择的钱包名（微信钱包 / 支付宝钱包 / 自建），null = 未指定。 */
+        fun onDecide(action: String?, category: String?, shown: Boolean, wallet: String?)
     }
 
     /** 无操作自动决策时间；用户触摸弹窗会重新计时。 */
@@ -57,6 +59,9 @@ object AutoRecordOverlay {
 
         /** 当前高亮的分类（预选识别分类或用户点选；null = 未选）。 */
         var selectedCategory: String? = null
+
+        /** 当前选择的钱包（预选按支付方式猜：微信/支付宝；用户可切换、可新建）。 */
+        var selectedWallet: String? = null
 
         /** 用户是否真的点过分类（预选不算）——决定超时是「用户已选」还是「识别分类」。 */
         var userTouched = false
@@ -201,6 +206,7 @@ object AutoRecordOverlay {
                     it.callback = callback
                     it.isDuplicate = isDuplicate
                     it.selectedCategory = initialCategory
+                    it.selectedWallet = guessWallet(subtitle)
                 }
                 if (currentRequest != null) {
                     // 已有弹窗正在展示：排队，不再顶掉当前弹窗（0.5.2 修复「弹窗突然消失」）
@@ -227,7 +233,7 @@ object AutoRecordOverlay {
                             settle(failed, if (failed.isDuplicate) "skip" else null, null, "展示异常")
                         }
                     } else {
-                        callback.onDecide(if (isDuplicate) "skip" else null, null, false)
+                        callback.onDecide(if (isDuplicate) "skip" else null, null, false, guessWallet(subtitle))
                     }
                 } catch (_: Throwable) {
                 }
@@ -247,10 +253,12 @@ object AutoRecordOverlay {
             request.subtitle,
             request.isDuplicate,
             request.selectedCategory,
+            request.selectedWallet,
             onSelect = { key, touched ->
                 request.selectedCategory = key
                 if (touched) request.userTouched = true
             },
+            onWalletSelect = { request.selectedWallet = it },
             onDecide = { action, category -> settle(request, action, category, "用户决策") },
         )
         val params = WindowManager.LayoutParams(
@@ -356,7 +364,7 @@ object AutoRecordOverlay {
         val callback = request.callback
         request.callback = null
         try {
-            callback?.onDecide(action, category, request.shown)
+            callback?.onDecide(action, category, request.shown, request.selectedWallet)
         } catch (_: Throwable) {
         }
         try {
@@ -365,6 +373,7 @@ object AutoRecordOverlay {
                 "悬浮窗决策：" + request.amountText +
                     " → action=" + (action ?: "默认") +
                     " category=" + (category ?: "识别分类") +
+                    " wallet=" + (request.selectedWallet ?: "未指定") +
                     " shown=" + request.shown + "（" + reason + "）",
             )
         } catch (_: Throwable) {
@@ -396,7 +405,9 @@ object AutoRecordOverlay {
         subtitle: String,
         isDuplicate: Boolean,
         initialCategory: String?,
+        initialWallet: String?,
         onSelect: (String?, Boolean) -> Unit,
+        onWalletSelect: (String?) -> Unit,
         onDecide: (String?, String?) -> Unit,
     ): View {
         val density = context.resources.displayMetrics.density
@@ -450,6 +461,88 @@ object AutoRecordOverlay {
                 setPadding(0, dp(8f), 0, 0)
             })
         }
+        // ==== 钱包选择（默认按支付方式猜：微信 / 支付宝）====
+        val walletNames = loadWalletNames(context)
+        var selectedWallet: String? =
+            if (initialWallet != null && walletNames.contains(initialWallet)) initialWallet
+            else walletNames.firstOrNull()
+        val walletChips = mutableMapOf<String, TextView>()
+        fun styleWallet(tv: TextView, selected: Boolean) {
+            tv.setTextColor(if (selected) Color.WHITE else Color.parseColor("#2E7D6B"))
+            tv.background = GradientDrawable().apply {
+                cornerRadius = dp(9f).toFloat()
+                setColor(if (selected) Color.parseColor("#2E7D6B") else Color.parseColor("#EAF6F1"))
+            }
+        }
+        fun pickWallet(name: String?) {
+            selectedWallet = name
+            walletChips.forEach { (k, v) -> styleWallet(v, k == name) }
+            onWalletSelect(name)
+            currentRequest?.let { armTimeout(it) }
+        }
+        val walletRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10f), 0, 0)
+        }
+        walletRow.addView(TextView(context).apply {
+            text = "钱包"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor("#8A93A6"))
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, dp(8f), 0)
+        })
+        val walletScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        val walletInner = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        walletScroll.addView(walletInner)
+        fun addWalletChip(name: String) {
+            val tv = TextView(context).apply {
+                text = name
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                gravity = Gravity.CENTER
+                setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
+                setOnClickListener { pickWallet(name) }
+            }
+            walletChips[name] = tv
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+            lp.marginEnd = dp(6f)
+            walletInner.addView(tv, lp)
+            styleWallet(tv, name == selectedWallet)
+        }
+        walletNames.forEach { addWalletChip(it) }
+        val newWalletChip = TextView(context).apply {
+            text = "＋新建"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            gravity = Gravity.CENTER
+            setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
+            setTextColor(Color.parseColor("#8A93A6"))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(9f).toFloat()
+                setColor(Color.parseColor("#F2F4F8"))
+            }
+            setOnClickListener {
+                // 快速新建自定义钱包（可在「资产」页重命名）
+                var n = walletChips.size + 1
+                var name = "自定义钱包 " + n
+                while (walletChips.containsKey(name)) {
+                    n++
+                    name = "自定义钱包 " + n
+                }
+                addWalletChip(name)
+                pickWallet(name)
+            }
+        }
+        walletInner.addView(newWalletChip)
+        walletRow.addView(
+            walletScroll,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        root.addView(walletRow)
+
         // 问题①：把「目前选的是什么」明示出来，杜绝盲选
         val initialName = (incomeCategories + expenseCategories)
             .firstOrNull { it.first == initialCategory }?.second
@@ -611,5 +704,36 @@ object AutoRecordOverlay {
             target.addView(tv, lp)
         }
         return grid
+    }
+
+    // ==== 钱包（问题①）====================================================
+    /** 按支付来源猜默认钱包：支付宝 → 支付宝钱包，微信/QQ → 微信钱包，其余 null。 */
+    fun guessWallet(text: String): String? {
+        val s = text.lowercase()
+        if (s.contains("支付宝") || s.contains("alipay")) return "支付宝钱包"
+        if (s.contains("微信") || s.contains("wechat") || s.contains("weixin") ||
+            s.contains("qq")
+        ) {
+            return "微信钱包"
+        }
+        return null
+    }
+
+    /** 读取 Dart 侧同步的钱包镜像（filesDir/wallets.json），缺失时用内置两项兜底。 */
+    private fun loadWalletNames(context: Context): List<String> {
+        val fallback = listOf("微信钱包", "支付宝钱包")
+        return try {
+            val file = java.io.File(context.filesDir, "wallets.json")
+            if (!file.exists()) return fallback
+            val arr = org.json.JSONArray(file.readText())
+            val names = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val name = arr.optJSONObject(i)?.optString("name").orEmpty()
+                if (name.isNotBlank()) names.add(name)
+            }
+            if (names.isEmpty()) fallback else names
+        } catch (_: Throwable) {
+            fallback
+        }
     }
 }

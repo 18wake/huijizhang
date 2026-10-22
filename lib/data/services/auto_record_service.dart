@@ -7,6 +7,7 @@ import '../../core/constants/categories.dart';
 import '../models/transaction.dart';
 import '../repositories/account_book_repository.dart';
 import '../repositories/transaction_repository.dart';
+import '../repositories/wallet_repository.dart';
 import 'notification_parser.dart';
 
 /// Kotlin 侧暂存的一条原始通知。
@@ -19,6 +20,7 @@ class RawNotificationItem {
     required this.time,
     this.action,
     this.category,
+    this.wallet,
     this.shown = true,
   });
 
@@ -33,6 +35,9 @@ class RawNotificationItem {
 
   /// 悬浮窗用户选择的分类 key（覆盖解析出的分类，方向随分类）。
   final String? category;
+
+  /// 悬浮窗用户选择的钱包名（微信钱包 / 支付宝钱包 / 自建）。
+  final String? wallet;
 
   /// 弹窗是否真实展示过（addView 成功）。false = MIUI 等禁止后台弹窗，
   /// 该笔按默认策略入账后记为「待补分类」，下次进 App 弹面板让用户补选。
@@ -50,6 +55,7 @@ class RawNotificationItem {
           : DateTime.now(),
       action: m['action'] as String?,
       category: m['category'] as String?,
+      wallet: m['wallet'] as String?,
       shown: m['shown'] as bool? ?? true,
     );
   }
@@ -350,6 +356,10 @@ class AutoRecordService {
       final resolved = item.category == null
           ? candidate
           : _withCategory(candidate, item.category!);
+      // 钱包：悬浮窗用户选择 > 按支付来源（微信/支付宝）猜 > 未指定。
+      final wallet = (item.wallet != null && item.wallet!.isNotEmpty)
+          ? item.wallet!
+          : WalletRepository.guessWallet('${item.title} ${item.text} ${resolved.note}');
       // 2. 语义去重：5 分钟内同金额同方向视为同一笔；
       //    用户明确「再记一笔」（action='record'）时绕过。
       if (item.action != 'record' && await _isDuplicate(transactions, resolved)) {
@@ -357,7 +367,15 @@ class AutoRecordService {
         processedIds.add(item.id);
         continue;
       }
-      final rowId = await transactions.insert(_toTransaction(resolved, targetBook));
+      final rowId = await transactions
+          .insert(_toTransaction(resolved, targetBook, wallet: wallet));
+      if (wallet.isNotEmpty) {
+        // 悬浮窗「+ 新建」的钱包在这里落库，保证资产页可见。
+        // 失败绝不影响记账（测试环境/无 path_provider 时静默降级）。
+        try {
+          await WalletRepository.instance.create(wallet);
+        } catch (_) {}
+      }
       processedIds.add(item.id);
       count++;
       // 弹窗没真实展示过（MIUI 禁止后台弹窗等）：记为「待补分类」，
@@ -612,8 +630,9 @@ class AutoRecordService {
 
   static Transaction _toTransaction(
     AutoRecordCandidate c,
-    int accountBookId,
-  ) {
+    int accountBookId, {
+    String wallet = '',
+  }) {
     final defs = AppCategories.of(c.type);
     CategoryDef? def;
     for (final d in defs) {
@@ -634,6 +653,7 @@ class AutoRecordService {
       note: c.note,
       billTime: c.time,
       accountBookId: accountBookId,
+      wallet: wallet,
     );
   }
 }

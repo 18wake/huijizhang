@@ -18,7 +18,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._();
 
   static const String dbName = 'qianji_local.db';
-  static const int dbVersion = 2;
+  static const int dbVersion = 3;
   static const String schemaAsset = 'assets/db/schema.sql';
 
   sq.Database? _database;
@@ -53,6 +53,31 @@ class DatabaseHelper {
           await db.execute('ALTER TABLE savings_plans ADD COLUMN note TEXT');
           await db
               .execute('ALTER TABLE savings_plans ADD COLUMN image_paths TEXT');
+        }
+        // v3：钱包（支付方式 / 资产账户）——transactions.wallet + wallets 表。
+        if (oldVersion < 3) {
+          await db.execute(
+              "ALTER TABLE transactions ADD COLUMN wallet TEXT NOT NULL DEFAULT ''");
+          await db.execute('''
+CREATE TABLE IF NOT EXISTS wallets (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT    NOT NULL UNIQUE,
+    kind       TEXT    NOT NULL DEFAULT 'custom' CHECK (kind IN ('wechat','alipay','custom')),
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+)''');
+          final now = DateTime.now().millisecondsSinceEpoch;
+          for (final row in const <List<Object?>>[
+            <Object?>['微信钱包', 'wechat', 0],
+            <Object?>['支付宝钱包', 'alipay', 1],
+          ]) {
+            await db.insert('wallets', <String, Object?>{
+              'name': row[0],
+              'kind': row[1],
+              'sort_order': row[2],
+              'created_at': now,
+            }, conflictAlgorithm: sq.ConflictAlgorithm.ignore);
+          }
         }
       },
     );

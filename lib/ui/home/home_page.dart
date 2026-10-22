@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/constants/app_icons.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/repositories/transaction_repository.dart';
 import '../../state/home_controller.dart';
 import '../common/app_toast.dart';
 import '../common/pending_classify_panel.dart';
 import '../drawer/app_drawer.dart';
+import '../assets/assets_page.dart';
 import '../quick_entry/quick_entry_sheet.dart';
 import 'widgets/bill_list.dart';
 import 'widgets/empty_bills_view.dart';
@@ -37,11 +39,17 @@ class HomePage extends StatelessWidget {
     return Scaffold(
       drawer: const AppDrawer(),
       body: SafeArea(
-        child: Column(
+        child: Stack(
           children: <Widget>[
-            HomeTopBar(controller: controller),
-            MonthSummaryHeader(controller: controller),
-            Expanded(child: _BillArea(controller: controller)),
+            Column(
+              children: <Widget>[
+                HomeTopBar(controller: controller),
+                MonthSummaryHeader(controller: controller),
+                Expanded(child: _BillArea(controller: controller)),
+              ],
+            ),
+            // 问题③：右下角圆形「资产」入口（钱包图标）
+            const Positioned(right: 16, bottom: 20, child: _AssetsFab()),
           ],
         ),
       ),
@@ -142,6 +150,34 @@ class _QuickEntryFab extends StatelessWidget {
         minWidth: 66,
         minHeight: 66,
         child: const Icon(Icons.add, size: 32, color: Colors.white),
+      ),
+    );
+  }
+}
+
+/// 右下角圆形「资产」入口：钱包图标的青绿圆钮，进入资产页看各钱包收支与净资产。
+class _AssetsFab extends StatelessWidget {
+  const _AssetsFab();
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xFF2E7D6B),
+      shape: const CircleBorder(),
+      elevation: 3,
+      shadowColor: const Color(0xFF2E7D6B).withValues(alpha: 0.4),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const AssetsPage()),
+        ),
+        child: const SizedBox(
+          width: 54,
+          height: 54,
+          child: Center(
+            child: CategoryIcon(name: 'money-bag', size: 28),
+          ),
+        ),
       ),
     );
   }

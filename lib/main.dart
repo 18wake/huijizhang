@@ -7,6 +7,7 @@ import 'data/db/database_helper.dart';
 import 'data/repositories/account_book_repository.dart';
 import 'data/repositories/periodic_bill_repository.dart';
 import 'data/repositories/transaction_repository.dart';
+import 'data/repositories/wallet_repository.dart';
 import 'data/services/auto_record_service.dart';
 import 'data/services/hitokoto_service.dart';
 import 'state/custom_categories.dart';
@@ -30,6 +31,9 @@ Future<void> main() async {
     transactions: TransactionRepository(db),
     books: AccountBookRepository(db),
   );
+
+  // 钱包镜像同步给原生悬浮窗（filesDir/wallets.json），供弹窗钱包行展示
+  unawaited(WalletRepository.instance.syncMirror());
 
   // 本地设置（暗黑模式、密码锁等）
   final settings = await SettingsController.load();

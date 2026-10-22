@@ -6,6 +6,7 @@ import '../../core/constants/app_icons.dart';
 import '../../core/constants/categories.dart';
 import '../../data/models/transaction.dart';
 import '../../data/repositories/account_book_repository.dart';
+import '../../data/repositories/wallet_repository.dart';
 import '../../state/custom_categories.dart';
 import '../../state/home_controller.dart';
 import '../common/app_menu.dart';
@@ -59,6 +60,10 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
   String _amount = '';
   bool _saving = false;
 
+  // ==== 钱包（问题钱包（问题①②）：选择支付钱包，可新建 ====
+  List<String> _walletNames = const ['微信钱包', '支付宝钱包'];
+  String _walletName = '';
+
   @override
   void initState() {
     super.initState();
@@ -66,6 +71,24 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
     if (editing != null) {
       _noteController.text = editing.note ?? '';
       _amount = editing.amount.toStringAsFixed(2);
+    }
+    _loadWallets(editing?.wallet ?? '');
+  }
+
+  Future<void> _loadWallets(String preferred) async {
+    try {
+      final list = await WalletRepository.instance.list();
+      final names = [for (final w in list) w.name];
+      if (names.isEmpty) return;
+      if (!mounted) return;
+      setState(() {
+        _walletNames = names;
+        _walletName = preferred.isNotEmpty && names.contains(preferred)
+            ? preferred
+            : names.first;
+      });
+    } catch (_) {
+      // 读不到钱包表就用内置两项，绝不影响记账
     }
   }
 
@@ -109,6 +132,8 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
               _amountDisplay(context),
               const SizedBox(height: 12),
               _noteField(context),
+              const SizedBox(height: 12),
+              _walletSection(context),
               const SizedBox(height: 12),
               _categoryGrid(context),
               const SizedBox(height: 12),
@@ -248,6 +273,147 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
   }
 
   // ------------------------------------------------------- 分类网格
+  // ------------------------------------------------------- 钱包选择（问题①②）
+  Widget _walletSection(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '钱包',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: isDark ? Colors.white54 : const Color(0xFF8A94A3),
+          ),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 38,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              for (final name in _walletNames)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: _walletChip(name, scheme, isDark),
+                ),
+              _newWalletChip(scheme, isDark),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _walletChip(String name, ColorScheme scheme, bool isDark) {
+    final selected = _walletName == name;
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () => setState(() => _walletName = name),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          color: selected
+              ? const Color(0xFF2E7D6B)
+              : (isDark
+                  ? const Color(0x14FFFFFF)
+                  : const Color(0xFFEAF6F1)),
+          border: Border.all(
+            color: selected
+                ? const Color(0xFF2E7D6B)
+                : (isDark
+                    ? Colors.white12
+                    : const Color(0x00000000)),
+            width: 1.6,
+          ),
+        ),
+        child: Text(
+          name,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected
+                ? Colors.white
+                : (isDark ? const Color(0xFF7FD4BF) : const Color(0xFF2E7D6B)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _newWalletChip(ColorScheme scheme, bool isDark) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: _createWallet,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isDark ? Colors.white24 : const Color(0xFFC9D2DC),
+            width: 1.2,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.add, size: 16,
+                color: isDark ? Colors.white70 : const Color(0xFF6B7684)),
+            const SizedBox(width: 4),
+            Text(
+              '新建',
+              style: TextStyle(
+                fontSize: 13,
+                color: isDark ? Colors.white70 : const Color(0xFF6B7684),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _createWallet() async {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('新建钱包'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 12,
+          decoration: const InputDecoration(
+            hintText: '钱包名称，如「现金」「银行卡」',
+            counterText: '',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty) return;
+    await WalletRepository.instance.create(name);
+    if (!mounted) return;
+    setState(() {
+      if (!_walletNames.contains(name)) {
+        _walletNames = [..._walletNames, name];
+      }
+      _walletName = name;
+    });
+  }
+
   Widget _categoryGrid(BuildContext context) {
     final custom = context.watch<CustomCategories>().of(_type);
     return GridView.count(
@@ -782,8 +948,13 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
       isInstallment: editing?.isInstallment ?? false,
       periodicBillId: editing?.periodicBillId,
       installmentNo: editing?.installmentNo,
+      wallet: _walletName,
     );
 
+    // 钱包落库（新建钱包持久化 + 同步给悬浮窗镜像）
+    if (_walletName.isNotEmpty) {
+      await WalletRepository.instance.create(_walletName);
+    }
     // 本地事务写入 → 列表与月度汇总一起刷新
     await controller.saveTransaction(tx, editing: editing);
     AppToast.showIn(

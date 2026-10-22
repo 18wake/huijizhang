@@ -93,6 +93,16 @@ class MainActivity : FlutterActivity() {
                     startActivity(intent)
                     result.success(true)
                 }
+                // 钱包清单镜像：Dart 侧写入 filesDir/wallets.json，悬浮窗弹出时读取选项
+                "syncWallets" -> {
+                    val json = call.argument<String>("json") ?: "[]"
+                    try {
+                        java.io.File(filesDir, "wallets.json").writeText(json)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("io", e.message, null)
+                    }
+                }
                 // 后台驻留辅助：电池无限制 / 自启动（MIUI 保活，引导页检查用）
                 "isIgnoringBatteryOptimizations" -> {
                     val pm = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
@@ -145,10 +155,11 @@ class MainActivity : FlutterActivity() {
                     val amountText = call.argument<String>("amountText") ?: ""
                     val subtitle = call.argument<String>("subtitle") ?: ""
                     val isDuplicate = call.argument<Boolean>("isDuplicate") ?: false
-                    AutoRecordOverlay.show(this, amountText, subtitle, isDuplicate) { action, category, shown ->
+                    AutoRecordOverlay.show(this, amountText, subtitle, isDuplicate) { action, category, shown, wallet ->
                         val map = HashMap<String, Any?>()
                         map["action"] = action
                         map["category"] = category
+                        map["wallet"] = wallet
                         map["shown"] = shown
                         try {
                             result.success(map)

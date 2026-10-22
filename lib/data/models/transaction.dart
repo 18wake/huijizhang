@@ -14,6 +14,7 @@ class Transaction {
     this.note,
     required this.billTime,
     required this.accountBookId,
+    this.wallet = '',
     this.reimburseStatus = 0,
     this.isInstallment = false,
     this.periodicBillId,
@@ -32,6 +33,9 @@ class Transaction {
   final String? note;
   final DateTime billTime;
   final int accountBookId;
+
+  /// 所属钱包（钱包名，空串 = 未指定）。内置「微信钱包」「支付宝钱包」。
+  final String wallet;
 
   /// 0 不可报销 / 1 可报销 / 2 已报销
   final int reimburseStatus;
@@ -64,6 +68,7 @@ class Transaction {
         billTime:
             DateTime.fromMillisecondsSinceEpoch(map['bill_time'] as int),
         accountBookId: map['account_book_id'] as int,
+        wallet: map['wallet'] as String? ?? '',
         reimburseStatus: map['reimburse_status'] as int? ?? 0,
         isInstallment: (map['is_installment'] as int? ?? 0) == 1,
         periodicBillId: map['periodic_bill_id'] as int?,
@@ -82,6 +87,7 @@ class Transaction {
         'note': note,
         'bill_time': billTime.millisecondsSinceEpoch,
         'account_book_id': accountBookId,
+        'wallet': wallet,
         'reimburse_status': reimburseStatus,
         'is_installment': isInstallment ? 1 : 0,
         'periodic_bill_id': periodicBillId,
@@ -100,6 +106,7 @@ class Transaction {
     String? note,
     DateTime? billTime,
     int? accountBookId,
+    String? wallet,
     int? reimburseStatus,
     bool? isInstallment,
     int? periodicBillId,
@@ -115,6 +122,7 @@ class Transaction {
         note: note ?? this.note,
         billTime: billTime ?? this.billTime,
         accountBookId: accountBookId ?? this.accountBookId,
+        wallet: wallet ?? this.wallet,
         reimburseStatus: reimburseStatus ?? this.reimburseStatus,
         isInstallment: isInstallment ?? this.isInstallment,
         periodicBillId: periodicBillId ?? this.periodicBillId,

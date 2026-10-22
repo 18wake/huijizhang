@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS transactions (
     note              TEXT,
     bill_time         INTEGER NOT NULL,
     account_book_id   INTEGER NOT NULL,
+    wallet            TEXT    NOT NULL DEFAULT '',
     reimburse_status  INTEGER NOT NULL DEFAULT 0 CHECK (reimburse_status IN (0, 1, 2)),
     is_installment    INTEGER NOT NULL DEFAULT 0,
     periodic_bill_id  INTEGER,
@@ -94,6 +95,22 @@ CREATE TABLE IF NOT EXISTS savings_plans (
     deleted_at      INTEGER,
     FOREIGN KEY (account_book_id) REFERENCES account_books (id) ON DELETE SET NULL
 );
+
+-- ---------------------------------------------------------------------------
+-- 7. wallets 钱包表（支付方式 / 资产账户；内置微信钱包、支付宝钱包，可自建）
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS wallets (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT    NOT NULL UNIQUE,
+    kind       TEXT    NOT NULL DEFAULT 'custom' CHECK (kind IN ('wechat','alipay','custom')),
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
+
+INSERT OR IGNORE INTO wallets (name, kind, sort_order, created_at)
+VALUES ('微信钱包', 'wechat', 0, CAST(strftime('%s','now') AS INTEGER) * 1000);
+INSERT OR IGNORE INTO wallets (name, kind, sort_order, created_at)
+VALUES ('支付宝钱包', 'alipay', 1, CAST(strftime('%s','now') AS INTEGER) * 1000);
 
 -- ---------------------------------------------------------------------------
 -- 索引：主页「当月流水倒序分组」与统计查询的性能保障
