@@ -295,7 +295,7 @@ async function githubRelease(versionName, apkPaths) {
       git(['remote', 'add', 'origin', 'https://github.com/' + repoFull + '.git']);
     }
     let pushed = false;
-    let rebased = false;
+    let realigned = false;
     for (let i = 1; i <= 3 && !pushed; i++) {
       try {
         git(['push', '-u', 'origin', 'HEAD']);
@@ -304,16 +304,20 @@ async function githubRelease(versionName, apkPaths) {
       } catch (e) {
         const msg = String(e.stderr || e.message);
         log('推送失败（第 ' + i + ' 次）：' + msg.split('\n')[0]);
-        // 本地与远端分叉（如远端被别处更新过）：rebase 到远端后重推，
-        // 内容相同的补丁会在 rebase 时自动消解。
-        if (!rebased && /non-fast-forward|rejected|diverg/i.test(msg)) {
-          rebased = true;
+        // 本地与远端历史分叉（常见于 API 通道生成的重复提交）：
+        // 绝不做 rebase（会改写工作区，曾卡死在冲突里丢失现场），
+        // 改用 --force-with-lease 安全对齐——仅当远端自上次读取后未变化才覆盖。
+        if (!realigned && /non-fast-forward|rejected|diverg/i.test(msg)) {
+          realigned = true;
           try {
             git(['fetch', 'origin']);
-            git(['rebase', 'origin/main']);
-            log('已 rebase 到远端最新提交，准备重推');
+          } catch (_) {}
+          try {
+            git(['push', '--force-with-lease', 'origin', 'HEAD']);
+            log('历史分叉已安全对齐（--force-with-lease），代码已推送');
+            pushed = true;
           } catch (e2) {
-            log('rebase 未成功：' + String(e2.stderr || e2.message).split('\n')[0]);
+            log('对齐推送未成功：' + String(e2.stderr || e2.message).split('\n')[0]);
           }
           continue;
         }

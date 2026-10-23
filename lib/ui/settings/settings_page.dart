@@ -256,18 +256,19 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   String get _aiConfigSummary {
-    if (!_aiConfig.usable) return '未配置 · 填写提供商名称与 Token 后可用';
+    if (!_aiConfig.configured) return '未配置 · 填写提供商名称与 Token 后可用';
     final provider =
         _aiConfig.provider.isEmpty ? '自定义' : _aiConfig.provider;
-    return '已配置 · $provider（${_aiConfig.model}）';
+    final status = _aiConfig.enabled ? '已开启' : '已配置 · 未开启';
+    return '$status · $provider（${_aiConfig.model}）';
   }
 
-  /// 开关 AI 增强；未配置时先引导填写。
+  /// 开关 AI 增强；未配置时先引导填写（配置齐全后保存会自动开启）。
   Future<void> _toggleAi(BuildContext context, bool value) async {
-    if (value && !_aiConfig.usable) {
+    if (value && !_aiConfig.configured) {
       AppToast.show(context, '请先完善 AI 服务配置');
       await _showAiConfig(context);
-      if (!mounted || !_aiConfig.usable) return;
+      if (!mounted || !_aiConfig.configured) return;
     }
     final config = _aiConfig.copyWith(enabled: value);
     await AiService.save(config);
@@ -278,11 +279,21 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   /// AI 服务配置：提供商名称 + Token + 接口地址 + 模型名（OpenAI 兼容接口）。
+  ///
+  /// 保存语义：三要素齐全 → 保存并自动开启「AI 增强」；
+  /// 缺项 → 照存已填内容并明确提示缺哪项（不再误报「配置未填完整」）。
   Future<void> _showAiConfig(BuildContext context) async {
     final provider = TextEditingController(text: _aiConfig.provider);
     final token = TextEditingController(text: _aiConfig.token);
     final baseUrl = TextEditingController(text: _aiConfig.baseUrl);
     final model = TextEditingController(text: _aiConfig.model);
+    AiConfig buildConfig() => AiConfig(
+          enabled: _aiConfig.enabled,
+          provider: provider.text.trim(),
+          token: token.text.trim(),
+          baseUrl: baseUrl.text.trim(),
+          model: model.text.trim(),
+        );
     final saved = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -336,6 +347,17 @@ class _SettingsPageState extends State<SettingsPage> {
             onPressed: () => Navigator.of(dialogContext).pop(false),
             child: const Text('取消'),
           ),
+          TextButton(
+            onPressed: () async {
+              // 用输入框当前内容即测即验，不改动已保存配置。
+              AppToast.show(context, '正在测试连接…');
+              final msg = await AiService.testConnection(buildConfig());
+              if (context.mounted) {
+                AppToast.show(context, msg);
+              }
+            },
+            child: const Text('测试连接'),
+          ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text('保存'),
@@ -344,24 +366,30 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     );
     if (saved != true) return;
-    final config = _aiConfig.copyWith(
-      provider: provider.text.trim(),
-      token: token.text.trim(),
-      baseUrl: baseUrl.text.trim(),
-      model: model.text.trim(),
-    );
-    await AiService.save(config);
+    final config = buildConfig();
+    final missing = <String>[
+      if (config.baseUrl.isEmpty) '接口地址',
+      if (config.token.isEmpty) 'Token',
+      if (config.model.isEmpty) '模型名',
+    ];
+    // 缺项：照存已填内容，明确指出缺哪项，不开开关。
+    // 齐全：保存并自动开启「AI 增强」——填配置就是要用，不必再开一次开关。
+    final toSave = missing.isEmpty ? config.copyWith(enabled: true) : config;
+    await AiService.save(toSave);
     if (!context.mounted) return;
     setState(() {
-      _aiConfig = config;
+      _aiConfig = toSave;
     });
     AppToast.show(
       context,
-      config.usable ? 'AI 配置已保存' : '配置未填完整，AI 功能暂不可用',
+      missing.isEmpty
+          ? 'AI 配置已保存并开启 ✓（可点「测试连接」验证）'
+          : '已保存，但还缺少：${missing.join('、')}',
     );
   }
 
   /// 设置项统一 Material 图标：线性（outlined）风格、同尺寸、同色，保证每个项目图标一致。
+
   Widget _settingIcon(BuildContext context, IconData icon, {Color? color}) =>
       Icon(
         icon,

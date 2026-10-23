@@ -26,9 +26,13 @@ class AiConfig {
   final String token;
   final String model;
 
-  /// 配置完整且开关打开才可用。
-  bool get usable =>
-      enabled && baseUrl.isNotEmpty && token.isNotEmpty && model.isNotEmpty;
+  /// 三要素（接口地址 / Token / 模型名）都填了即算「已配置」，
+  /// 与「AI 增强」开关无关——避免「填完保存却提示未完整」的误导。
+  bool get configured =>
+      baseUrl.isNotEmpty && token.isNotEmpty && model.isNotEmpty;
+
+  /// 配置完整且开关打开才实际可用。
+  bool get usable => enabled && configured;
 
   /// 常见提供商预设：填名称自动补接口地址与推荐模型。
   static const Map<String, Map<String, String>> presets =
@@ -175,6 +179,66 @@ class AiService {
   }
 
   static Future<bool> get enabled async => (await config()).enabled;
+
+  /// 测试连通：用给定配置（不传则用已保存配置）发一条最小消息，
+  /// 返回中文结果说明（成功 / 失败原因），不改动任何已保存配置。
+  static Future<String> testConnection([AiConfig? override]) async {
+    final c = override ?? await config();
+    final missing = <String>[
+      if (c.baseUrl.isEmpty) '接口地址',
+      if (c.token.isEmpty) 'Token',
+      if (c.model.isEmpty) '模型名',
+    ];
+    if (missing.isNotEmpty) {
+      return '配置未填完整：缺少 ${missing.join('、')}';
+    }
+    HttpClient? client;
+    try {
+      client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+      final base = c.baseUrl.endsWith('/')
+          ? c.baseUrl.substring(0, c.baseUrl.length - 1)
+          : c.baseUrl;
+      final req = await client
+          .postUrl(Uri.parse(base + '/chat/completions'))
+          .timeout(const Duration(seconds: 15));
+      req.headers.set('Content-Type', 'application/json');
+      req.headers.set('Authorization', 'Bearer ' + c.token);
+      req.write(jsonEncode(<String, Object?>{
+        'model': c.model,
+        'messages': <Map<String, String>>[
+          <String, String>{'role': 'user', 'content': '请只回复两个字母：OK'},
+        ],
+        'max_tokens': 5,
+      }));
+      final resp = await req.close().timeout(const Duration(seconds: 15));
+      final body = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode == 200) {
+        return '连接成功，模型 ${c.model} 响应正常';
+      }
+      if (resp.statusCode == 401 || resp.statusCode == 403) {
+        return '连接失败：Token 无效或没有权限（HTTP ${resp.statusCode}）';
+      }
+      if (resp.statusCode == 404) {
+        return '连接失败：接口地址或模型名不对（HTTP 404）';
+      }
+      // 尽量带上服务端错误信息
+      String hint = '';
+      try {
+        final json = jsonDecode(body) as Map<String, dynamic>;
+        final err = json['error'];
+        if (err is Map && err['message'] != null) {
+          hint = '：' + err['message'].toString();
+        }
+      } catch (_) {}
+      return '连接失败：HTTP ${resp.statusCode}${hint}';
+    } on TimeoutException {
+      return '连接超时：请检查网络或接口地址';
+    } catch (e) {
+      return '连接失败：${e}';
+    } finally {
+      client?.close(force: true);
+    }
+  }
 
   /// 通用对话调用（模板提示词入口）：返回首个回复文本，失败返回 null。
   static Future<String?> chat(
