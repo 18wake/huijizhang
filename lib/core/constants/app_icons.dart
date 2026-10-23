@@ -167,6 +167,7 @@ class AppIcons {
   static bool has(String name) =>
       name.startsWith('brand-') ||
       name.startsWith(AiIconRegistry.prefix) ||
+      name.startsWith(AiIconRegistry.pendingPrefix) ||
       gallery.containsKey(name);
 }
 
@@ -189,18 +190,28 @@ class CategoryIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // AI 生成图标：'ai:<id>' 从注册表取 SVG 源码渲染（未加载成功则走兜底）。
-    if (name.startsWith(AiIconRegistry.prefix)) {
-      final svg = AiIconRegistry.svgOf(name);
-      if (svg != null) {
-        return SvgPicture.string(
-          svg,
-          width: size,
-          height: size,
-          colorFilter:
-              color == null ? null : ColorFilter.mode(color!, BlendMode.srcIn),
-        );
-      }
+    // AI 生成图标：'ai:<id>' / 'ai-pending:<id>' 从注册表取 SVG 源码渲染。
+    // 占位名在生成完成前显示星形，resolvePending 后经 revision 通知原地换成成品。
+    if (name.startsWith(AiIconRegistry.prefix) ||
+        name.startsWith(AiIconRegistry.pendingPrefix)) {
+      return ValueListenableBuilder<int>(
+        valueListenable: AiIconRegistry.revision,
+        builder: (context, _, __) {
+          final svg = AiIconRegistry.svgOf(name);
+          if (svg != null) {
+            return SvgPicture.string(
+              svg,
+              width: size,
+              height: size,
+              colorFilter: color == null
+                  ? null
+                  : ColorFilter.mode(color!, BlendMode.srcIn),
+            );
+          }
+          return Icon(Icons.auto_awesome,
+              size: size, color: color ?? const Color(0xFF2F6BFF));
+        },
+      );
     }
     final resolved = AppIcons.has(name) ? name : AppIcons.fallback;
     final tint = color ?? AppIcons.brandColors[resolved];

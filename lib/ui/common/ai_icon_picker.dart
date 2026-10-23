@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../data/services/ai_service.dart';
@@ -46,15 +48,19 @@ Future<String?> pickAiIcon(BuildContext context,
   if (desc == null || desc.isEmpty || !context.mounted) {
     return null;
   }
-  AppToast.show(context, 'AI 正在生成图标…');
+  // 不等生成完成：先返回星形占位图标名让流程继续，后台生成完成后自动替换。
+  final pending = AiIconRegistry.newPendingName();
+  AppToast.show(context, 'AI 正在后台生成图标，生成后自动替换…');
+  unawaited(_generateInBackground(pending, desc));
+  return pending;
+}
+
+/// 后台生成 SVG 并替换占位图标；失败时保留星形占位，不影响流程。
+Future<void> _generateInBackground(String pending, String desc) async {
   final svg = await AiService.generateIcon(desc);
-  if (svg == null) {
-    if (context.mounted) {
-      AppToast.show(context, '生成失败，请检查 AI 配置或稍后再试');
-    }
-    return null;
+  if (svg != null) {
+    await AiIconRegistry.resolvePending(pending, svg);
   }
-  return AiIconRegistry.add(svg);
 }
 
 /// 图标选择器顶部的显眼入口按钮：「AI 生成图标（输入描述）」。

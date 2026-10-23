@@ -178,16 +178,10 @@ class _SettingsPageState extends State<SettingsPage> {
                   onTap: () => _exportCsv(context),
                 ),
                 ListTile(
-                  leading: _settingIcon(context, Icons.restore_outlined),
-                  title: const Text('导入备份'),
-                  subtitle: const Text('从 /huiji 文件夹选备份文件恢复账单'),
-                  onTap: () => _importHuijiBackup(context),
-                ),
-                ListTile(
                   leading: _settingIcon(context, Icons.file_open_outlined),
-                  title: const Text('导入 CSV（其他记账 App）'),
-                  subtitle: const Text('支持随手记 / 钱迹等导出的 CSV，导入前可预览确认'),
-                  onTap: () => _importCsv(context),
+                  title: const Text('导入数据'),
+                  subtitle: const Text('把备份或随手记 / 钱迹 CSV 放进 /huiji 文件夹，自动识别类型'),
+                  onTap: () => _importData(context),
                 ),
                 ListTile(
                   leading: _settingIcon(context, Icons.delete_outline,
@@ -667,9 +661,11 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  /// 从 /huiji 选备份文件恢复账单（与「导入 CSV」不同：恢复的是本应用的备份格式）。
-  Future<void> _importHuijiBackup(BuildContext context) async {
+  /// 导入数据：只认 /huiji 文件夹里的文件，按表头自动识别类型——
+  /// 含「账本」列 = 本应用备份（直接恢复），否则按第三方 CSV（预览确认后导入）。
+  Future<void> _importData(BuildContext context) async {
     final repo = context.read<TransactionRepository>();
+    final books = context.read<BooksController>();
     final home = context.read<HomeController>();
     final toastOverlay = Overlay.of(context, rootOverlay: true);
     if (!await StoragePermission.isGranted()) {
@@ -680,13 +676,14 @@ class _SettingsPageState extends State<SettingsPage> {
     final files = await BackupService.listHuijiBackups();
     if (!context.mounted) return;
     if (files.isEmpty) {
-      AppToast.showIn(toastOverlay, '/huiji 文件夹里还没有备份文件');
+      AppToast.showIn(
+          toastOverlay, '把账单数据文件放进内部存储 /huiji 文件夹后，再点这里导入');
       return;
     }
     final picked = await showDialog<int>(
       context: context,
       builder: (dialogContext) => SimpleDialog(
-        title: const Text('选择备份文件'),
+        title: const Text('选择要导入的文件'),
         children: [
           for (var i = 0; i < files.length; i++)
             SimpleDialogOption(
@@ -700,8 +697,11 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     );
     if (picked == null) return;
-    try {
-      final text = await files[picked].readAsString();
+    final file = files[picked];
+    final fileName = file.path.split(Platform.pathSeparator).last;
+
+    // 恢复本应用备份。
+    Future<void> restoreBackup(String text) async {
       final rows = BackupService.parseBackupCsv(text);
       if (rows.isEmpty) {
         AppToast.showIn(toastOverlay, '备份文件里没有可恢复的账单');
@@ -728,78 +728,73 @@ class _SettingsPageState extends State<SettingsPage> {
       if (confirmed != true) return;
       await repo.insertMany(rows);
       await home.refresh();
+      AutoRecordService.logEvent('备份恢复 ${rows.length} 条（$fileName）');
       AppToast.showIn(toastOverlay, '已恢复 ${rows.length} 条账单');
-    } catch (e) {
-      AppToast.showIn(toastOverlay, '恢复失败：$e');
     }
-  }
 
-  /// 导入其他记账 App 导出的 CSV：选文件 → 解码 → 解析 → 预览确认 → 批量入库。
-  Future<void> _importCsv(BuildContext context) async {
-    final repo = context.read<TransactionRepository>();
-    final books = context.read<BooksController>();
-    final home = context.read<HomeController>();
-    final toastOverlay = Overlay.of(context, rootOverlay: true);
-
-    final picked = await AutoRecordService.pickCsvFile();
-    if (picked == null) {
-      return; // 用户取消
-    }
-    final bytes = picked['bytes'];
-    final fileName = (picked['name'] as String?) ?? 'import.csv';
-    if (bytes == null) {
-      AppToast.showIn(toastOverlay, '读取文件失败');
-      return;
-    }
-    // 编码：UTF-8 优先（含 BOM），失败再走 GBK / GB18030。
-    String text;
-    try {
-      text = utf8.decode(bytes as List<int>);
-    } catch (_) {
-      final decoded = await AutoRecordService.decodeGbk(bytes as Uint8List);
-      if (decoded == null) {
-        AppToast.showIn(toastOverlay, '文件编码无法识别');
+    // 导入第三方 CSV（预览确认）。
+    Future<void> importCsvText(String text) async {
+      final CsvImportResult result;
+      try {
+        result = CsvImportService.parse(text);
+      } on FormatException catch (e) {
+        AppToast.showIn(toastOverlay, '无法导入：${e.message}');
         return;
       }
-      text = decoded;
+      if (result.isEmpty) {
+        AppToast.showIn(
+          toastOverlay,
+          '没有可导入的记录（跳过 ${result.skipped.length} 行）',
+        );
+        return;
+      }
+      if (!context.mounted) {
+        return;
+      }
+      final confirmed = await _confirmImport(context, fileName, result);
+      if (confirmed != true) {
+        return;
+      }
+      final bookId = books.currentBookId ?? home.bookId ?? 1;
+      final txs = result.entries
+          .map((CsvImportEntry e) => Transaction(
+                amount: e.amount,
+                type: e.type,
+                categoryIcon: e.categoryKey,
+                categoryName: e.categoryName,
+                note: e.note.isEmpty ? null : e.note,
+                billTime: e.billTime,
+                accountBookId: bookId,
+              ))
+          .toList();
+      await repo.insertMany(txs);
+      await home.refresh();
+      AutoRecordService.logEvent('CSV 导入 ${txs.length} 条（$fileName）');
+      AppToast.showIn(toastOverlay, '已导入 ${txs.length} 条账单');
     }
-    final CsvImportResult result;
+
     try {
-      result = CsvImportService.parse(text);
-    } on FormatException catch (e) {
-      AppToast.showIn(toastOverlay, '无法导入：${e.message}');
-      return;
+      final bytes = await file.readAsBytes();
+      String text;
+      try {
+        text = utf8.decode(bytes);
+      } catch (_) {
+        final decoded = await AutoRecordService.decodeGbk(bytes);
+        if (decoded == null) {
+          AppToast.showIn(toastOverlay, '文件编码无法识别');
+          return;
+        }
+        text = decoded;
+      }
+      // 表头含「账本」列 = 本应用备份，否则按第三方 CSV。
+      if (text.split('\n').first.contains('账本')) {
+        await restoreBackup(text);
+      } else {
+        await importCsvText(text);
+      }
+    } catch (e) {
+      AppToast.showIn(toastOverlay, '导入失败：$e');
     }
-    if (result.isEmpty) {
-      AppToast.showIn(
-        toastOverlay,
-        '没有可导入的记录（跳过 ${result.skipped.length} 行）',
-      );
-      return;
-    }
-    if (!context.mounted) {
-      return;
-    }
-    final confirmed = await _confirmImport(context, fileName, result);
-    if (confirmed != true) {
-      return;
-    }
-    final bookId = books.currentBookId ?? home.bookId ?? 1;
-    final txs = result.entries
-        .map((CsvImportEntry e) => Transaction(
-              amount: e.amount,
-              type: e.type,
-              categoryIcon: e.categoryKey,
-              categoryName: e.categoryName,
-              note: e.note.isEmpty ? null : e.note,
-              billTime: e.billTime,
-              accountBookId: bookId,
-            ))
-        .toList();
-    await repo.insertMany(txs);
-    await home.refresh();
-    AutoRecordService.logEvent('CSV 导入 ${txs.length} 条（$fileName）');
-    AppToast.showIn(toastOverlay, '已导入 ${txs.length} 条账单');
   }
 
   /// 导入预览确认：条数、收支分布、未识别分类与跳过行提示、前 5 条样本。

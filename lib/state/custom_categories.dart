@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/constants/app_icons.dart';
@@ -15,6 +18,30 @@ class CustomCategories extends ChangeNotifier {
   }
 
   static const String _prefix = 'custom_categories.';
+
+  static const MethodChannel _channel =
+      MethodChannel('com.huijizhang.huiwanji/auto_record');
+
+  /// 把自定义分类镜像到 filesDir/custom_categories.json（支付悬浮窗读取）。
+  Future<void> syncMirror() async {
+    try {
+      final list = <Map<String, Object>>[];
+      for (final type in const <int>[0, 1, 2]) {
+        final entries = _prefs.getStringList('$_prefix$type') ?? const <String>[];
+        for (final entry in entries) {
+          final (name, icon) = _split(entry);
+          list.add(<String, Object>{
+            'key': 'custom:$type:$name',
+            'name': name,
+            'type': type,
+            'icon': icon,
+          });
+        }
+      }
+      await _channel.invokeMethod('syncCustomCategories',
+          <String, Object?>{'json': jsonEncode(list)});
+    } catch (_) {}
+  }
   static const String _overridePrefix = 'category_icon_override.';
 
   /// custom key → 图标名（全局静态注册表，供账单列表等只知道 key 的场景查图标）。
@@ -76,6 +103,7 @@ class CustomCategories extends ChangeNotifier {
     await _prefs.setString('$_overridePrefix$key', icon);
     _rebuildRegistry();
     notifyListeners();
+    await syncMirror();
   }
 
   /// 清除某分类的自定义图标覆盖（回到默认）。
@@ -83,6 +111,7 @@ class CustomCategories extends ChangeNotifier {
     await _prefs.remove('$_overridePrefix$key');
     _rebuildRegistry();
     notifyListeners();
+    await syncMirror();
   }
 
   /// 是否为自定义分类 key。
@@ -102,6 +131,7 @@ class CustomCategories extends ChangeNotifier {
     await _prefs.setStringList(key, entries);
     _rebuildRegistry();
     notifyListeners();
+    await syncMirror();
   }
 
   /// 删除自定义分类。
@@ -115,6 +145,7 @@ class CustomCategories extends ChangeNotifier {
       await _prefs.setStringList(key, entries);
       _rebuildRegistry();
       notifyListeners();
+      await syncMirror();
     }
   }
 

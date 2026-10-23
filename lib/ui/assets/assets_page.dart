@@ -471,7 +471,7 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
           builder: (dialogContext, setDialogState) => AlertDialog(
             title: const Text('选择图标'),
             content: SizedBox(
-              width: 320,
+              width: 288,
               height: 232,
               child: SingleChildScrollView(
                 child: Wrap(
@@ -480,7 +480,7 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
                   children: <Widget>[
                     // AI 生成图标：显眼整行入口（生成即选中）。
                     SizedBox(
-                      width: 320,
+                      width: 288,
                       height: 36,
                       child: AiIconGenerateButton(
                         hint: '描述你想要的图标，如：金条、复古相机',

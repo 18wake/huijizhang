@@ -270,7 +270,7 @@ object AutoRecordOverlay {
             android.graphics.PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.CENTER
-            horizontalMargin = 0.05f
+            horizontalMargin = 0.10f // 收窄弹窗（各留 10% 边距）
         }
         wm.addView(root, params)
         request.view = root
@@ -543,8 +543,16 @@ object AutoRecordOverlay {
         )
         root.addView(walletRow)
 
+        // 自定义分类（Dart 镜像 filesDir/custom_categories.json）：追加进分类网格，
+        // 悬浮窗也能选用户自定义 / AI 创建的分类（type 0=支出 1=收入）
+        val customCats = loadCustomCategories(context)
+        val expenseChips = expenseCategories +
+            customCats.filter { it.third == 0 }.map { it.first to it.second }
+        val incomeChips = incomeCategories +
+            customCats.filter { it.third == 1 }.map { it.first to it.second }
+
         // 问题①：把「目前选的是什么」明示出来，杜绝盲选
-        val initialName = (incomeCategories + expenseCategories)
+        val initialName = (incomeChips + expenseChips)
             .firstOrNull { it.first == initialCategory }?.second
         if (initialName != null) {
             root.addView(TextView(context).apply {
@@ -580,8 +588,8 @@ object AutoRecordOverlay {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(14f), 0, dp(4f))
         }
-        val expenseGrid = buildChipGrid(context, expenseCategories, 4, chipViews, ::onTapChip)
-        val incomeGrid = buildChipGrid(context, incomeCategories, 3, chipViews, ::onTapChip)
+        val expenseGrid = buildChipGrid(context, expenseChips, 4, chipViews, ::onTapChip)
+        val incomeGrid = buildChipGrid(context, incomeChips, 3, chipViews, ::onTapChip)
         var currentTab = "expense"
         val tabs = mutableMapOf<String, TextView>()
         fun styleTab(tv: TextView, selected: Boolean) {
@@ -625,7 +633,7 @@ object AutoRecordOverlay {
         // 问题①：预选识别分类——高亮 + 自动切到对应档（预选不算用户点选，
         // 超时时仍按「识别分类」记录、去重照常生效）
         if (initialCategory != null && chipViews.containsKey(initialCategory)) {
-            switchTab(if (incomeCategories.any { it.first == initialCategory }) "income" else "expense")
+            switchTab(if (incomeChips.any { it.first == initialCategory }) "income" else "expense")
             applySelection(initialCategory, false)
         } else {
             switchTab("expense")
@@ -734,6 +742,29 @@ object AutoRecordOverlay {
             if (names.isEmpty()) fallback else names
         } catch (_: Throwable) {
             fallback
+        }
+    }
+
+    /** 读取 Dart 侧同步的自定义分类镜像（filesDir/custom_categories.json），
+     *  条目 {key,name,type}，type 0=支出 1=收入；缺失/异常返回空。 */
+    private fun loadCustomCategories(context: Context): List<Triple<String, String, Int>> {
+        return try {
+            val file = java.io.File(context.filesDir, "custom_categories.json")
+            if (!file.exists()) return emptyList()
+            val arr = org.json.JSONArray(file.readText())
+            val out = mutableListOf<Triple<String, String, Int>>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val key = o.optString("key")
+                val name = o.optString("name")
+                val type = o.optInt("type", -1)
+                if (key.isNotBlank() && name.isNotBlank() && type in 0..1) {
+                    out.add(Triple(key, name, type))
+                }
+            }
+            out
+        } catch (_: Throwable) {
+            emptyList()
         }
     }
 }

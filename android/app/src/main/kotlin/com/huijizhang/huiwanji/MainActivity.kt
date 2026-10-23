@@ -93,6 +93,16 @@ class MainActivity : FlutterActivity() {
                     startActivity(intent)
                     result.success(true)
                 }
+                // 自定义分类镜像：Dart 侧写入 filesDir/custom_categories.json，悬浮窗分类网格读取
+                "syncCustomCategories" -> {
+                    val json = call.argument<String>("json") ?: "[]"
+                    try {
+                        java.io.File(filesDir, "custom_categories.json").writeText(json)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("io", e.message, null)
+                    }
+                }
                 // 钱包清单镜像：Dart 侧写入 filesDir/wallets.json，悬浮窗弹出时读取选项
                 "syncWallets" -> {
                     val json = call.argument<String>("json") ?: "[]"

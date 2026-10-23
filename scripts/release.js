@@ -44,6 +44,15 @@ function readVersion() {
   const pubspec = fs.readFileSync(path.join(ROOT, 'pubspec.yaml'), 'utf8');
   const m = pubspec.match(/^version:\s*([0-9.]+)\+(\d+)/m);
   if (!m) throw new Error('pubspec.yaml 中找不到 version: x.y.z+code');
+  const code = Number(m[2]);
+  // 版本约定（v8.0.0.1023 起）：code 形如 YYMMDDNN（NN=当日迭代，MMDD=月日），
+  // 显示版本 = v{主}.{次}.{NN}.{MMDD}；旧式小 code 沿用 pubspec 三段名。
+  if (code >= 10000000) {
+    const parts = m[1].split('.');
+    const iter = code % 100;
+    const mmdd = String(Math.floor(code / 100) % 10000).padStart(4, '0');
+    return { name: parts[0] + '.' + parts[1] + '.' + iter + '.' + mmdd, code: m[2] };
+  }
   return { name: m[1], code: m[2] };
 }
 

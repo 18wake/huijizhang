@@ -626,7 +626,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
           builder: (dialogContext, setDialogState) => AlertDialog(
             title: Text('更换「${def.name}」图标'),
             content: SizedBox(
-              width: 320,
+              width: 288,
               height: 232,
               child: SingleChildScrollView(
                 child: Wrap(
@@ -635,7 +635,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                   children: <Widget>[
                     // AI 生成图标：显眼整行入口（生成即选中）。
                     SizedBox(
-                      width: 320,
+                      width: 288,
                       height: 36,
                       child: AiIconGenerateButton(
                         onPicked: (name) => setDialogState(() => temp = name),
@@ -730,7 +730,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
         builder: (dialogContext, setDialogState) => AlertDialog(
           title: const Text('添加自定义分类'),
           content: SizedBox(
-            width: 320,
+            width: 288,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -760,7 +760,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                       children: <Widget>[
                         // AI 生成图标：显眼整行入口（生成即选中）。
                         SizedBox(
-                          width: 320,
+                          width: 288,
                           height: 36,
                           child: AiIconGenerateButton(
                             hint: '描述你想要的图标，如：打车、健身、宠物',

@@ -42,6 +42,7 @@ Future<void> main() async {
 
   // 用户自定义分类（本机 SharedPreferences）
   final customCategories = await CustomCategories.load();
+  unawaited(customCategories.syncMirror()); // 悬浮窗分类网格镜像
 
   // 「一言」短语：先读缓存/内置句立即展示，后台拉取新句（唯一的一处网络请求，失败不影响使用）
   final hitokoto = await HitokotoService.load();

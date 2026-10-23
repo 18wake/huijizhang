@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -105,12 +107,36 @@ class AiIconRegistry {
     } catch (_) {}
   }
 
+  /// 「生成中」占位图标名前缀：先给用户一个星形占位，后台生成完成后换真图。
+  static const String pendingPrefix = 'ai-pending:';
+
+  /// 图标内容变更通知（占位被真实 SVG 替换时 +1，UI 监听后原地重绘）。
+  static final ValueNotifier<int> revision = ValueNotifier<int>(0);
+
+  /// 新建一个「生成中」占位图标名，立即可用（先显示星形占位）。
+  static String newPendingName() =>
+      '$pendingPrefix${DateTime.now().microsecondsSinceEpoch}';
+
+  /// 后台生成完成后用真实 SVG 替换占位名，UI 自动换成成品。
+  static Future<void> resolvePending(String pendingName, String svg) async {
+    _icons[pendingName] = svg;
+    if (_icons.length > _maxIcons) {
+      final excess = _icons.length - _maxIcons;
+      for (final key in _icons.keys.take(excess).toList()) {
+        _icons.remove(key);
+      }
+    }
+    await _persist();
+    revision.value++;
+  }
+
   static String? svgOf(String name) => _icons[name];
 
   /// 已生成的 AI 图标名列表（供图标选择器展示复用）。
   static List<String> get names => _icons.keys.toList();
 
-  static bool has(String name) => _icons.containsKey(name);
+  static bool has(String name) =>
+      _icons.containsKey(name) || name.startsWith(pendingPrefix);
 
   /// 注册一段 SVG，返回图标名（`ai:<id>`）。
   static Future<String> add(String svg) async {
