@@ -199,10 +199,10 @@ class AiService {
           ? c.baseUrl.substring(0, c.baseUrl.length - 1)
           : c.baseUrl;
       final req = await client
-          .postUrl(Uri.parse(base + '/chat/completions'))
+          .postUrl(Uri.parse('$base/chat/completions'))
           .timeout(const Duration(seconds: 15));
       req.headers.set('Content-Type', 'application/json');
-      req.headers.set('Authorization', 'Bearer ' + c.token);
+      req.headers.set('Authorization', 'Bearer ${c.token}');
       req.write(jsonEncode(<String, Object?>{
         'model': c.model,
         'messages': <Map<String, String>>[
@@ -227,14 +227,14 @@ class AiService {
         final json = jsonDecode(body) as Map<String, dynamic>;
         final err = json['error'];
         if (err is Map && err['message'] != null) {
-          hint = '：' + err['message'].toString();
+          hint = '：${err['message']}';
         }
       } catch (_) {}
-      return '连接失败：HTTP ${resp.statusCode}${hint}';
+      return '连接失败：HTTP ${resp.statusCode}$hint';
     } on TimeoutException {
       return '连接超时：请检查网络或接口地址';
     } catch (e) {
-      return '连接失败：${e}';
+      return '连接失败：$e';
     } finally {
       client?.close(force: true);
     }
