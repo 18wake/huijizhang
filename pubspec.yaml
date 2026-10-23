@@ -1,7 +1,7 @@
 name: huijizhang
 description: "汇记账——本地优先的个人记账 App。数据仅存本机，暂不提供账号云同步。"
 publish_to: "none"
-version: 7.0.1030+701030
+version: 7.0.1031+701031
 
 environment:
   sdk: ">=3.0.0 <4.0.0"

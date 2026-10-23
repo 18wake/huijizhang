@@ -203,13 +203,13 @@ class AiService {
           .timeout(const Duration(seconds: 15));
       req.headers.set('Content-Type', 'application/json');
       req.headers.set('Authorization', 'Bearer ${c.token}');
-      req.write(jsonEncode(<String, Object?>{
+      req.add(utf8.encode(jsonEncode(<String, Object?>{
         'model': c.model,
         'messages': <Map<String, String>>[
           <String, String>{'role': 'user', 'content': '请只回复两个字母：OK'},
         ],
         'max_tokens': 5,
-      }));
+      })));
       final resp = await req.close().timeout(const Duration(seconds: 15));
       final body = await resp.transform(utf8.decoder).join();
       if (resp.statusCode == 200) {
@@ -259,13 +259,13 @@ class AiService {
           await client.postUrl(Uri.parse('$base/chat/completions')).timeout(timeout);
       req.headers.set('Content-Type', 'application/json');
       req.headers.set('Authorization', 'Bearer ${c.token}');
-      req.write(jsonEncode(<String, Object?>{
+      req.add(utf8.encode(jsonEncode(<String, Object?>{
         'model': c.model,
         'messages': <Map<String, String>>[
           <String, String>{'role': 'user', 'content': prompt},
         ],
         'temperature': 0.2,
-      }));
+      })));
       final resp = await req.close().timeout(timeout);
       final body = await resp.transform(utf8.decoder).join();
       if (resp.statusCode != 200) return null;
