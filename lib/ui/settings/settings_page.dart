@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:excel/excel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
 import 'package:flutter/services.dart';
@@ -178,16 +179,10 @@ class _SettingsPageState extends State<SettingsPage> {
                   onTap: () => _exportCsv(context),
                 ),
                 ListTile(
-                  leading: _settingIcon(context, Icons.restore_outlined),
-                  title: const Text('导入备份'),
-                  subtitle: const Text('从 /huiji 文件夹选备份文件恢复账单'),
-                  onTap: () => _importHuijiBackup(context),
-                ),
-                ListTile(
                   leading: _settingIcon(context, Icons.file_open_outlined),
-                  title: const Text('导入 CSV（其他记账 App）'),
-                  subtitle: const Text('支持随手记 / 钱迹等导出的 CSV，导入前可预览确认'),
-                  onTap: () => _importCsv(context),
+                  title: const Text('导入数据'),
+                  subtitle: const Text('把备份或随手记 / 钱迹 CSV 放进 /huiji 文件夹，自动识别类型'),
+                  onTap: () => _importData(context),
                 ),
                 ListTile(
                   leading: _settingIcon(context, Icons.delete_outline,
@@ -204,13 +199,15 @@ class _SettingsPageState extends State<SettingsPage> {
           MiuixCard(
             child: Column(
               children: <Widget>[
-                MiuixSwitchPreference(
-                  startAction: _settingIcon(context, Icons.auto_awesome_outlined),
-                  title: 'AI 增强',
-                  summary: '用你接入的大模型分析支付通知（更准的金额/分类），'
-                      '并按描述生成图标；通知文本会发送给该模型',
-                  value: _aiConfig.enabled,
-                  onChanged: (value) => _toggleAi(context, value),
+                GestureDetector(
+                  onLongPress: () => _showAiScenes(context),
+                  child: MiuixSwitchPreference(
+                    startAction: _settingIcon(context, Icons.auto_awesome_outlined),
+                    title: 'AI 增强',
+                    summary: '用你接入的大模型精析通知、生成图标（长按查看 AI 生效场景）',
+                    value: _aiConfig.enabled,
+                    onChanged: (value) => _toggleAi(context, value),
+                  ),
                 ),
                 ListTile(
                   leading: _settingIcon(context, Icons.smart_toy_outlined),
@@ -247,6 +244,29 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  /// 长按「AI 增强」查看 AI 生效场景说明。
+  void _showAiScenes(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('AI 生效场景'),
+        content: const Text(
+          '①自动记账精析：支付通知到达时用你接入的大模型修正金额 / 分类 / 钱包，'
+          '改了结果的账单备注会标「· AI 精析」\n\n'
+          '②AI 生成图标：记一笔长按分类换图标、添加自定义分类、资产图标'
+          '三处选择器里的「AI 生成图标」按钮，输入描述即时生成\n\n'
+          '③通知文本只会发送给你配置的模型，凭据仅存本机',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _loadAiConfig() async {
     final config = await AiService.config();
     if (!mounted) return;
@@ -256,18 +276,19 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   String get _aiConfigSummary {
-    if (!_aiConfig.usable) return '未配置 · 填写提供商名称与 Token 后可用';
+    if (!_aiConfig.configured) return '未配置 · 填写提供商名称与 Token 后可用';
     final provider =
         _aiConfig.provider.isEmpty ? '自定义' : _aiConfig.provider;
-    return '已配置 · $provider（${_aiConfig.model}）';
+    final status = _aiConfig.enabled ? '已开启' : '已配置 · 未开启';
+    return '$status · $provider（${_aiConfig.model}）';
   }
 
-  /// 开关 AI 增强；未配置时先引导填写。
+  /// 开关 AI 增强；未配置时先引导填写（配置齐全后保存会自动开启）。
   Future<void> _toggleAi(BuildContext context, bool value) async {
-    if (value && !_aiConfig.usable) {
+    if (value && !_aiConfig.configured) {
       AppToast.show(context, '请先完善 AI 服务配置');
       await _showAiConfig(context);
-      if (!mounted || !_aiConfig.usable) return;
+      if (!mounted || !_aiConfig.configured) return;
     }
     final config = _aiConfig.copyWith(enabled: value);
     await AiService.save(config);
@@ -278,11 +299,21 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   /// AI 服务配置：提供商名称 + Token + 接口地址 + 模型名（OpenAI 兼容接口）。
+  ///
+  /// 保存语义：三要素齐全 → 保存并自动开启「AI 增强」；
+  /// 缺项 → 照存已填内容并明确提示缺哪项（不再误报「配置未填完整」）。
   Future<void> _showAiConfig(BuildContext context) async {
     final provider = TextEditingController(text: _aiConfig.provider);
     final token = TextEditingController(text: _aiConfig.token);
     final baseUrl = TextEditingController(text: _aiConfig.baseUrl);
     final model = TextEditingController(text: _aiConfig.model);
+    AiConfig buildConfig() => AiConfig(
+          enabled: _aiConfig.enabled,
+          provider: provider.text.trim(),
+          token: token.text.trim(),
+          baseUrl: baseUrl.text.trim(),
+          model: model.text.trim(),
+        );
     final saved = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -336,6 +367,17 @@ class _SettingsPageState extends State<SettingsPage> {
             onPressed: () => Navigator.of(dialogContext).pop(false),
             child: const Text('取消'),
           ),
+          TextButton(
+            onPressed: () async {
+              // 用输入框当前内容即测即验，不改动已保存配置。
+              AppToast.show(context, '正在测试连接…');
+              final msg = await AiService.testConnection(buildConfig());
+              if (context.mounted) {
+                AppToast.show(context, msg);
+              }
+            },
+            child: const Text('测试连接'),
+          ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text('保存'),
@@ -344,24 +386,30 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     );
     if (saved != true) return;
-    final config = _aiConfig.copyWith(
-      provider: provider.text.trim(),
-      token: token.text.trim(),
-      baseUrl: baseUrl.text.trim(),
-      model: model.text.trim(),
-    );
-    await AiService.save(config);
+    final config = buildConfig();
+    final missing = <String>[
+      if (config.baseUrl.isEmpty) '接口地址',
+      if (config.token.isEmpty) 'Token',
+      if (config.model.isEmpty) '模型名',
+    ];
+    // 缺项：照存已填内容，明确指出缺哪项，不开开关。
+    // 齐全：保存并自动开启「AI 增强」——填配置就是要用，不必再开一次开关。
+    final toSave = missing.isEmpty ? config.copyWith(enabled: true) : config;
+    await AiService.save(toSave);
     if (!context.mounted) return;
     setState(() {
-      _aiConfig = config;
+      _aiConfig = toSave;
     });
     AppToast.show(
       context,
-      config.usable ? 'AI 配置已保存' : '配置未填完整，AI 功能暂不可用',
+      missing.isEmpty
+          ? 'AI 配置已保存并开启 ✓（可点「测试连接」验证）'
+          : '已保存，但还缺少：${missing.join('、')}',
     );
   }
 
   /// 设置项统一 Material 图标：线性（outlined）风格、同尺寸、同色，保证每个项目图标一致。
+
   Widget _settingIcon(BuildContext context, IconData icon, {Color? color}) =>
       Icon(
         icon,
@@ -637,9 +685,11 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  /// 从 /huiji 选备份文件恢复账单（与「导入 CSV」不同：恢复的是本应用的备份格式）。
-  Future<void> _importHuijiBackup(BuildContext context) async {
+  /// 导入数据：只认 /huiji 文件夹里的文件，按表头自动识别类型——
+  /// 含「账本」列 = 本应用备份（直接恢复），否则按第三方 CSV（预览确认后导入）。
+  Future<void> _importData(BuildContext context) async {
     final repo = context.read<TransactionRepository>();
+    final books = context.read<BooksController>();
     final home = context.read<HomeController>();
     final toastOverlay = Overlay.of(context, rootOverlay: true);
     if (!await StoragePermission.isGranted()) {
@@ -650,13 +700,30 @@ class _SettingsPageState extends State<SettingsPage> {
     final files = await BackupService.listHuijiBackups();
     if (!context.mounted) return;
     if (files.isEmpty) {
-      AppToast.showIn(toastOverlay, '/huiji 文件夹里还没有备份文件');
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('把数据文件放进 /huiji 文件夹'),
+          content: const Text(
+            '请先把备份或账单文件放进：\n\n'
+            '内部存储 / huiji\n\n'
+            '支持 .csv / .txt / .xlsx（记账 App 导出的表格、本应用备份都行）。'
+            '放好后重新点「导入数据」即可自动识别。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('知道了'),
+            ),
+          ],
+        ),
+      );
       return;
     }
     final picked = await showDialog<int>(
       context: context,
       builder: (dialogContext) => SimpleDialog(
-        title: const Text('选择备份文件'),
+        title: const Text('选择要导入的文件（内部存储 /huiji）'),
         children: [
           for (var i = 0; i < files.length; i++)
             SimpleDialogOption(
@@ -670,8 +737,11 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     );
     if (picked == null) return;
-    try {
-      final text = await files[picked].readAsString();
+    final file = files[picked];
+    final fileName = file.path.split(Platform.pathSeparator).last;
+
+    // 恢复本应用备份。
+    Future<void> restoreBackup(String text) async {
       final rows = BackupService.parseBackupCsv(text);
       if (rows.isEmpty) {
         AppToast.showIn(toastOverlay, '备份文件里没有可恢复的账单');
@@ -698,78 +768,133 @@ class _SettingsPageState extends State<SettingsPage> {
       if (confirmed != true) return;
       await repo.insertMany(rows);
       await home.refresh();
+      AutoRecordService.logEvent('备份恢复 ${rows.length} 条（$fileName）');
       AppToast.showIn(toastOverlay, '已恢复 ${rows.length} 条账单');
+    }
+
+    // 导入第三方 CSV（预览确认）。
+    Future<void> importCsvText(String text) async {
+      final CsvImportResult result;
+      try {
+        result = CsvImportService.parse(text);
+      } on FormatException catch (e) {
+        AppToast.showIn(toastOverlay, '无法导入：${e.message}');
+        return;
+      }
+      if (result.isEmpty) {
+        AppToast.showIn(
+          toastOverlay,
+          '没有可导入的记录（跳过 ${result.skipped.length} 行）',
+        );
+        return;
+      }
+      if (!context.mounted) {
+        return;
+      }
+      final confirmed = await _confirmImport(context, fileName, result);
+      if (confirmed != true) {
+        return;
+      }
+      final bookId = books.currentBookId ?? home.bookId ?? 1;
+      final txs = result.entries
+          .map((CsvImportEntry e) => Transaction(
+                amount: e.amount,
+                type: e.type,
+                categoryIcon: e.categoryKey,
+                categoryName: e.categoryName,
+                note: e.note.isEmpty ? null : e.note,
+                billTime: e.billTime,
+                accountBookId: bookId,
+              ))
+          .toList();
+      await repo.insertMany(txs);
+      await home.refresh();
+      AutoRecordService.logEvent('CSV 导入 ${txs.length} 条（$fileName）');
+      AppToast.showIn(toastOverlay, '已导入 ${txs.length} 条账单');
+    }
+
+    try {
+      final bytes = await file.readAsBytes();
+      String text;
+      if (fileName.toLowerCase().endsWith('.xlsx')) {
+        final tsv = _xlsxToTsv(bytes);
+        if (tsv == null) {
+          AppToast.showIn(toastOverlay, '无法读取该 Excel 文件');
+          return;
+        }
+        text = tsv;
+      } else {
+        try {
+          text = utf8.decode(bytes);
+        } catch (_) {
+          final decoded = await AutoRecordService.decodeGbk(bytes);
+          if (decoded == null) {
+            AppToast.showIn(toastOverlay, '文件编码无法识别');
+            return;
+          }
+          text = decoded;
+        }
+      }
+      // 表头含「账本」列 = 本应用备份，否则按第三方 CSV。
+      if (text.split('\n').first.contains('账本')) {
+        await restoreBackup(text);
+      } else {
+        await importCsvText(text);
+      }
     } catch (e) {
-      AppToast.showIn(toastOverlay, '恢复失败：$e');
+      AppToast.showIn(toastOverlay, '导入失败：$e');
     }
   }
 
-  /// 导入其他记账 App 导出的 CSV：选文件 → 解码 → 解析 → 预览确认 → 批量入库。
-  Future<void> _importCsv(BuildContext context) async {
-    final repo = context.read<TransactionRepository>();
-    final books = context.read<BooksController>();
-    final home = context.read<HomeController>();
-    final toastOverlay = Overlay.of(context, rootOverlay: true);
-
-    final picked = await AutoRecordService.pickCsvFile();
-    if (picked == null) {
-      return; // 用户取消
-    }
-    final bytes = picked['bytes'];
-    final fileName = (picked['name'] as String?) ?? 'import.csv';
-    if (bytes == null) {
-      AppToast.showIn(toastOverlay, '读取文件失败');
-      return;
-    }
-    // 编码：UTF-8 优先（含 BOM），失败再走 GBK / GB18030。
-    String text;
+  /// xlsx → 制表符文本（复用 CSV 解析逻辑，支持记账 App 导出的 Excel）。
+  String? _xlsxToTsv(List<int> bytes) {
     try {
-      text = utf8.decode(bytes as List<int>);
-    } catch (_) {
-      final decoded = await AutoRecordService.decodeGbk(bytes as Uint8List);
-      if (decoded == null) {
-        AppToast.showIn(toastOverlay, '文件编码无法识别');
-        return;
+      final excel = Excel.decodeBytes(bytes);
+      for (final name in excel.tables.keys) {
+        final rows = excel.tables[name]?.rows ?? const <dynamic>[];
+        final buffer = StringBuffer();
+        var any = false;
+        for (final row in rows) {
+          final cells =
+              (row as List<dynamic>).map(_cellText).toList();
+          if (cells.every((c) => c.isEmpty)) continue;
+          buffer.writeln(cells.join('\t'));
+          any = true;
+        }
+        if (any) return buffer.toString();
       }
-      text = decoded;
+      return null;
+    } catch (_) {
+      return null;
     }
-    final CsvImportResult result;
-    try {
-      result = CsvImportService.parse(text);
-    } on FormatException catch (e) {
-      AppToast.showIn(toastOverlay, '无法导入：${e.message}');
-      return;
+  }
+
+  /// excel 单元格 → 干净文本。
+  String _cellText(dynamic cell) {
+    final dynamic v = cell?.value;
+    String text;
+    if (v == null) {
+      text = '';
+    } else if (v is TextCellValue) {
+      text = v.value.toString();
+    } else if (v is IntCellValue) {
+      text = v.value.toString();
+    } else if (v is DoubleCellValue) {
+      text = v.value.toString();
+    } else if (v is BoolCellValue) {
+      text = v.value ? '是' : '否';
+    } else if (v is DateTimeCellValue) {
+      text = '${v.year}-${v.month}-${v.day} ${v.hour}:${v.minute.toString().padLeft(2, '0')}:${v.second.toString().padLeft(2, '0')}';
+    } else if (v is DateCellValue) {
+      text = '${v.year}-${v.month}-${v.day}';
+    } else if (v is TimeCellValue) {
+      text = '${v.hour}:${v.minute.toString().padLeft(2, '0')}';
+    } else if (v is FormulaCellValue) {
+      text = v.formula;
+    } else {
+      text = v.toString();
     }
-    if (result.isEmpty) {
-      AppToast.showIn(
-        toastOverlay,
-        '没有可导入的记录（跳过 ${result.skipped.length} 行）',
-      );
-      return;
-    }
-    if (!context.mounted) {
-      return;
-    }
-    final confirmed = await _confirmImport(context, fileName, result);
-    if (confirmed != true) {
-      return;
-    }
-    final bookId = books.currentBookId ?? home.bookId ?? 1;
-    final txs = result.entries
-        .map((CsvImportEntry e) => Transaction(
-              amount: e.amount,
-              type: e.type,
-              categoryIcon: e.categoryKey,
-              categoryName: e.categoryName,
-              note: e.note.isEmpty ? null : e.note,
-              billTime: e.billTime,
-              accountBookId: bookId,
-            ))
-        .toList();
-    await repo.insertMany(txs);
-    await home.refresh();
-    AutoRecordService.logEvent('CSV 导入 ${txs.length} 条（$fileName）');
-    AppToast.showIn(toastOverlay, '已导入 ${txs.length} 条账单');
+    return text.replaceAll('\t', ' ').replaceAll('\n', ' ').trim();
   }
 
   /// 导入预览确认：条数、收支分布、未识别分类与跳过行提示、前 5 条样本。

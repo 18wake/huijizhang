@@ -41,6 +41,17 @@ class BackupService {
   /// 备份目录：内部存储 /huiji（需要「所有文件访问」权限）。
   static Directory get backupDir => Directory('/storage/emulated/0/huiji');
 
+  /// 确保备份目录存在（导入/导出前调用，用户可直接把文件放进来）。
+  static Future<Directory> ensureHuijiDir() async {
+    final dir = backupDir;
+    if (!await dir.exists()) {
+      try {
+        await dir.create(recursive: true);
+      } catch (_) {}
+    }
+    return dir;
+  }
+
   /// 导出备份到 /huiji/汇记账备份_YYYY-MM-dd_HH_mm.csv（含钱包列）。
   static Future<File> exportToHuiji(List<Transaction> rows) async {
     final dir = backupDir;
@@ -78,9 +89,13 @@ class BackupService {
   static Future<List<File>> listHuijiBackups() async {
     final dir = backupDir;
     if (!await dir.exists()) return const <File>[];
+    // 识别 CSV / 文本 / Excel 三类备份文件，用户放进来就能被发现
+    const exts = <String>['.csv', '.txt', '.xlsx'];
     final files = await dir
         .list()
-        .where((e) => e is File && e.path.toLowerCase().endsWith('.csv'))
+        .where((e) =>
+            e is File &&
+            exts.any((x) => e.path.toLowerCase().endsWith(x)))
         .cast<File>()
         .toList();
     files.sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));

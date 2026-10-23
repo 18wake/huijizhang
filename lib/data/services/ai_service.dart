@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -26,9 +28,13 @@ class AiConfig {
   final String token;
   final String model;
 
-  /// 配置完整且开关打开才可用。
-  bool get usable =>
-      enabled && baseUrl.isNotEmpty && token.isNotEmpty && model.isNotEmpty;
+  /// 三要素（接口地址 / Token / 模型名）都填了即算「已配置」，
+  /// 与「AI 增强」开关无关——避免「填完保存却提示未完整」的误导。
+  bool get configured =>
+      baseUrl.isNotEmpty && token.isNotEmpty && model.isNotEmpty;
+
+  /// 配置完整且开关打开才实际可用。
+  bool get usable => enabled && configured;
 
   /// 常见提供商预设：填名称自动补接口地址与推荐模型。
   static const Map<String, Map<String, String>> presets =
@@ -101,12 +107,36 @@ class AiIconRegistry {
     } catch (_) {}
   }
 
+  /// 「生成中」占位图标名前缀：先给用户一个星形占位，后台生成完成后换真图。
+  static const String pendingPrefix = 'ai-pending:';
+
+  /// 图标内容变更通知（占位被真实 SVG 替换时 +1，UI 监听后原地重绘）。
+  static final ValueNotifier<int> revision = ValueNotifier<int>(0);
+
+  /// 新建一个「生成中」占位图标名，立即可用（先显示星形占位）。
+  static String newPendingName() =>
+      '$pendingPrefix${DateTime.now().microsecondsSinceEpoch}';
+
+  /// 后台生成完成后用真实 SVG 替换占位名，UI 自动换成成品。
+  static Future<void> resolvePending(String pendingName, String svg) async {
+    _icons[pendingName] = svg;
+    if (_icons.length > _maxIcons) {
+      final excess = _icons.length - _maxIcons;
+      for (final key in _icons.keys.take(excess).toList()) {
+        _icons.remove(key);
+      }
+    }
+    await _persist();
+    revision.value++;
+  }
+
   static String? svgOf(String name) => _icons[name];
 
   /// 已生成的 AI 图标名列表（供图标选择器展示复用）。
   static List<String> get names => _icons.keys.toList();
 
-  static bool has(String name) => _icons.containsKey(name);
+  static bool has(String name) =>
+      _icons.containsKey(name) || name.startsWith(pendingPrefix);
 
   /// 注册一段 SVG，返回图标名（`ai:<id>`）。
   static Future<String> add(String svg) async {
@@ -176,10 +206,73 @@ class AiService {
 
   static Future<bool> get enabled async => (await config()).enabled;
 
+  /// 测试连通：用给定配置（不传则用已保存配置）发一条最小消息，
+  /// 返回中文结果说明（成功 / 失败原因），不改动任何已保存配置。
+  static Future<String> testConnection([AiConfig? override]) async {
+    final c = override ?? await config();
+    final missing = <String>[
+      if (c.baseUrl.isEmpty) '接口地址',
+      if (c.token.isEmpty) 'Token',
+      if (c.model.isEmpty) '模型名',
+    ];
+    if (missing.isNotEmpty) {
+      return '配置未填完整：缺少 ${missing.join('、')}';
+    }
+    HttpClient? client;
+    try {
+      client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+      final base = c.baseUrl.endsWith('/')
+          ? c.baseUrl.substring(0, c.baseUrl.length - 1)
+          : c.baseUrl;
+      final req = await client
+          .postUrl(Uri.parse('$base/chat/completions'))
+          .timeout(const Duration(seconds: 15));
+      req.headers.set('Content-Type', 'application/json');
+      req.headers.set('Authorization', 'Bearer ${c.token}');
+      req.add(utf8.encode(jsonEncode(<String, Object?>{
+        'model': c.model,
+        'messages': <Map<String, String>>[
+          <String, String>{'role': 'user', 'content': '请只回复两个字母：OK'},
+        ],
+        'max_tokens': 5,
+      })));
+      final resp = await req.close().timeout(const Duration(seconds: 15));
+      final body = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode == 200) {
+        return '连接成功，模型 ${c.model} 响应正常';
+      }
+      if (resp.statusCode == 401 || resp.statusCode == 403) {
+        return '连接失败：Token 无效或没有权限（HTTP ${resp.statusCode}）';
+      }
+      if (resp.statusCode == 404) {
+        return '连接失败：接口地址或模型名不对（HTTP 404）';
+      }
+      // 尽量带上服务端错误信息
+      String hint = '';
+      try {
+        final json = jsonDecode(body) as Map<String, dynamic>;
+        final err = json['error'];
+        if (err is Map && err['message'] != null) {
+          hint = '：${err['message']}';
+        }
+      } catch (_) {}
+      return '连接失败：HTTP ${resp.statusCode}$hint';
+    } on TimeoutException {
+      return '连接超时：接口 15 秒内没响应（网络慢或服务未启动）';
+    } catch (e) {
+      // 带上原始异常便于定位（如 SocketException/HandshakeException），
+      // 并给最常见的三类原因提示：未联网 / 地址写错 / 系统省电限制。
+      return '连接失败：$e（请检查：①手机已联网 ②接口地址以 http(s):// 开头且无多余空格 ③系统省电设置未限制本应用联网）';
+    } finally {
+      client?.close(force: true);
+    }
+  }
+
   /// 通用对话调用（模板提示词入口）：返回首个回复文本，失败返回 null。
   static Future<String?> chat(
     String prompt, {
     Duration timeout = const Duration(seconds: 15),
+    int? maxTokens,
   }) async {
     final c = await config();
     if (!c.usable) return null;
@@ -193,13 +286,15 @@ class AiService {
           await client.postUrl(Uri.parse('$base/chat/completions')).timeout(timeout);
       req.headers.set('Content-Type', 'application/json');
       req.headers.set('Authorization', 'Bearer ${c.token}');
-      req.write(jsonEncode(<String, Object?>{
+      final payload = <String, Object?>{
         'model': c.model,
         'messages': <Map<String, String>>[
           <String, String>{'role': 'user', 'content': prompt},
         ],
         'temperature': 0.2,
-      }));
+      };
+      if (maxTokens != null) payload['max_tokens'] = maxTokens;
+      req.add(utf8.encode(jsonEncode(payload)));
       final resp = await req.close().timeout(timeout);
       final body = await resp.transform(utf8.decoder).join();
       if (resp.statusCode != 200) return null;
@@ -274,16 +369,31 @@ class AiService {
     if (!(await enabled)) return null;
     final reply = await chat(
       AiPrompts.icon(description: description),
-      timeout: const Duration(seconds: 25),
+      timeout: const Duration(seconds: 45),
+      maxTokens: 2048,
     );
     if (reply == null) return null;
-    var svg = AiPrompts.stripFences(reply);
-    final start = svg.indexOf('<svg');
+    var svg = AiPrompts.stripFences(reply).trim();
+    // 个别模型把 SVG 裹在 JSON 里返回：{"svg": "<svg ..."}
+    if (svg.startsWith('{')) {
+      try {
+        final map = jsonDecode(svg) as Map<String, dynamic>;
+        for (final v in map.values) {
+          if (v is String && v.toLowerCase().contains('<svg')) {
+            svg = v.trim();
+            break;
+          }
+        }
+      } catch (_) {}
+    }
+    final lower = svg.toLowerCase();
+    final start = lower.indexOf('<svg');
     if (start < 0) return null;
     if (start > 0) svg = svg.substring(start);
-    final end = svg.indexOf('</svg>');
-    if (end < 0) return null;
-    return svg.substring(0, end + 6);
+    final end = svg.toLowerCase().indexOf('</svg>');
+    if (end >= 0) return svg.substring(0, end + 6);
+    // 结果被截断（缺闭合标签）：补上闭合尽量救活，而不是整段丢弃
+    return '$svg</svg>';
   }
 
   /// AI 可输出的分类 key 白名单（与悬浮窗 / 分类体系一致）。

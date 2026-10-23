@@ -264,6 +264,10 @@ flutter test        # 63 个测试：13 逻辑 + 16 数据库集成（真实 SQL
 3. `scripts/release.js` 提交并推送源码到 GitHub、创建 `v<版本>` **Release** 并上传全部安装包
    （Release 说明自动取自 CHANGELOG 对应版本段落）。
 
+
+**版本号约定**：显示版本为 `v{主}.{次}.{当日迭代}.{MMDD}`（如 `v8.0.0.1023`），末位是当日日期（月日）；
+同一天多次迭代时，日期前的迭代号自动 +1（`v8.0.1.1023`），跨日归零。`build_release.bat` 构建前会调用
+`scripts/version_bump.js` 自动递增并同步 `pubspec.yaml`（三段版本 + versionCode=YYMMDDNN）与设置页显示版本。
 只换桌面包不发版：`node scripts/release.js --desktop-only`。凭据复用 Windows 凭据管理器中
 github.com 的令牌（`git credential fill`），脚本不保存任何令牌。
 

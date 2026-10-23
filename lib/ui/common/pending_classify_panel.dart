@@ -115,7 +115,7 @@ class _PendingClassifyDialogState extends State<_PendingClassifyDialog> {
     return AlertDialog(
       title: const Text('补充支付记录分类'),
       content: SizedBox(
-        width: 340,
+        width: 300,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,

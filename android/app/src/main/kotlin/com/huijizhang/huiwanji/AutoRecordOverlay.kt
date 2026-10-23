@@ -1,6 +1,8 @@
 package com.huijizhang.huiwanji
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -12,8 +14,11 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -270,7 +275,8 @@ object AutoRecordOverlay {
             android.graphics.PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.CENTER
-            horizontalMargin = 0.05f
+            // 显式定宽到屏宽 82%：horizontalMargin 在系统级悬浮窗上不生效（实测仍全宽）
+            width = (request.appContext.resources.displayMetrics.widthPixels * 0.82f).toInt()
         }
         wm.addView(root, params)
         request.view = root
@@ -316,6 +322,23 @@ object AutoRecordOverlay {
         }
         request.timeout = task
         mainHandler.postDelayed(task, TIMEOUT_MS)
+    }
+
+    /** 输入行需要软键盘时临时拿走焦点（悬浮窗默认 FLAG_NOT_FOCUSABLE，不改无法打字）。 */
+    private fun setImeFocusable(root: View, want: Boolean) {
+        try {
+            val wm = root.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val p = root.layoutParams as? WindowManager.LayoutParams ?: return
+            if (want) {
+                p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+                p.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+            } else {
+                p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                p.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+            }
+            wm.updateViewLayout(root, p)
+        } catch (_: Throwable) {
+        }
     }
 
     /** 决策落定：关弹窗 → 回调 → 展示队列中的下一条。 */
@@ -496,6 +519,8 @@ object AutoRecordOverlay {
         }
         val walletInner = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         walletScroll.addView(walletInner)
+        // 命名输入行回调（实现在下方，通过变量前向引用）
+        var openWalletInput: ((String?, String?) -> Unit)? = null
         fun addWalletChip(name: String) {
             val tv = TextView(context).apply {
                 text = name
@@ -503,6 +528,10 @@ object AutoRecordOverlay {
                 gravity = Gravity.CENTER
                 setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
                 setOnClickListener { pickWallet(name) }
+                setOnLongClickListener {
+                    openWalletInput?.invoke(name, name)
+                    true
+                }
             }
             walletChips[name] = tv
             val lp = LinearLayout.LayoutParams(
@@ -525,15 +554,8 @@ object AutoRecordOverlay {
                 setColor(Color.parseColor("#F2F4F8"))
             }
             setOnClickListener {
-                // 快速新建自定义钱包（可在「资产」页重命名）
-                var n = walletChips.size + 1
-                var name = "自定义钱包 " + n
-                while (walletChips.containsKey(name)) {
-                    n++
-                    name = "自定义钱包 " + n
-                }
-                addWalletChip(name)
-                pickWallet(name)
+                // 展开命名输入行：自己起名（如「现金」「银行卡」）再确认
+                openWalletInput?.invoke(null, null)
             }
         }
         walletInner.addView(newWalletChip)
@@ -543,8 +565,136 @@ object AutoRecordOverlay {
         )
         root.addView(walletRow)
 
+        // ==== 钱包命名输入行：点「＋新建」展开自己起名；长按已有钱包可改名 ====
+        val walletInput = EditText(context).apply {
+            hint = "输入钱包名称，如：现金"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(Color.parseColor("#1A2233"))
+            setHintTextColor(Color.parseColor("#B7BECB"))
+            maxLines = 1
+            filters = arrayOf(android.text.InputFilter.LengthFilter(12))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(9f).toFloat()
+                setColor(Color.parseColor("#F7F9FC"))
+                setStroke(dp(1f), Color.parseColor("#2E7D6B"))
+            }
+            setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+        }
+        val walletInputRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8f), 0, 0)
+            visibility = View.GONE
+        }
+        walletInputRow.addView(
+            walletInput,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        fun walletBtn(label: String, bg: String, fg: String, onClick: () -> Unit): TextView =
+            TextView(context).apply {
+                text = label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                gravity = Gravity.CENTER
+                setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
+                setTextColor(Color.parseColor(fg))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(9f).toFloat()
+                    setColor(Color.parseColor(bg))
+                }
+                setOnClickListener { onClick() }
+            }
+        var walletRenameTarget: String? = null
+        fun closeWalletInput() {
+            walletInputRow.visibility = View.GONE
+            walletRenameTarget = null
+            setImeFocusable(root, false)
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(walletInput.windowToken, 0)
+            currentRequest?.let { armTimeout(it) }
+        }
+        fun uniqueWalletName(): String {
+            var n = walletChips.size + 1
+            var name = "自定义钱包 " + n
+            while (walletChips.containsKey(name)) {
+                n++
+                name = "自定义钱包 " + n
+            }
+            return name
+        }
+        fun confirmWalletInput() {
+            val raw = walletInput.text.toString().trim()
+            val target = walletRenameTarget
+            if (target != null) {
+                // 改名：移除旧 chip 按新名重建（历史账单的钱包标记可在「资产」页统一改名）
+                walletChips.remove(target)?.let { walletInner.removeView(it) }
+            }
+            val name = if (raw.isNotEmpty()) raw else uniqueWalletName()
+            if (!walletChips.containsKey(name)) addWalletChip(name)
+            pickWallet(name)
+            closeWalletInput()
+        }
+        val okLp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        )
+        okLp.marginStart = dp(8f)
+        walletInputRow.addView(
+            walletBtn("确定", "#2E7D6B", "#FFFFFF") { confirmWalletInput() },
+            okLp,
+        )
+        val cancelLp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        )
+        cancelLp.marginStart = dp(6f)
+        walletInputRow.addView(
+            walletBtn("取消", "#F2F4F8", "#8A93A6") { closeWalletInput() },
+            cancelLp,
+        )
+        openWalletInput = { prefill, target ->
+            walletRenameTarget = target
+            walletInput.setText(prefill ?: "")
+            walletInputRow.visibility = View.VISIBLE
+            // 输入期间暂停超时倒计时：绝不趁打字把弹窗收走
+            currentRequest?.let { request ->
+                request.timeout?.let { mainHandler.removeCallbacks(it) }
+                request.timeout = null
+            }
+            setImeFocusable(root, true)
+            walletInput.requestFocus()
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(walletInput, InputMethodManager.SHOW_IMPLICIT)
+        }
+        root.addView(walletInputRow)
+
+        // 分类镜像（Dart 同步 filesDir/custom_categories.json + cat_icons/*.png）：
+        // 内置 + 自定义 + AI 分类都带图标，悬浮窗直接渲染；镜像缺失时回退硬编码（无图标）
+        val mirror = loadCategoryMirror(context)
+        val mirrorExpense = mirror.filter { it.type == 0 }
+        val mirrorIncome = mirror.filter { it.type == 1 }
+        val iconOf = mirror.associate { it.key to it.icon }
+        val expenseChips: List<Pair<String, String>> =
+            (if (mirrorExpense.any { !it.key.startsWith("custom:") }) {
+                mirrorExpense.map { it.key to it.name }
+            } else {
+                expenseCategories
+            }) + mirrorExpense.filter { it.key.startsWith("custom:") }
+                .map { it.key to it.name }
+        val incomeChips: List<Pair<String, String>> =
+            (if (mirrorIncome.any { !it.key.startsWith("custom:") }) {
+                mirrorIncome.map { it.key to it.name }
+            } else {
+                incomeCategories
+            }) + mirrorIncome.filter { it.key.startsWith("custom:") }
+                .map { it.key to it.name }
+        val iconDir = java.io.File(context.filesDir, "cat_icons")
+        NotificationListener.log(
+            context,
+            "悬浮窗分类网格：支出 " + expenseChips.size + " 项 / 收入 " + incomeChips.size +
+                " 项（镜像 " + mirror.size + " 条，图标 " + (iconDir.listFiles()?.size ?: 0) + " 个）",
+        )
+
         // 问题①：把「目前选的是什么」明示出来，杜绝盲选
-        val initialName = (incomeCategories + expenseCategories)
+        val initialName = (incomeChips + expenseChips)
             .firstOrNull { it.first == initialCategory }?.second
         if (initialName != null) {
             root.addView(TextView(context).apply {
@@ -556,18 +706,19 @@ object AutoRecordOverlay {
         }
 
         // 分类点选仅高亮，需点「记账」确认（问题③：修复「点了分类弹窗直接消失」）
-        val chipViews = mutableMapOf<String, TextView>()
+        val chipViews = mutableMapOf<String, View>()
+        val chipTexts = mutableMapOf<String, TextView>()
         var selectedKey: String? = null
-        fun styleChip(tv: TextView, selected: Boolean) {
-            tv.setTextColor(if (selected) Color.WHITE else Color.parseColor("#2F6BFF"))
-            tv.background = GradientDrawable().apply {
+        fun styleChip(v: View, tv: TextView?, selected: Boolean) {
+            v.background = GradientDrawable().apply {
                 cornerRadius = dp(10f).toFloat()
                 setColor(if (selected) Color.parseColor("#2F6BFF") else Color.parseColor("#EEF3FF"))
             }
+            tv?.setTextColor(if (selected) Color.WHITE else Color.parseColor("#2F6BFF"))
         }
         fun applySelection(key: String?, touched: Boolean) {
             selectedKey = key
-            chipViews.forEach { (k, v) -> styleChip(v, k == key) }
+            chipViews.forEach { (k, v) -> styleChip(v, chipTexts[k], k == key) }
             onSelect(key, touched)
         }
         fun onTapChip(key: String) {
@@ -580,8 +731,8 @@ object AutoRecordOverlay {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(14f), 0, dp(4f))
         }
-        val expenseGrid = buildChipGrid(context, expenseCategories, 4, chipViews, ::onTapChip)
-        val incomeGrid = buildChipGrid(context, incomeCategories, 3, chipViews, ::onTapChip)
+        val expenseGrid = buildChipGrid(context, expenseChips, 4, iconOf, chipViews, chipTexts, ::onTapChip)
+        val incomeGrid = buildChipGrid(context, incomeChips, 3, iconOf, chipViews, chipTexts, ::onTapChip)
         var currentTab = "expense"
         val tabs = mutableMapOf<String, TextView>()
         fun styleTab(tv: TextView, selected: Boolean) {
@@ -625,7 +776,7 @@ object AutoRecordOverlay {
         // 问题①：预选识别分类——高亮 + 自动切到对应档（预选不算用户点选，
         // 超时时仍按「识别分类」记录、去重照常生效）
         if (initialCategory != null && chipViews.containsKey(initialCategory)) {
-            switchTab(if (incomeCategories.any { it.first == initialCategory }) "income" else "expense")
+            switchTab(if (incomeChips.any { it.first == initialCategory }) "income" else "expense")
             applySelection(initialCategory, false)
         } else {
             switchTab("expense")
@@ -660,12 +811,15 @@ object AutoRecordOverlay {
         return root
     }
 
-    /** 分类网格：[perRow] 列 × N 排，点选仅高亮，需「记账」确认（问题③）。 */
+    /** 分类网格：[perRow] 列 × N 排，图标 + 文字竖排（图标来自 cat_icons PNG 镜像，
+     *  缺图标时回退纯文字），点选仅高亮，需「记账」确认（问题③）。 */
     private fun buildChipGrid(
         context: Context,
         chips: List<Pair<String, String>>,
         perRow: Int,
-        chipViews: MutableMap<String, TextView>,
+        iconOf: Map<String, String>,
+        chipViews: MutableMap<String, View>,
+        chipTexts: MutableMap<String, TextView>,
         onTap: (String) -> Unit,
     ): View {
         val density = context.resources.displayMetrics.density
@@ -685,25 +839,66 @@ object AutoRecordOverlay {
                 grid.addView(row)
             }
             val (key, name) = chip
-            val tv = TextView(context).apply {
+            val bitmap = loadIconBitmap(context, iconOf[key])
+            val label = TextView(context).apply {
                 text = name
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (bitmap != null) 11f else 13f)
                 setTextColor(Color.parseColor("#2F6BFF"))
                 gravity = Gravity.CENTER
-                setPadding(dp(6f), dp(9f), dp(6f), dp(9f))
+                maxLines = 1
+                if (bitmap != null) {
+                    setPadding(0, dp(3f), 0, 0)
+                } else {
+                    setPadding(dp(6f), dp(9f), dp(6f), dp(9f))
+                }
+            }
+            val cell = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(2f), dp(7f), dp(2f), dp(7f))
                 background = GradientDrawable().apply {
                     cornerRadius = dp(10f).toFloat()
                     setColor(Color.parseColor("#EEF3FF"))
                 }
                 setOnClickListener { onTap(key) }
             }
-            chipViews[key] = tv
+            if (bitmap != null) {
+                cell.addView(
+                    ImageView(context).apply {
+                        setImageBitmap(bitmap)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                    },
+                    LinearLayout.LayoutParams(dp(24f), dp(24f)),
+                )
+            }
+            cell.addView(label)
+            chipViews[key] = cell
+            chipTexts[key] = label
             val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             lp.marginEnd = dp(6f)
             val target = row ?: continue
-            target.addView(tv, lp)
+            target.addView(cell, lp)
         }
         return grid
+    }
+
+    /** PNG 图标缓存（cat_icons/<safe>.png，Dart 栅格化写入），避免弹窗重建时反复解码。 */
+    private val iconCache = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
+
+    /** 读取单个分类图标位图；缺失 / 解码失败返回 null（chip 回退纯文字）。 */
+    private fun loadIconBitmap(context: Context, name: String?): Bitmap? {
+        if (name.isNullOrBlank()) return null
+        iconCache[name]?.let { return it }
+        return try {
+            val safe = name.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            val file = java.io.File(java.io.File(context.filesDir, "cat_icons"), safe + ".png")
+            if (!file.exists()) return null
+            val bmp = BitmapFactory.decodeFile(file.absolutePath) ?: return null
+            iconCache[name] = bmp
+            bmp
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     // ==== 钱包（问题①）====================================================
@@ -734,6 +929,38 @@ object AutoRecordOverlay {
             if (names.isEmpty()) fallback else names
         } catch (_: Throwable) {
             fallback
+        }
+    }
+
+    /** 镜像分类条目（filesDir/custom_categories.json），icon 为图标名（cat_icons/<safe>.png）。 */
+    private data class MirrorCat(
+        val key: String,
+        val name: String,
+        val type: Int,
+        val icon: String,
+    )
+
+    /** 读取 Dart 侧同步的分类镜像（内置 + 自定义 + AI，{key,name,type,icon}）；
+     *  type 0=支出 1=收入；缺失/异常返回空（回退硬编码分类）。 */
+    private fun loadCategoryMirror(context: Context): List<MirrorCat> {
+        return try {
+            val file = java.io.File(context.filesDir, "custom_categories.json")
+            if (!file.exists()) return emptyList()
+            val arr = org.json.JSONArray(file.readText())
+            val out = mutableListOf<MirrorCat>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val key = o.optString("key")
+                val name = o.optString("name")
+                val type = o.optInt("type", -1)
+                val icon = o.optString("icon")
+                if (key.isNotBlank() && name.isNotBlank() && type in 0..1) {
+                    out.add(MirrorCat(key, name, type, icon))
+                }
+            }
+            out
+        } catch (_: Throwable) {
+            emptyList()
         }
     }
 }

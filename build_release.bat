@@ -23,6 +23,13 @@ set "COMMONPROGRAMFILES(X86)=C:\Program Files (x86)\Common Files"
 set "PATH=D:\android-sdk\cmdline-tools\latest\bin;D:\android-sdk\platform-tools;D:\jdk17\bin;D:\flutter\bin;D:\flutter\bin\cache\dart-sdk\bin;%PATH%"
 cd /d "%~dp0"
 
+echo [0/3] Auto bump version (v8 scheme: same-day NN+1)...
+node scripts\version_bump.js
+if errorlevel 1 (
+  echo Version bump FAILED.
+  exit /b 1
+)
+
 echo [1/3] Building APKs (release, split per ABI)...
 call "D:\flutter\bin\flutter.bat" build apk --release --split-per-abi
 if errorlevel 1 (

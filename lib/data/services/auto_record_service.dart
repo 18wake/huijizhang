@@ -359,6 +359,8 @@ class AutoRecordService {
           : _withCategory(candidate, item.category!);
       // AI 增强：用户未手选分类时交给接入的大模型精析（金额/方向/分类/商户），
       // 失败或未开启静默回退规则解析，绝不影响记账主流程。
+      // AI 真正改动了结果时在账单备注标注「· AI 精析」，让用户看得见 AI 生效。
+      var aiRefined = false;
       if (item.category == null && await AiService.enabled) {
         final refined = await AiService.refineNotification(
           title: item.title,
@@ -366,6 +368,10 @@ class AutoRecordService {
           fallback: resolved,
         );
         if (refined != null) {
+          aiRefined = refined.amount != resolved.amount ||
+              refined.type != resolved.type ||
+              refined.categoryKey != resolved.categoryKey ||
+              refined.merchant != resolved.merchant;
           resolved = refined;
           await logEvent('AI 精析：${refined.amount} ${refined.categoryKey}');
         }
@@ -388,8 +394,8 @@ class AutoRecordService {
         processedIds.add(item.id);
         continue;
       }
-      final rowId = await transactions
-          .insert(_toTransaction(resolved, targetBook, wallet: wallet));
+      final rowId = await transactions.insert(
+          _toTransaction(resolved, targetBook, wallet: wallet, aiRefined: aiRefined));
       if (wallet.isNotEmpty) {
         // 悬浮窗「+ 新建」的钱包在这里落库，保证资产页可见。
         // 失败绝不影响记账（测试环境/无 path_provider 时静默降级）。
@@ -654,6 +660,7 @@ class AutoRecordService {
     AutoRecordCandidate c,
     int accountBookId, {
     String wallet = '',
+    bool aiRefined = false,
   }) {
     final defs = AppCategories.of(c.type);
     CategoryDef? def;
@@ -672,7 +679,7 @@ class AutoRecordService {
       type: c.type,
       categoryIcon: (def ?? defs.first).key,
       categoryName: (def ?? defs.first).name,
-      note: c.note,
+      note: aiRefined ? '${c.note} · AI 精析' : c.note,
       billTime: c.time,
       accountBookId: accountBookId,
       wallet: wallet,

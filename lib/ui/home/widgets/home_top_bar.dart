@@ -8,7 +8,7 @@ import '../../common/wheel_date_picker.dart';
 import '../../savings/savings_plans_page.dart';
 import '../../transaction/monthly_stats_sheet.dart';
 
-/// 主页顶部栏：汉堡菜单 | 月份选择器 | 日历 | 统计 | 存钱计划（原 OCR 位置）。
+/// 主页顶部栏：统计 | 月份选择器（居中） | 日历 | 存钱计划。
 ///
 /// 月份位置固定显示当前月份，点击弹出年/月滚轮选择器（一言已移除）。
 class HomeTopBar extends StatelessWidget {
@@ -22,8 +22,13 @@ class HomeTopBar extends StatelessWidget {
       height: 56,
       child: Row(
         children: <Widget>[
-          // 侧边栏入口移至底部按钮行（左侧圆钮），顶部不再放汉堡。
-          const SizedBox(width: 48),
+          // 统计在左上角（离边框留一点呼吸感）；月份选择器居中；日历 + 存钱计划在右上角。
+          const SizedBox(width: 10),
+          IconButton(
+            icon: CategoryIcon(name: AppIcons.action['stats']!, size: 22),
+            tooltip: '月度统计',
+            onPressed: () => showMonthlyStatsSheet(context),
+          ),
           Expanded(child: Center(child: _MonthButton(controller: controller))),
           IconButton(
             icon: CategoryIcon(name: AppIcons.action['calendar']!, size: 22),
@@ -33,11 +38,6 @@ class HomeTopBar extends StatelessWidget {
                 builder: (_) => const CalendarLedgerPage(),
               ),
             ),
-          ),
-          IconButton(
-            icon: CategoryIcon(name: AppIcons.action['stats']!, size: 22),
-            tooltip: '月度统计',
-            onPressed: () => showMonthlyStatsSheet(context),
           ),
           IconButton(
             icon: const CategoryIcon(name: 'pig-face', size: 22),

@@ -21,11 +21,19 @@ android {
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
-        // 版本号以 pubspec.yaml 的 version: x.y.z+code 为准（勿在此硬编码，
-        // 否则会覆盖 pubspec 导致 About/系统版本显示错误）。split APK 时 Flutter 会
-        // 自动给每个 ABI 的 versionCode 加 1000 * ABI_VERSION。
+        // 版本号以 pubspec.yaml 的 version: x.y.z+code 为准（勿在此硬编码）。
+        // pubspec 只能放合法三段版本；显示版本按约定拼成 v{主}.{次}.{当日迭代}.{MMDD}：
+        // versionCode 形如 YYMMDDNN（NN = 当日迭代序号，MMDD = 月日），例：
+        // 8.0.0+26102300 → v8.0.0.1023；同日第二版 26102301 → v8.0.1.1023。
         versionCode = flutter.versionCode
-        versionName = flutter.versionName
+        versionName = run {
+            val vc = flutter.versionCode?.toString()?.toIntOrNull() ?: 0
+            val iter = vc % 100
+            val mmdd = ((vc / 100) % 10000).toString().padStart(4, '0')
+            val base = (flutter.versionName ?: "1.0.0").split(".")
+            if (vc >= 10000000) "${base[0]}.${base[1]}.$iter.$mmdd"
+            else flutter.versionName ?: "1.0.0"
+        }
     }
 
     buildTypes {
