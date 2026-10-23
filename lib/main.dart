@@ -10,6 +10,7 @@ import 'data/repositories/transaction_repository.dart';
 import 'data/repositories/wallet_repository.dart';
 import 'data/services/ai_service.dart';
 import 'data/services/auto_record_service.dart';
+import 'data/services/backup_service.dart';
 import 'data/services/hitokoto_service.dart';
 import 'state/custom_categories.dart';
 import 'state/settings_controller.dart';
@@ -35,7 +36,9 @@ Future<void> main() async {
 
   // 钱包镜像同步给原生悬浮窗（filesDir/wallets.json），供弹窗钱包行展示
   unawaited(WalletRepository.instance.syncMirror());
-  unawaited(AiIconRegistry.load());
+  // 先等 AI 图标注册表载入，再镜像分类/图标（避免把 AI 图标漏给悬浮窗）
+  await AiIconRegistry.load();
+  unawaited(BackupService.ensureHuijiDir());
 
   // 本地设置（暗黑模式、密码锁等）
   final settings = await SettingsController.load();

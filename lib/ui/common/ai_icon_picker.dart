@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../data/services/ai_service.dart';
+import '../../data/services/category_icon_mirror.dart';
 import 'app_toast.dart';
 
 /// AI 图标生成入口（共享）：三个图标选择器（更换分类图标 / 添加自定义分类 / 资产图标）
@@ -60,6 +61,8 @@ Future<void> _generateInBackground(String pending, String desc) async {
   final svg = await AiService.generateIcon(desc);
   if (svg != null) {
     await AiIconRegistry.resolvePending(pending, svg);
+    // 同步给原生悬浮窗：支付弹窗里的分类按钮立即换成成品 AI 图标
+    await CategoryIconMirror.sync(<String>[pending]);
   }
 }
 

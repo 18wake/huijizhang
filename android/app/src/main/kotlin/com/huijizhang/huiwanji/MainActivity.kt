@@ -38,6 +38,33 @@ class MainActivity : FlutterActivity() {
         channel = methodChannel
         methodChannel.setMethodCallHandler { call, result ->
             when (call.method) {
+            "syncCategoryIcons" -> {
+                // Dart 栅格化的分类图标 PNG（base64），悬浮窗从 filesDir/cat_icons/ 渲染
+                try {
+                    val json = call.argument<String>("json") ?: "{}"
+                    val dir = java.io.File(filesDir, "cat_icons")
+                    if (!dir.exists()) dir.mkdirs()
+                    val obj = org.json.JSONObject(json)
+                    for (name in obj.keys()) {
+                        val safe = name.replace(Regex("[^A-Za-z0-9_-]"), "_")
+                        val bytes = android.util.Base64.decode(
+                            obj.getString(name),
+                            android.util.Base64.DEFAULT,
+                        )
+                        java.io.File(dir, safe + ".png").writeBytes(bytes)
+                    }
+                    // 合并写入不整目录清理（单次可能只同步 1 个图标）；上限 200 防膨胀
+                    val files = dir.listFiles() ?: emptyArray()
+                    if (files.size > 200) {
+                        files.sortedBy { it.lastModified() }
+                            .take(files.size - 200)
+                            .forEach { it.delete() }
+                    }
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("io", e.message, null)
+                }
+            }
                 // 取出并清空待处理通知（JSON 数组字符串）
                 "getPending" -> result.success(NotificationListener.drainQueue(this))
                 // 直接丢弃待处理通知

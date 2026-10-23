@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:excel/excel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
 import 'package:flutter/services.dart';
@@ -676,14 +677,30 @@ class _SettingsPageState extends State<SettingsPage> {
     final files = await BackupService.listHuijiBackups();
     if (!context.mounted) return;
     if (files.isEmpty) {
-      AppToast.showIn(
-          toastOverlay, '把账单数据文件放进内部存储 /huiji 文件夹后，再点这里导入');
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('把数据文件放进 /huiji 文件夹'),
+          content: const Text(
+            '请先把备份或账单文件放进：\n\n'
+            '内部存储 / huiji\n\n'
+            '支持 .csv / .txt / .xlsx（记账 App 导出的表格、本应用备份都行）。'
+            '放好后重新点「导入数据」即可自动识别。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('知道了'),
+            ),
+          ],
+        ),
+      );
       return;
     }
     final picked = await showDialog<int>(
       context: context,
       builder: (dialogContext) => SimpleDialog(
-        title: const Text('选择要导入的文件'),
+        title: const Text('选择要导入的文件（内部存储 /huiji）'),
         children: [
           for (var i = 0; i < files.length; i++)
             SimpleDialogOption(
@@ -776,15 +793,24 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       final bytes = await file.readAsBytes();
       String text;
-      try {
-        text = utf8.decode(bytes);
-      } catch (_) {
-        final decoded = await AutoRecordService.decodeGbk(bytes);
-        if (decoded == null) {
-          AppToast.showIn(toastOverlay, '文件编码无法识别');
+      if (fileName.toLowerCase().endsWith('.xlsx')) {
+        final tsv = _xlsxToTsv(bytes);
+        if (tsv == null) {
+          AppToast.showIn(toastOverlay, '无法读取该 Excel 文件');
           return;
         }
-        text = decoded;
+        text = tsv;
+      } else {
+        try {
+          text = utf8.decode(bytes);
+        } catch (_) {
+          final decoded = await AutoRecordService.decodeGbk(bytes);
+          if (decoded == null) {
+            AppToast.showIn(toastOverlay, '文件编码无法识别');
+            return;
+          }
+          text = decoded;
+        }
       }
       // 表头含「账本」列 = 本应用备份，否则按第三方 CSV。
       if (text.split('\n').first.contains('账本')) {
@@ -795,6 +821,57 @@ class _SettingsPageState extends State<SettingsPage> {
     } catch (e) {
       AppToast.showIn(toastOverlay, '导入失败：$e');
     }
+  }
+
+  /// xlsx → 制表符文本（复用 CSV 解析逻辑，支持记账 App 导出的 Excel）。
+  String? _xlsxToTsv(List<int> bytes) {
+    try {
+      final excel = Excel.decodeBytes(bytes);
+      for (final name in excel.tables.keys) {
+        final rows = excel.tables[name]?.rows ?? const <dynamic>[];
+        final buffer = StringBuffer();
+        var any = false;
+        for (final row in rows) {
+          final cells =
+              (row as List<dynamic>).map(_cellText).toList();
+          if (cells.every((c) => c.isEmpty)) continue;
+          buffer.writeln(cells.join('\t'));
+          any = true;
+        }
+        if (any) return buffer.toString();
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// excel 单元格 → 干净文本。
+  String _cellText(dynamic cell) {
+    final dynamic v = cell?.value;
+    String text;
+    if (v == null) {
+      text = '';
+    } else if (v is TextCellValue) {
+      text = v.value.toString();
+    } else if (v is IntCellValue) {
+      text = v.value.toString();
+    } else if (v is DoubleCellValue) {
+      text = v.value.toString();
+    } else if (v is BoolCellValue) {
+      text = v.value ? '是' : '否';
+    } else if (v is DateTimeCellValue) {
+      text = '${v.year}-${v.month}-${v.day} ${v.hour}:${v.minute.toString().padLeft(2, '0')}:${v.second.toString().padLeft(2, '0')}';
+    } else if (v is DateCellValue) {
+      text = '${v.year}-${v.month}-${v.day}';
+    } else if (v is TimeCellValue) {
+      text = '${v.hour}:${v.minute.toString().padLeft(2, '0')}';
+    } else if (v is FormulaCellValue) {
+      text = v.formula;
+    } else {
+      text = v.toString();
+    }
+    return text.replaceAll('\t', ' ').replaceAll('\n', ' ').trim();
   }
 
   /// 导入预览确认：条数、收支分布、未识别分类与跳过行提示、前 5 条样本。

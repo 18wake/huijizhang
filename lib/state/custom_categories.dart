@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/constants/app_icons.dart';
 import '../core/constants/categories.dart';
+import '../data/services/category_icon_mirror.dart';
 
 /// 自定义分类（用户自己添加的分类名 + 自选彩色图标）。
 ///
@@ -22,10 +23,23 @@ class CustomCategories extends ChangeNotifier {
   static const MethodChannel _channel =
       MethodChannel('com.huijizhang.huiwanji/auto_record');
 
-  /// 把自定义分类镜像到 filesDir/custom_categories.json（支付悬浮窗读取）。
+  /// 把分类清单（内置 + 自定义，含图标名）镜像到 filesDir/custom_categories.json，
+  /// 并把全部图标栅格化成 PNG 镜像到 filesDir/cat_icons/（支付悬浮窗渲染图标按钮）。
   Future<void> syncMirror() async {
     try {
       final list = <Map<String, Object>>[];
+      for (final def in const <CategoryDef>[
+        ...AppCategories.expense,
+        ...AppCategories.income,
+        ...AppCategories.transfer,
+      ]) {
+        list.add(<String, Object>{
+          'key': def.key,
+          'name': def.name,
+          'type': def.type,
+          'icon': iconNameOfKey(def.key),
+        });
+      }
       for (final type in const <int>[0, 1, 2]) {
         final entries = _prefs.getStringList('$_prefix$type') ?? const <String>[];
         for (final entry in entries) {
@@ -40,6 +54,7 @@ class CustomCategories extends ChangeNotifier {
       }
       await _channel.invokeMethod('syncCustomCategories',
           <String, Object?>{'json': jsonEncode(list)});
+      await CategoryIconMirror.sync(list.map((e) => e['icon']! as String));
     } catch (_) {}
   }
   static const String _overridePrefix = 'category_icon_override.';

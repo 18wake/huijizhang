@@ -1,6 +1,8 @@
 package com.huijizhang.huiwanji
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -14,6 +16,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -270,7 +273,8 @@ object AutoRecordOverlay {
             android.graphics.PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.CENTER
-            horizontalMargin = 0.10f // 收窄弹窗（各留 10% 边距）
+            // 显式定宽到屏宽 82%：horizontalMargin 在系统级悬浮窗上不生效（实测仍全宽）
+            width = (request.appContext.resources.displayMetrics.widthPixels * 0.82f).toInt()
         }
         wm.addView(root, params)
         request.view = root
@@ -543,13 +547,32 @@ object AutoRecordOverlay {
         )
         root.addView(walletRow)
 
-        // 自定义分类（Dart 镜像 filesDir/custom_categories.json）：追加进分类网格，
-        // 悬浮窗也能选用户自定义 / AI 创建的分类（type 0=支出 1=收入）
-        val customCats = loadCustomCategories(context)
-        val expenseChips = expenseCategories +
-            customCats.filter { it.third == 0 }.map { it.first to it.second }
-        val incomeChips = incomeCategories +
-            customCats.filter { it.third == 1 }.map { it.first to it.second }
+        // 分类镜像（Dart 同步 filesDir/custom_categories.json + cat_icons/*.png）：
+        // 内置 + 自定义 + AI 分类都带图标，悬浮窗直接渲染；镜像缺失时回退硬编码（无图标）
+        val mirror = loadCategoryMirror(context)
+        val mirrorExpense = mirror.filter { it.type == 0 }
+        val mirrorIncome = mirror.filter { it.type == 1 }
+        val iconOf = mirror.associate { it.key to it.icon }
+        val expenseChips: List<Pair<String, String>> =
+            (if (mirrorExpense.any { !it.key.startsWith("custom:") }) {
+                mirrorExpense.map { it.key to it.name }
+            } else {
+                expenseCategories
+            }) + mirrorExpense.filter { it.key.startsWith("custom:") }
+                .map { it.key to it.name }
+        val incomeChips: List<Pair<String, String>> =
+            (if (mirrorIncome.any { !it.key.startsWith("custom:") }) {
+                mirrorIncome.map { it.key to it.name }
+            } else {
+                incomeCategories
+            }) + mirrorIncome.filter { it.key.startsWith("custom:") }
+                .map { it.key to it.name }
+        val iconDir = java.io.File(context.filesDir, "cat_icons")
+        NotificationListener.log(
+            context,
+            "悬浮窗分类网格：支出 " + expenseChips.size + " 项 / 收入 " + incomeChips.size +
+                " 项（镜像 " + mirror.size + " 条，图标 " + (iconDir.listFiles()?.size ?: 0) + " 个）",
+        )
 
         // 问题①：把「目前选的是什么」明示出来，杜绝盲选
         val initialName = (incomeChips + expenseChips)
@@ -564,18 +587,19 @@ object AutoRecordOverlay {
         }
 
         // 分类点选仅高亮，需点「记账」确认（问题③：修复「点了分类弹窗直接消失」）
-        val chipViews = mutableMapOf<String, TextView>()
+        val chipViews = mutableMapOf<String, View>()
+        val chipTexts = mutableMapOf<String, TextView>()
         var selectedKey: String? = null
-        fun styleChip(tv: TextView, selected: Boolean) {
-            tv.setTextColor(if (selected) Color.WHITE else Color.parseColor("#2F6BFF"))
-            tv.background = GradientDrawable().apply {
+        fun styleChip(v: View, tv: TextView?, selected: Boolean) {
+            v.background = GradientDrawable().apply {
                 cornerRadius = dp(10f).toFloat()
                 setColor(if (selected) Color.parseColor("#2F6BFF") else Color.parseColor("#EEF3FF"))
             }
+            tv?.setTextColor(if (selected) Color.WHITE else Color.parseColor("#2F6BFF"))
         }
         fun applySelection(key: String?, touched: Boolean) {
             selectedKey = key
-            chipViews.forEach { (k, v) -> styleChip(v, k == key) }
+            chipViews.forEach { (k, v) -> styleChip(v, chipTexts[k], k == key) }
             onSelect(key, touched)
         }
         fun onTapChip(key: String) {
@@ -588,8 +612,8 @@ object AutoRecordOverlay {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(14f), 0, dp(4f))
         }
-        val expenseGrid = buildChipGrid(context, expenseChips, 4, chipViews, ::onTapChip)
-        val incomeGrid = buildChipGrid(context, incomeChips, 3, chipViews, ::onTapChip)
+        val expenseGrid = buildChipGrid(context, expenseChips, 4, iconOf, chipViews, chipTexts, ::onTapChip)
+        val incomeGrid = buildChipGrid(context, incomeChips, 3, iconOf, chipViews, chipTexts, ::onTapChip)
         var currentTab = "expense"
         val tabs = mutableMapOf<String, TextView>()
         fun styleTab(tv: TextView, selected: Boolean) {
@@ -668,12 +692,15 @@ object AutoRecordOverlay {
         return root
     }
 
-    /** 分类网格：[perRow] 列 × N 排，点选仅高亮，需「记账」确认（问题③）。 */
+    /** 分类网格：[perRow] 列 × N 排，图标 + 文字竖排（图标来自 cat_icons PNG 镜像，
+     *  缺图标时回退纯文字），点选仅高亮，需「记账」确认（问题③）。 */
     private fun buildChipGrid(
         context: Context,
         chips: List<Pair<String, String>>,
         perRow: Int,
-        chipViews: MutableMap<String, TextView>,
+        iconOf: Map<String, String>,
+        chipViews: MutableMap<String, View>,
+        chipTexts: MutableMap<String, TextView>,
         onTap: (String) -> Unit,
     ): View {
         val density = context.resources.displayMetrics.density
@@ -693,25 +720,66 @@ object AutoRecordOverlay {
                 grid.addView(row)
             }
             val (key, name) = chip
-            val tv = TextView(context).apply {
+            val bitmap = loadIconBitmap(context, iconOf[key])
+            val label = TextView(context).apply {
                 text = name
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (bitmap != null) 11f else 13f)
                 setTextColor(Color.parseColor("#2F6BFF"))
                 gravity = Gravity.CENTER
-                setPadding(dp(6f), dp(9f), dp(6f), dp(9f))
+                maxLines = 1
+                if (bitmap != null) {
+                    setPadding(0, dp(3f), 0, 0)
+                } else {
+                    setPadding(dp(6f), dp(9f), dp(6f), dp(9f))
+                }
+            }
+            val cell = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(2f), dp(7f), dp(2f), dp(7f))
                 background = GradientDrawable().apply {
                     cornerRadius = dp(10f).toFloat()
                     setColor(Color.parseColor("#EEF3FF"))
                 }
                 setOnClickListener { onTap(key) }
             }
-            chipViews[key] = tv
+            if (bitmap != null) {
+                cell.addView(
+                    ImageView(context).apply {
+                        setImageBitmap(bitmap)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                    },
+                    LinearLayout.LayoutParams(dp(24f), dp(24f)),
+                )
+            }
+            cell.addView(label)
+            chipViews[key] = cell
+            chipTexts[key] = label
             val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             lp.marginEnd = dp(6f)
             val target = row ?: continue
-            target.addView(tv, lp)
+            target.addView(cell, lp)
         }
         return grid
+    }
+
+    /** PNG 图标缓存（cat_icons/<safe>.png，Dart 栅格化写入），避免弹窗重建时反复解码。 */
+    private val iconCache = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
+
+    /** 读取单个分类图标位图；缺失 / 解码失败返回 null（chip 回退纯文字）。 */
+    private fun loadIconBitmap(context: Context, name: String?): Bitmap? {
+        if (name.isNullOrBlank()) return null
+        iconCache[name]?.let { return it }
+        return try {
+            val safe = name.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            val file = java.io.File(java.io.File(context.filesDir, "cat_icons"), safe + ".png")
+            if (!file.exists()) return null
+            val bmp = BitmapFactory.decodeFile(file.absolutePath) ?: return null
+            iconCache[name] = bmp
+            bmp
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     // ==== 钱包（问题①）====================================================
@@ -745,21 +813,30 @@ object AutoRecordOverlay {
         }
     }
 
-    /** 读取 Dart 侧同步的自定义分类镜像（filesDir/custom_categories.json），
-     *  条目 {key,name,type}，type 0=支出 1=收入；缺失/异常返回空。 */
-    private fun loadCustomCategories(context: Context): List<Triple<String, String, Int>> {
+    /** 镜像分类条目（filesDir/custom_categories.json），icon 为图标名（cat_icons/<safe>.png）。 */
+    private data class MirrorCat(
+        val key: String,
+        val name: String,
+        val type: Int,
+        val icon: String,
+    )
+
+    /** 读取 Dart 侧同步的分类镜像（内置 + 自定义 + AI，{key,name,type,icon}）；
+     *  type 0=支出 1=收入；缺失/异常返回空（回退硬编码分类）。 */
+    private fun loadCategoryMirror(context: Context): List<MirrorCat> {
         return try {
             val file = java.io.File(context.filesDir, "custom_categories.json")
             if (!file.exists()) return emptyList()
             val arr = org.json.JSONArray(file.readText())
-            val out = mutableListOf<Triple<String, String, Int>>()
+            val out = mutableListOf<MirrorCat>()
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val key = o.optString("key")
                 val name = o.optString("name")
                 val type = o.optInt("type", -1)
+                val icon = o.optString("icon")
                 if (key.isNotBlank() && name.isNotBlank() && type in 0..1) {
-                    out.add(Triple(key, name, type))
+                    out.add(MirrorCat(key, name, type, icon))
                 }
             }
             out
