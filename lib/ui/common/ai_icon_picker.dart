@@ -1,0 +1,94 @@
+import 'package:flutter/material.dart';
+
+import '../../data/services/ai_service.dart';
+import 'app_toast.dart';
+
+/// AI 图标生成入口（共享）：三个图标选择器（更换分类图标 / 添加自定义分类 / 资产图标）
+/// 共用同一套「输入描述 → 大模型生成 SVG → 注册并返回图标名」流程。
+Future<String?> pickAiIcon(BuildContext context,
+    {String hint = '描述你想要的图标，如：一只戴帽子的猫'}) async {
+  if (!await AiService.enabled) {
+    if (context.mounted) {
+      AppToast.show(context, '请先在 设置 → AI 增强 里开启并配置大模型');
+    }
+    return null;
+  }
+  final controller = TextEditingController();
+  if (!context.mounted) {
+    return null;
+  }
+  final desc = await showDialog<String>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('AI 生成图标'),
+      content: TextField(
+        controller: controller,
+        autofocus: true,
+        maxLength: 40,
+        decoration: InputDecoration(
+          hintText: hint,
+          counterText: '',
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () =>
+              Navigator.of(dialogContext).pop(controller.text.trim()),
+          child: const Text('生成'),
+        ),
+      ],
+    ),
+  );
+  if (desc == null || desc.isEmpty || !context.mounted) {
+    return null;
+  }
+  AppToast.show(context, 'AI 正在生成图标…');
+  final svg = await AiService.generateIcon(desc);
+  if (svg == null) {
+    if (context.mounted) {
+      AppToast.show(context, '生成失败，请检查 AI 配置或稍后再试');
+    }
+    return null;
+  }
+  return AiIconRegistry.add(svg);
+}
+
+/// 图标选择器顶部的显眼入口按钮：「AI 生成图标（输入描述）」。
+class AiIconGenerateButton extends StatelessWidget {
+  const AiIconGenerateButton({super.key, required this.onPicked, this.hint});
+
+  /// 生成成功后回传图标名（如 `ai:1730000000000000`）。
+  final ValueChanged<String> onPicked;
+
+  /// 描述输入框的提示文案。
+  final String? hint;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 36,
+      child: OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          visualDensity: VisualDensity.compact,
+        ),
+        icon: const Icon(Icons.auto_awesome,
+            size: 18, color: Color(0xFF2F6BFF)),
+        label: const Text(
+          'AI 生成图标（输入描述）',
+          style: TextStyle(fontSize: 13, color: Color(0xFF2F6BFF)),
+        ),
+        onPressed: () async {
+          final name = await pickAiIcon(context, hint: hint ?? '描述你想要的图标，如：一只戴帽子的猫');
+          if (name != null) {
+            onPicked(name);
+          }
+        },
+      ),
+    );
+  }
+}

@@ -232,9 +232,11 @@ class AiService {
       } catch (_) {}
       return '连接失败：HTTP ${resp.statusCode}$hint';
     } on TimeoutException {
-      return '连接超时：请检查网络或接口地址';
+      return '连接超时：接口 15 秒内没响应（网络慢或服务未启动）';
     } catch (e) {
-      return '连接失败：$e';
+      // 带上原始异常便于定位（如 SocketException/HandshakeException），
+      // 并给最常见的三类原因提示：未联网 / 地址写错 / 系统省电限制。
+      return '连接失败：$e（请检查：①手机已联网 ②接口地址以 http(s):// 开头且无多余空格 ③系统省电设置未限制本应用联网）';
     } finally {
       client?.close(force: true);
     }

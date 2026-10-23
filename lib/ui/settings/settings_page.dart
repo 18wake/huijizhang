@@ -207,8 +207,10 @@ class _SettingsPageState extends State<SettingsPage> {
                 MiuixSwitchPreference(
                   startAction: _settingIcon(context, Icons.auto_awesome_outlined),
                   title: 'AI 增强',
-                  summary: '用你接入的大模型分析支付通知（更准的金额/分类），'
-                      '并按描述生成图标；通知文本会发送给该模型',
+                  summary: 'AI 生效位置：①自动记账精析（更准的金额/分类/钱包，'
+                      '改了结果的账单备注会标「· AI 精析」）；②各图标选择器顶部的'
+                      '「AI 生成图标」按钮（记一笔长按分类、添加自定义分类、资产图标）；'
+                      '通知文本只会发送给你配置的模型',
                   value: _aiConfig.enabled,
                   onChanged: (value) => _toggleAi(context, value),
                 ),

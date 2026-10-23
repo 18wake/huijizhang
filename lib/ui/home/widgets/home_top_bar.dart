@@ -22,7 +22,8 @@ class HomeTopBar extends StatelessWidget {
       height: 56,
       child: Row(
         children: <Widget>[
-          // 统计在左上角；月份选择器居中；日历 + 存钱计划在右上角。
+          // 统计在左上角（离边框留一点呼吸感）；月份选择器居中；日历 + 存钱计划在右上角。
+          const SizedBox(width: 10),
           IconButton(
             icon: CategoryIcon(name: AppIcons.action['stats']!, size: 22),
             tooltip: '月度统计',

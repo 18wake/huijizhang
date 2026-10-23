@@ -7,13 +7,19 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- 电池优化白名单：引导页「电池无限制」，保活防系统回收监听服务 -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATION" />
+    <!-- 网络：AI 增强（用户自接大模型接口）需要联网；
+         此前 App 是纯离线定位从未申请过此权限，release 包里所有请求被系统直接拒绝 -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- 备份目录 /huiji（内部存储根）：需要所有文件访问权限（MIUI 允许手动开关） -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <!-- usesCleartextTraffic：用户自建的 AI 接口可能是内网 http 地址（如局域网 Ollama），
+         仅影响本 App 主动发起的 AI 接口连接 -->
     <application
         android:label="汇记账"
         android:name="${applicationName}"
+        android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher_v2">
         <activity
             android:name=".MainActivity"
