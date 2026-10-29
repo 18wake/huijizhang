@@ -30,6 +30,8 @@ class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
   bool _listenerEnabled = false;
   bool _serviceConnected = false;
   bool _overlayEnabled = false;
+  bool _a11yEnabled = false;
+  bool _a11yConnected = false;
   bool _busy = false;
   int _lastSyncCount = 0;
   DateTime? _lastSyncAt;
@@ -47,6 +49,12 @@ class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
   /// 悬浮窗权限是否已授予（选分类 / 重复确认弹窗需要）。
   bool get overlayEnabled => _overlayEnabled;
 
+  /// 无障碍服务是否已在系统设置中开启。
+  bool get a11yEnabled => _a11yEnabled;
+
+  /// 无障碍服务是否已连接运行（捕获微信/支付宝支付完成页）。
+  bool get a11yConnected => _a11yConnected;
+
   /// 是否正在同步。
   bool get busy => _busy;
 
@@ -61,6 +69,8 @@ class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
     _listenerEnabled = await AutoRecordService.isListenerEnabled();
     _serviceConnected = await AutoRecordService.isServiceConnected();
     _overlayEnabled = await AutoRecordService.isOverlayEnabled();
+    _a11yEnabled = await AutoRecordService.isAccessibilityEnabled();
+    _a11yConnected = await AutoRecordService.isAccessibilityConnected();
     notifyListeners();
   }
 
@@ -94,7 +104,40 @@ class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
     _listenerEnabled = await AutoRecordService.isListenerEnabled();
     _serviceConnected = await AutoRecordService.isServiceConnected();
     _overlayEnabled = await AutoRecordService.isOverlayEnabled();
+    _a11yEnabled = await AutoRecordService.isAccessibilityEnabled();
+    _a11yConnected = await AutoRecordService.isAccessibilityConnected();
     notifyListeners();
+  }
+
+  /// 跳转系统「无障碍」设置页（开启「汇记账无障碍自动记账」）。
+  /// 返回后轮询等待服务连接：刚开启时 onServiceConnected 异步触发，
+  /// 立即读状态会误判未连接（感叹号），给几秒缓冲翻转成绿色。
+  Future<void> openAccessibilitySettings() async {
+    await AutoRecordService.openAccessibilitySettings();
+    await refreshListenerStatus();
+    if (a11yEnabled && !a11yConnected) {
+      await waitForA11yConnection();
+    }
+  }
+
+  /// 轮询等待无障碍服务真正连上（状态位翻绿），约 [attempts] × 500ms。
+  Future<bool> waitForA11yConnection({
+    int attempts = 10,
+    Duration interval = const Duration(milliseconds: 500),
+  }) async {
+    for (var i = 0; i < attempts; i++) {
+      await Future<void>.delayed(interval);
+      try {
+        if (await AutoRecordService.isAccessibilityConnected()) {
+          await refreshListenerStatus();
+          return true;
+        }
+      } catch (_) {
+        // 通道异常按未连接继续等
+      }
+    }
+    await refreshListenerStatus();
+    return false;
   }
 
   /// 诊断日志（0.5.2）：捕获/过滤/弹窗/入账全链路日志，便于排查漏记与弹窗问题。

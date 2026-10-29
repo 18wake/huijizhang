@@ -19,6 +19,7 @@ class Transaction {
     this.isInstallment = false,
     this.periodicBillId,
     this.installmentNo,
+    this.imagePath,
     DateTime? createdAt,
     DateTime? updatedAt,
     this.deletedAt,
@@ -49,6 +50,9 @@ class Transaction {
   /// 分期期次，如 `3/6`
   final String? installmentNo;
 
+  /// 账单图片本地路径（无障碍自动记账截图支付完成页，可空）。
+  final String? imagePath;
+
   final DateTime createdAt;
   final DateTime updatedAt;
   final DateTime? deletedAt;
@@ -73,6 +77,7 @@ class Transaction {
         isInstallment: (map['is_installment'] as int? ?? 0) == 1,
         periodicBillId: map['periodic_bill_id'] as int?,
         installmentNo: map['installment_no'] as String?,
+        imagePath: map['image_path'] as String?,
         createdAt: _toDate(map['created_at']),
         updatedAt: _toDate(map['updated_at']),
         deletedAt: _toDate(map['deleted_at']),
@@ -92,6 +97,7 @@ class Transaction {
         'is_installment': isInstallment ? 1 : 0,
         'periodic_bill_id': periodicBillId,
         'installment_no': installmentNo,
+        'image_path': imagePath,
         'created_at': createdAt.millisecondsSinceEpoch,
         'updated_at': updatedAt.millisecondsSinceEpoch,
         'deleted_at': deletedAt?.millisecondsSinceEpoch,
@@ -111,6 +117,7 @@ class Transaction {
     bool? isInstallment,
     int? periodicBillId,
     String? installmentNo,
+    String? imagePath,
     DateTime? deletedAt,
   }) =>
       Transaction(
@@ -127,6 +134,7 @@ class Transaction {
         isInstallment: isInstallment ?? this.isInstallment,
         periodicBillId: periodicBillId ?? this.periodicBillId,
         installmentNo: installmentNo ?? this.installmentNo,
+        imagePath: imagePath ?? this.imagePath,
         createdAt: createdAt,
         updatedAt: DateTime.now(),
         deletedAt: deletedAt ?? this.deletedAt,

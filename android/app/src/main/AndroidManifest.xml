@@ -58,6 +58,21 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+        <!-- 无障碍自动记账服务：捕获微信/支付宝等支付完成页面（需用户在系统无障碍设置中开启）。
+             复用通知监听的下游（悬浮窗 / 解析 / 落库 / 去重 / 诊断日志），仅替换上游触发源。
+             不做伪装类名与 1px 保活等灰色手段，靠系统无障碍机制与前台通知保活。 -->
+        <service
+            android:name=".AutoRecordAccessibilityService"
+            android:label="汇记账无障碍自动记账"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_config" />
+        </service>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
@@ -74,5 +89,15 @@
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
         </intent>
+        <!-- 无障碍自动记账：声明监听的支付类包名（Android 11+ 包可见性） -->
+        <package android:name="com.tencent.mm"/>
+        <package android:name="com.eg.android.AlipayGphone"/>
+        <package android:name="com.unionpay"/>
+        <package android:name="cn.gov.pbc.dcep"/>
+        <package android:name="com.sankuai.meituan"/>
+        <package android:name="com.sankuai.meituan.takeoutnew"/>
+        <package android:name="com.xunmeng.pinduoduo"/>
+        <package android:name="com.jingdong.app.mall"/>
+        <package android:name="com.ss.android.ugc.aweme"/>
     </queries>
 </manifest>

@@ -146,7 +146,8 @@ function copyToDesktop(versionName) {
   fs.copyFileSync(path.join(apkDir, arm64), path.join(DESKTOP, 'app-arm64-v8a-release.apk'));
   // 只发布 release 安装包（debug 包绝不上传）
   return apks
-    .filter((f) => f.endsWith('-release.apk'))
+    // 只发三架构分包（排除 flutter build apk 产生的通用 app-release.apk）
+    .filter((f) => /^app-(armeabi-v7a|arm64-v8a|x86_64)-release\.apk$/.test(f))
     .map((f) => path.join(apkDir, f));
 }
 

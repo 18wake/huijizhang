@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  无障碍自动记账服务配置（对齐钱迹机制，去掉伪装/保活灰色手段）：
+  - 只监听窗口状态变化 + 窗口内容变化（支付完成页出现/刷新时触发）；
+  - 限定支付类包名白名单，非支付 App 不触发，降低噪音与隐私顾虑；
+  - 可读取窗口内容（DFS 采集页面文本）、可截图（账单图片，Android 11+）；
+  - 报告 view-id、检索交互窗口，提升页面识别准确度；
+  - 10ms 节流，避免同一页面高频事件刷爆解析。
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/auto_record_a11y_desc"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:packageNames="com.tencent.mm,com.eg.android.AlipayGphone,com.unionpay,cn.gov.pbc.dcep,com.sankuai.meituan,com.sankuai.meituan.takeoutnew,com.xunmeng.pinduoduo,com.jingdong.app.mall,com.ss.android.ugc.aweme"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:notificationTimeout="10"
+    android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews|flagReportViewIds|flagRetrieveInteractiveWindows"
+    android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true" />

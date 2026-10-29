@@ -22,7 +22,7 @@ class OnboardingPage extends StatefulWidget {
 
 class _OnboardingPageState extends State<OnboardingPage>
     with WidgetsBindingObserver {
-  bool _listener = false;
+  bool _a11y = false;
   bool _overlay = false;
   bool _battery = false;
   bool _autoStartAck = false;
@@ -54,12 +54,12 @@ class _OnboardingPageState extends State<OnboardingPage>
   }
 
   Future<void> _refresh() async {
-    bool listener = false;
+    bool a11y = false;
     bool overlay = false;
     bool battery = false;
     bool storage = false;
     try {
-      listener = await AutoRecordService.isListenerEnabled();
+      a11y = await AutoRecordService.isAccessibilityEnabled();
       overlay = await AutoRecordService.isOverlayEnabled();
       battery = await AutoRecordService.isIgnoringBatteryOptimizations();
       storage = await StoragePermission.isGranted();
@@ -73,14 +73,14 @@ class _OnboardingPageState extends State<OnboardingPage>
     } catch (_) {}
     if (!mounted) return;
     setState(() {
-      _listener = listener;
+      _a11y = a11y;
       _overlay = overlay;
       _battery = battery;
       _autoStartAck = ack;
       _storage = storage;
       _checked = true;
     });
-    if (listener && overlay && battery && ack && storage) {
+    if (a11y && overlay && battery && ack && storage) {
       AppToast.showRoot('全部就绪 ✓');
     }
   }
@@ -103,7 +103,7 @@ class _OnboardingPageState extends State<OnboardingPage>
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final ready =
-        _listener && _overlay && _battery && _autoStartAck && _storage;
+        _a11y && _overlay && _battery && _autoStartAck && _storage;
     return Scaffold(
       body: SafeArea(
         child: ListView(
@@ -141,11 +141,11 @@ class _OnboardingPageState extends State<OnboardingPage>
             ),
             const SizedBox(height: 22),
             _PermissionCard(
-              icon: Icons.notifications_active_outlined,
-              title: '通知读取权限',
-              desc: '读取微信 / 支付宝 / 银行的支付通知，自动识别入账',
-              granted: _listener,
-              onOpen: AutoRecordService.openListenerSettings,
+              icon: Icons.accessibility_new,
+              title: '无障碍权限',
+              desc: '读取微信 / 支付宝支付完成页面，自动抓取金额与商户入账（核心权限）',
+              granted: _a11y,
+              onOpen: AutoRecordService.openAccessibilitySettings,
               onCheck: _refresh,
             ),
             const SizedBox(height: 12),

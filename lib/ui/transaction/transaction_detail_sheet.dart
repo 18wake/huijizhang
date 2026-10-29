@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -110,6 +112,10 @@ class _TransactionDetailSheet extends StatelessWidget {
               '分期',
               tx.installmentNo == null ? '分期中' : '第 ${tx.installmentNo} 期',
             ),
+          if (tx.imagePath != null && tx.imagePath!.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _BillImage(path: tx.imagePath!),
+          ],
           const SizedBox(height: 20),
           Row(
             children: <Widget>[
@@ -250,5 +256,61 @@ class _TransactionDetailSheet extends StatelessWidget {
     }
     await controller.removeTransaction(tx);
     navigator.pop();
+  }
+}
+
+/// 账单图片展示（无障碍自动记账截图）。点击可全屏查看；文件缺失时静默不显示。
+class _BillImage extends StatelessWidget {
+  const _BillImage({required this.path});
+
+  final String path;
+
+  @override
+  Widget build(BuildContext context) {
+    final file = File(path);
+    if (!file.existsSync()) return const SizedBox.shrink();
+    return GestureDetector(
+      onTap: () => _showFullScreen(context),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: Image.file(
+          file,
+          height: 180,
+          width: double.infinity,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+        ),
+      ),
+    );
+  }
+
+  void _showFullScreen(BuildContext context) {
+    Navigator.of(context).push(
+      PageRouteBuilder<void>(
+        opaque: false,
+        pageBuilder: (_, __, ___) => _FullScreenImage(path: path),
+      ),
+    );
+  }
+}
+
+class _FullScreenImage extends StatelessWidget {
+  const _FullScreenImage({required this.path});
+
+  final String path;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () => Navigator.of(context).pop(),
+      child: Scaffold(
+        backgroundColor: Colors.black87,
+        body: Center(
+          child: InteractiveViewer(
+            child: Image.file(File(path), errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+          ),
+        ),
+      ),
+    );
   }
 }

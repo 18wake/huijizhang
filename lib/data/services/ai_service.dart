@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'dart:io';
 
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/categories.dart';
@@ -116,6 +117,27 @@ class AiIconRegistry {
   /// 新建一个「生成中」占位图标名，立即可用（先显示星形占位）。
   static String newPendingName() =>
       '$pendingPrefix${DateTime.now().microsecondsSinceEpoch}';
+
+  /// 按描述生成**确定性**占位图标名：同一描述永远映射到同一个名字。
+  ///
+  /// 这是「生成完成自动替换」的关键一环——旧版每次生成都用时间戳新建名字，
+  /// 一旦某次生成失败，引用旧占位名的分类就成了永远填不上的孤儿（重试生成的
+  /// 是新名字，旧名字的星形永远不变）。改成按描述哈希命名后：
+  ///   重试同一描述 → 同名 → 成功后旧分类自动回填成成品；
+  ///   相同描述重复生成 → 覆盖同名 SVG → 所有引用处一起换新图。
+  /// 哈希用 FNV-1a 手写（Dart 的 String.hashCode 不保证跨次启动稳定）。
+  static String pendingNameFor(String description) {
+    final d = description.trim();
+    if (d.isEmpty) {
+      return newPendingName();
+    }
+    var h = 0x811c9dc5;
+    for (final cu in d.codeUnits) {
+      h ^= cu;
+      h = (h * 0x01000193) & 0xFFFFFFFF;
+    }
+    return '$pendingPrefix$h';
+  }
 
   /// 后台生成完成后用真实 SVG 替换占位名，UI 自动换成成品。
   static Future<void> resolvePending(String pendingName, String svg) async {
@@ -365,14 +387,23 @@ class AiService {
   }
 
   /// AI 图标生成：返回可渲染的 SVG 源码，失败返回 null。
+  ///
+  /// 修复「生成了但不自动替换」：
+  /// 1. maxTokens 2048→4096——SVG 动辄超 2000 token，截断的 SVG 解析不过；
+  /// 2. 入库前用 flutter_svg 实际解析校验——坏 SVG 不入库（存进去只会渲染空白，
+  ///    占位星形都回不来）；解析不过时诚实返回 null，由调用方提示重试；
+  /// 3. 全程 debugPrint 诊断（模型无响应 / 无 svg 标签 / 解析失败），便于排查。
   static Future<String?> generateIcon(String description) async {
     if (!(await enabled)) return null;
     final reply = await chat(
       AiPrompts.icon(description: description),
-      timeout: const Duration(seconds: 45),
-      maxTokens: 2048,
+      timeout: const Duration(seconds: 60),
+      maxTokens: 4096,
     );
-    if (reply == null) return null;
+    if (reply == null) {
+      debugPrint('[AiIcon] 生成失败：模型无响应 / 超时（60s）');
+      return null;
+    }
     var svg = AiPrompts.stripFences(reply).trim();
     // 个别模型把 SVG 裹在 JSON 里返回：{"svg": "<svg ..."}
     if (svg.startsWith('{')) {
@@ -388,12 +419,38 @@ class AiService {
     }
     final lower = svg.toLowerCase();
     final start = lower.indexOf('<svg');
-    if (start < 0) return null;
+    if (start < 0) {
+      debugPrint('[AiIcon] 生成失败：回复无 <svg> 标签（前 120 字：'
+          '${reply.substring(0, reply.length.clamp(0, 120))}）');
+      return null;
+    }
     if (start > 0) svg = svg.substring(start);
     final end = svg.toLowerCase().indexOf('</svg>');
-    if (end >= 0) return svg.substring(0, end + 6);
-    // 结果被截断（缺闭合标签）：补上闭合尽量救活，而不是整段丢弃
-    return '$svg</svg>';
+    if (end >= 0) {
+      svg = svg.substring(0, end + 6);
+    } else {
+      // 结果被截断（缺闭合标签）：补上闭合尽量救活，而不是整段丢弃
+      svg = '$svg</svg>';
+    }
+    // 渲染校验：与显示端同一条解析通路，解析不过的一律拒绝入库
+    if (!await isValidSvg(svg)) {
+      debugPrint('[AiIcon] 生成失败：SVG 解析不过（长度 ${svg.length}，'
+          '疑似截断后补合仍无效），已拒绝入库');
+      return null;
+    }
+    return svg;
+  }
+
+  /// SVG 渲染校验：能否被 flutter_svg 真正解析。
+  /// 占位图标的最终归宿是 SvgPicture 渲染，这里用同一条解析通路提前验货。
+  static Future<bool> isValidSvg(String svg) async {
+    try {
+      final info = await vg.loadPicture(SvgStringLoader(svg), null);
+      info.picture.dispose();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// AI 可输出的分类 key 白名单（与悬浮窗 / 分类体系一致）。

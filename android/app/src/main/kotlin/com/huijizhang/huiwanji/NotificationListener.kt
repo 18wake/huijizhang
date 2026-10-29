@@ -134,7 +134,7 @@ private const val KEY_DIAG_DATE = "diag_log_date"
         )
 
         /** 自动记账总开关（与 Flutter shared_preferences 同一存储文件）。 */
-        private fun isAutoRecordEnabled(context: Context): Boolean {
+        internal fun isAutoRecordEnabled(context: Context): Boolean {
             return try {
                 context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
                     .getBoolean("flutter.settings.auto_record_enabled", true)
@@ -323,7 +323,7 @@ private const val KEY_DIAG_DATE = "diag_log_date"
         }
 
         /** 记录本次金额，返回是否为「5 分钟内同金额」的疑似重复（仅影响弹窗提示与默认值）。 */
-        private fun markRecentAndGetDuplicate(context: Context, amount: Double): Boolean {
+        internal fun markRecentAndGetDuplicate(context: Context, amount: Double): Boolean {
             if (amount <= 0.0) return false
             return synchronized(LOCK) {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -365,7 +365,7 @@ private const val KEY_DIAG_DATE = "diag_log_date"
         }
 
         /** 入队（同一通知去重，超上限丢最旧），并刷新常驻状态通知。 */
-        private fun enqueue(context: Context, item: JSONObject) {
+        internal fun enqueue(context: Context, item: JSONObject) {
             val captured = synchronized(LOCK) {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 val arr = JSONArray(prefs.getString(KEY_PENDING, "[]") ?: "[]")
@@ -507,6 +507,14 @@ private const val KEY_DIAG_DATE = "diag_log_date"
             val pkg = posted.packageName ?: return
             // 忽略本应用自身的通知，避免自触发
             if (pkg == packageName) return
+
+            // 无障碍自动记账已启用并连接时，通知通道退居二线——由无障碍读取支付完成页，
+            // 信息更完整且不依赖推送；通知捕获只在无障碍未启用时作为兜底。
+            if (AutoRecordAccessibilityService.isAccessibilityEnabled(this) &&
+                AutoRecordAccessibilityService.isAccessibilityConnected(this)
+            ) {
+                return
+            }
 
             val notification = posted.notification ?: return
             val flags = notification.flags

@@ -50,7 +50,9 @@ Future<String?> pickAiIcon(BuildContext context,
     return null;
   }
   // 不等生成完成：先返回星形占位图标名让流程继续，后台生成完成后自动替换。
-  final pending = AiIconRegistry.newPendingName();
+  // 占位名按描述确定性生成：同描述重试 → 同名 → 成功后所有引用该占位名的
+  // 分类（含此前失败留下的孤儿占位）一并自动回填成成品。
+  final pending = AiIconRegistry.pendingNameFor(desc);
   AppToast.show(context, 'AI 正在后台生成图标，生成后自动替换…');
   unawaited(_generateInBackground(pending, desc));
   return pending;
@@ -65,8 +67,8 @@ Future<void> _generateInBackground(String pending, String desc) async {
     await CategoryIconMirror.sync(<String>[pending]);
     AppToast.showRoot('AI 图标已生成，已自动替换 ✓', duration: const Duration(milliseconds: 2400));
   } else {
-    AppToast.showRoot('AI 图标生成失败，暂保留占位图标（可再点「AI 生成图标」重试）',
-        duration: const Duration(milliseconds: 3200));
+    AppToast.showRoot('AI 图标生成失败，占位图标保留；再点「AI 生成图标」用同样描述重试，成功后会自动替换',
+        duration: const Duration(milliseconds: 3600));
   }
 }
 

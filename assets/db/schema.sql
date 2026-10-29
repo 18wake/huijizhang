@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS transactions (
     is_installment    INTEGER NOT NULL DEFAULT 0,
     periodic_bill_id  INTEGER,
     installment_no    TEXT,
+    image_path        TEXT,
     created_at        INTEGER NOT NULL,
     updated_at        INTEGER NOT NULL,
     deleted_at        INTEGER,

@@ -105,6 +105,22 @@ class MainActivity : FlutterActivity() {
                     startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     result.success(true)
                 }
+                // ───────────── 无障碍自动记账（与通知监听互补）─────────────
+                // 无障碍服务是否已在系统设置中开启
+                "isAccessibilityEnabled" ->
+                    result.success(AutoRecordAccessibilityService.isAccessibilityEnabled(this))
+                // 无障碍服务是否处于已连接健康状态
+                "isAccessibilityConnected" ->
+                    result.success(AutoRecordAccessibilityService.isAccessibilityConnected(this))
+                // 跳转系统「无障碍」设置页（用户手动开启「汇记账无障碍自动记账」）
+                "openAccessibilitySettings" -> {
+                    try {
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        result.success(true)
+                    } catch (_: Throwable) {
+                        result.success(false)
+                    }
+                }
                 // 请求常驻通知的运行时权限（Android 13+ POST_NOTIFICATIONS）
                 "requestNotifPermission" -> {
                     requestNotifPermission()

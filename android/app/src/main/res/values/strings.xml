@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 无障碍自动记账服务描述（系统无障碍设置页展示给用户） -->
+    <string name="auto_record_a11y_desc">用于自动捕获微信、支付宝等应用的支付完成页面，提取金额与商户信息生成账单。仅在支付类应用页面本地识别，不上传任何页面内容。</string>
+</resources>

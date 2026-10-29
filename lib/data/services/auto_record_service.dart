@@ -23,6 +23,8 @@ class RawNotificationItem {
     this.category,
     this.wallet,
     this.shown = true,
+    this.pageType,
+    this.screenshotPath,
   });
 
   final String id;
@@ -44,6 +46,13 @@ class RawNotificationItem {
   /// 该笔按默认策略入账后记为「待补分类」，下次进 App 弹面板让用户补选。
   final bool shown;
 
+  /// 无障碍侧命中的页面类型（如 WeChatPaySuccess / AlipayTransfer），
+  /// 通知监听侧为 null。仅用于诊断与未来精析，当前不参与解析。
+  final String? pageType;
+
+  /// 无障碍侧截图支付完成页的本地文件路径（可空）。
+  final String? screenshotPath;
+
   factory RawNotificationItem.fromMap(Map<String, dynamic> m) {
     final millis = m['time'];
     return RawNotificationItem(
@@ -58,6 +67,8 @@ class RawNotificationItem {
       category: m['category'] as String?,
       wallet: m['wallet'] as String?,
       shown: m['shown'] as bool? ?? true,
+      pageType: m['pageType'] as String?,
+      screenshotPath: m['screenshotPath'] as String?,
     );
   }
 }
@@ -210,6 +221,41 @@ class AutoRecordService {
       await _channel.invokeMethod<void>('openListenerSettings');
     } on PlatformException {
       // 忽略：通道不可用时无需跳转
+    } on MissingPluginException {
+      // 忽略
+    }
+  }
+
+  /// ───────────── 无障碍自动记账（与通知监听互补）─────────────
+
+  /// 无障碍服务是否已在系统设置中开启。
+  static Future<bool> isAccessibilityEnabled() async {
+    try {
+      return await _channel.invokeMethod<bool>('isAccessibilityEnabled') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 无障碍服务是否处于已连接健康状态（onServiceConnected 置 true）。
+  static Future<bool> isAccessibilityConnected() async {
+    try {
+      return await _channel.invokeMethod<bool>('isAccessibilityConnected') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 跳转系统「无障碍」设置页（用户手动开启「汇记账无障碍自动记账」）。
+  static Future<void> openAccessibilitySettings() async {
+    try {
+      await _channel.invokeMethod<void>('openAccessibilitySettings');
+    } on PlatformException {
+      // 忽略
     } on MissingPluginException {
       // 忽略
     }
@@ -395,7 +441,8 @@ class AutoRecordService {
         continue;
       }
       final rowId = await transactions.insert(
-          _toTransaction(resolved, targetBook, wallet: wallet, aiRefined: aiRefined));
+          _toTransaction(resolved, targetBook,
+              wallet: wallet, aiRefined: aiRefined, imagePath: item.screenshotPath));
       if (wallet.isNotEmpty) {
         // 悬浮窗「+ 新建」的钱包在这里落库，保证资产页可见。
         // 失败绝不影响记账（测试环境/无 path_provider 时静默降级）。
@@ -661,6 +708,7 @@ class AutoRecordService {
     int accountBookId, {
     String wallet = '',
     bool aiRefined = false,
+    String? imagePath,
   }) {
     final defs = AppCategories.of(c.type);
     CategoryDef? def;
@@ -683,6 +731,7 @@ class AutoRecordService {
       billTime: c.time,
       accountBookId: accountBookId,
       wallet: wallet,
+      imagePath: imagePath,
     );
   }
 }

@@ -86,36 +86,36 @@ class _SettingsPageState extends State<SettingsPage> {
               children: <Widget>[
                 MiuixSwitchPreference(
                   startAction:
-                      _settingIcon(context, Icons.notifications_active_outlined),
-                  title: '通知自动记账',
+                      _settingIcon(context, Icons.accessibility_new),
+                  title: '无障碍自动记账',
                   summary:
-                      '监听微信 / 支付宝等支付通知，识别金额与收支方向自动入账',
+                      '读取微信 / 支付宝支付完成页面，自动抓取金额与商户入账（已启用 AI 精析时会用大模型修正识别结果）',
                   value: auto.enabled,
                   onChanged: (value) => _toggleAutoRecord(context, auto, value),
                 ),
                 ListTile(
-                  leading: _settingIcon(context, Icons.notifications_none),
-                  title: const Text('通知读取权限'),
+                  leading: _settingIcon(context, Icons.accessibility),
+                  title: const Text('无障碍服务'),
                   subtitle: Text(
-                    switch ((auto.listenerEnabled, auto.serviceConnected)) {
+                    switch ((auto.a11yEnabled, auto.a11yConnected)) {
                       (false, _) =>
-                        '未授权 · 需在系统设置中开启「汇记账自动记账」',
-                      (true, true) => '已授权 · 服务运行中，支付通知将自动解析入账',
+                        '未授权 · 需在系统无障碍设置中开启「汇记账无障碍自动记账」',
+                      (true, true) => '已授权 · 服务运行中，支付完成页将自动抓取入账',
                       (true, false) =>
-                        '已授权 · 服务未连接（升级后可能失联），点「修复」重新连接',
+                        '已授权 · 服务未连接，可在系统设置中关闭再重新开启',
                     },
                   ),
-                  trailing: auto.listenerEnabled
-                      ? (auto.serviceConnected
-                          ? null
-                          : TextButton(
-                              onPressed: () => _repairService(context, auto),
-                              child: const Text('修复'),
-                            ))
+                  trailing: auto.a11yEnabled
+                      ? (auto.a11yConnected
+                          ? const Icon(Icons.check_circle, color: Colors.green)
+                          : const Icon(Icons.error_outline, color: Colors.orange))
                       : TextButton(
-                          onPressed: () => _openListenerSettings(context, auto),
+                          onPressed: () => _openAccessibilitySettings(context, auto),
                           child: const Text('去授权'),
                         ),
+                  onTap: auto.a11yEnabled
+                      ? () => _openAccessibilitySettings(context, auto)
+                      : null,
                 ),
                 ListTile(
                   leading:
@@ -144,7 +144,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   title: const Text('立即同步'),
                   subtitle: Text(
                     auto.lastSyncAt == null
-                        ? '手动拉取暂存的支付通知并入账'
+                        ? '手动拉取暂存的支付页面并入账'
                         : '上次同步：${_fmtTime(auto.lastSyncAt!)}'
                             ' · 新增 ${auto.lastSyncCount} 笔',
                   ),
@@ -153,7 +153,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 ListTile(
                   leading: _settingIcon(context, Icons.rule_folder_outlined),
                   title: const Text('跳过记录'),
-                  subtitle: const Text('查看未入账的通知（解析失败 / 重复），用于排查漏记'),
+                  subtitle: const Text('查看未入账的页面（解析失败 / 重复），用于排查漏记'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => _showSkipLog(context),
                 ),
@@ -515,15 +515,6 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  /// 修复监听服务（问题②）：立即修复 + 轮询验证，过程与结果 toast 由
-  /// repairService 统一给出（正在修复 / 修复成功 / 转系统设置）。
-  Future<void> _repairService(
-    BuildContext context,
-    AutoRecordController auto,
-  ) async {
-    await auto.repairService();
-  }
-
   Future<void> _toggleAutoRecord(
     BuildContext context,
     AutoRecordController auto,
@@ -537,7 +528,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (context.mounted) {
       AppToast.show(
         context,
-        value ? '已开启通知自动记账' : '已关闭通知自动记账',
+        value ? '已开启无障碍自动记账' : '已关闭无障碍自动记账',
       );
     }
   }
@@ -624,15 +615,13 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Future<void> _openListenerSettings(
+  Future<void> _openAccessibilitySettings(
     BuildContext context,
     AutoRecordController auto,
   ) async {
-    await auto.openListenerSettings();
-    // 从系统设置返回后刷新授权状态
-    await auto.refreshListenerStatus();
-    if (context.mounted && auto.listenerEnabled) {
-      AppToast.show(context, '通知读取权限已开启');
+    await auto.openAccessibilitySettings();
+    if (context.mounted && auto.a11yEnabled) {
+      AppToast.show(context, '无障碍自动记账已开启');
     }
   }
 

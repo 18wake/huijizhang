@@ -281,14 +281,17 @@ object AutoRecordOverlay {
         wm.addView(root, params)
         request.view = root
         request.shown = true
-        // 入场动画（0.6.0）：淡入 + 轻微放大，柔和不生硬
+        // 入场动画：向上位移 + 弹性放大 + 淡入（OvershootInterpolator 轻微回弹，有「弹出」感）
+        val density = request.appContext.resources.displayMetrics.density
+        val slideUp = 90f * density // 起始位置下移 90dp，向终点滑入
         root.alpha = 0f
-        root.scaleX = 0.92f
-        root.scaleY = 0.92f
+        root.scaleX = 0.86f
+        root.scaleY = 0.86f
+        root.translationY = slideUp
         root.animate()
-            .alpha(1f).scaleX(1f).scaleY(1f)
-            .setDuration(220)
-            .setInterpolator(android.view.animation.DecelerateInterpolator())
+            .alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
+            .setDuration(340)
+            .setInterpolator(android.view.animation.OvershootInterpolator(1.2f))
             .start()
         NotificationListener.log(
             request.appContext,
@@ -358,11 +361,13 @@ object AutoRecordOverlay {
         val wm = request.windowManager
         request.windowManager = null
         if (view != null && wm != null) {
-            // 退场动画（0.6.0）：淡出 + 轻微缩小后再移除；回调不等动画，账目即时生效
+            // 退场动画：向下滑出 + 加速淡出 + 轻微缩小；回调不等动画，账目即时生效
+            val density = request.appContext.resources.displayMetrics.density
             try {
                 view.animate()
-                    .alpha(0f).scaleX(0.94f).scaleY(0.94f)
-                    .setDuration(150)
+                    .alpha(0f).scaleX(0.96f).scaleY(0.96f).translationY(60f * density)
+                    .setDuration(200)
+                    .setInterpolator(android.view.animation.AccelerateInterpolator())
                     .withEndAction {
                         try {
                             wm.removeView(view)
