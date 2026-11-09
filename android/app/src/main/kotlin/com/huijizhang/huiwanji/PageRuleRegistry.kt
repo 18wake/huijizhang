@@ -92,6 +92,58 @@ object PageRuleRegistry {
             Rule("DcepPaySuccess", listOf("支付成功")),
             Rule("DcepTransferSuccess", listOf("转账成功")),
         ),
+        // ───── 电商 / 本地生活 / 出行（参照开源自动记账项目的覆盖面扩充）─────
+        "com.taobao.taobao" to listOf(
+            Rule("TaobaoPaySuccess", listOf("付款成功")),
+            Rule("TaobaoOrderDetail", listOf("交易成功", "实付款")),
+        ),
+        "com.tmall.wireless" to listOf(
+            Rule("TmallPaySuccess", listOf("付款成功")),
+            Rule("TmallOrderDetail", listOf("交易成功", "实付款")),
+        ),
+        "com.jd.jrapp" to listOf(
+            Rule("JdFinancePaySuccess", listOf("支付成功")),
+        ),
+        "me.ele" to listOf(
+            Rule("ElemePaySuccess", listOf("支付成功")),
+            Rule("ElemeOrderDetail", listOf("订单已支付")),
+        ),
+        "com.dianping.v1" to listOf(
+            Rule("DianpingPaySuccess", listOf("支付成功")),
+        ),
+        "com.sdu.didi.psnger" to listOf(
+            Rule("DidiPaySuccess", listOf("支付成功")),
+            Rule("DidiOrderPaid", listOf("行程结束", "实付")),
+        ),
+        "ctrip.android.view" to listOf(
+            Rule("CtripPaySuccess", listOf("支付成功")),
+        ),
+        "com.tongcheng.android" to listOf(
+            Rule("TongchengPaySuccess", listOf("支付成功")),
+        ),
+        "com.MobileTicket" to listOf(
+            Rule("RailwayPaySuccess", listOf("支付成功")),
+        ),
+        "com.suning.mobile.ebuy" to listOf(
+            Rule("SuningPaySuccess", listOf("支付成功")),
+        ),
+        "com.ubmain" to listOf(
+            Rule("VipPaySuccess", listOf("支付成功")),
+        ),
+        "com.netease.yanxuan" to listOf(
+            Rule("YanxuanPaySuccess", listOf("支付成功")),
+        ),
+        "com.taobao.idlefish" to listOf(
+            Rule("XianyuPaySuccess", listOf("付款成功")),
+            Rule("XianyuBillDetail", listOf("交易成功", "实付款")),
+        ),
+        "com.wuba.zhuanzhuan" to listOf(
+            Rule("ZhuanzhuanPaySuccess", listOf("支付成功")),
+        ),
+        "com.ss.android.ugc.aweme.lite" to listOf(
+            Rule("DouyinLitePaySuccess", listOf("支付成功", "支付方式")),
+            Rule("DouyinLiteOrderDetail", listOf("支付成功", "交易单号")),
+        ),
     )
 
     /**

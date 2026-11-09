@@ -1,0 +1,2 @@
+lib\src\theme\miuix\glass\miuix_glass_material.dart:64:   List<MiuixGlassColorLayer> get layers => [first, ?second, ?third];
+lib\src\theme\miuix\glass\internal\popup_layout.dart:31:   }) : super(children: [panel, content, ?anchorContent]);

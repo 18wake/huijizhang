@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/constants/app_icons.dart';
 import '../core/constants/categories.dart';
 import '../data/services/category_icon_mirror.dart';
+import '../data/services/notification_parser.dart';
 
 /// 自定义分类（用户自己添加的分类名 + 自选彩色图标）。
 ///
@@ -167,13 +168,22 @@ class CustomCategories extends ChangeNotifier {
   /// 重建 custom key → 图标名 注册表与图标覆盖表。
   void _rebuildRegistry() {
     _iconByKey.clear();
+    final names = <int, List<(String, String)>>{};
     for (final type in const <int>[0, 1, 2]) {
       final entries = _prefs.getStringList('$_prefix$type') ?? const <String>[];
+      final list = <(String, String)>[];
       for (final entry in entries) {
         final (name, icon) = _split(entry);
-        _iconByKey['custom:$type:$name'] = icon;
+        final key = customDef(type, entry).key;
+        _iconByKey[key] = icon;
+        list.add((key, name));
       }
+      names[type] = list;
     }
+    // 自动记账分类匹配用：用户新建的分类名立即参与文本命中。
+    NotificationParser.customCategoryNames
+      ..clear()
+      ..addAll(names);
     _overrideByKey.clear();
     for (final entry in _prefs.getKeys()) {
       if (entry.startsWith(_overridePrefix)) {

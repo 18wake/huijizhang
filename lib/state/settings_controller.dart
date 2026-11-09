@@ -1,22 +1,28 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 本地设置：暗黑模式、密码锁、已使用天数。
+import '../core/constants/app_icons.dart';
+
+/// 本地设置：暗黑模式、密码锁、已使用天数、图标包。
 /// 全部只写 SharedPreferences（本机键值），不联网、不上传。
 class SettingsController extends ChangeNotifier {
-  SettingsController(this._prefs);
+  SettingsController(this._prefs) {
+    // 启动即恢复上次选定的图标包（全局渲染从第一帧就生效）。
+    AppIcons.packNotifier.value = iconPack;
+  }
 
   static const String _keyThemeMode = 'settings.theme_mode';
   static const String _keyLockEnabled = 'settings.lock_enabled';
   static const String _keyLockPin = 'settings.lock_pin';
   static const String _keyFirstOpen = 'settings.first_open_at';
+  static const String _keyIconPack = 'settings.icon_pack';
 
   final SharedPreferences _prefs;
 
-  /// 抽屉用户信息（本地固定值，无账号系统）
+  /// 抽屉用户信息（本机固定值）
   static const String userName = 'langwei';
   static const String bookName = '日常账本';
-  static const String appVersion = 'v8.0.1.1029';
+  static const String appVersion = 'v9.0.0.1109';
 
   static Future<SettingsController> load() async =>
       SettingsController(await SharedPreferences.getInstance());
@@ -58,6 +64,19 @@ class SettingsController extends ChangeNotifier {
 
   Future<void> setLockPin(String pin) async {
     await _prefs.setString(_keyLockPin, pin);
+    notifyListeners();
+  }
+
+  /// 图标包：彩色经典（fluent）/ 简约浅蓝（material）。默认彩色经典。
+  IconPack get iconPack =>
+      _prefs.getString(_keyIconPack) == 'material'
+          ? IconPack.material
+          : IconPack.fluent;
+
+  set iconPack(IconPack value) {
+    _prefs.setString(
+        _keyIconPack, value == IconPack.material ? 'material' : 'fluent');
+    AppIcons.packNotifier.value = value;
     notifyListeners();
   }
 

@@ -184,7 +184,7 @@ class AiIconRegistry {
   }
 }
 
-/// AI 增强服务：支付通知精析 + AI 图标生成（OpenAI 兼容接口）。
+/// AI 增强服务：支付页面精析（无障碍自动记账）+ AI 图标生成（OpenAI 兼容接口）。
 ///
 /// 所有失败路径都返回 null 让调用方回退原逻辑，绝不影响记账主流程。
 class AiService {
@@ -334,7 +334,68 @@ class AiService {
     }
   }
 
-  /// 支付通知精析：AI 返回修正后的候选；未开启 / 调用失败 / 结果非法 → null（回退规则解析）。
+  /// 多模态对话：把一张图片连同提示词发给「截图 AI 识别记账」用。
+  ///
+  /// 采用 OpenAI 兼容的 `image_url` + data URL 格式，不内置任何本地 OCR 模型，
+  /// 因此 APK 体积不变；模型不支持视觉时会返回 null，调用方需降级到手动文本输入。
+  static Future<String?> chatWithImage(
+    String prompt,
+    Uint8List imageBytes, {
+    String mimeType = 'image/jpeg',
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    final c = await config();
+    if (!c.usable) return null;
+    HttpClient? client;
+    try {
+      client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+      final base = c.baseUrl.endsWith('/')
+          ? c.baseUrl.substring(0, c.baseUrl.length - 1)
+          : c.baseUrl;
+      final req = await client
+          .postUrl(Uri.parse('$base/chat/completions'))
+          .timeout(timeout);
+      req.headers.set('Content-Type', 'application/json');
+      req.headers.set('Authorization', 'Bearer ${c.token}');
+      final payload = <String, Object?>{
+        'model': c.model,
+        'messages': <Map<String, Object?>>[
+          <String, Object?>{
+            'role': 'user',
+            'content': <Object>[
+              <String, Object?>{'type': 'text', 'text': prompt},
+              <String, Object?>{
+                'type': 'image_url',
+                'image_url': <String, Object?>{
+                  'url': 'data:$mimeType;base64,${base64Encode(imageBytes)}',
+                },
+              },
+            ],
+          },
+        ],
+        'temperature': 0.1,
+        'max_tokens': 600,
+      };
+      req.add(utf8.encode(jsonEncode(payload)));
+      final resp = await req.close().timeout(timeout);
+      final body = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode != 200) return null;
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final choices = json['choices'] as List<dynamic>?;
+      if (choices == null || choices.isEmpty) return null;
+      final message =
+          (choices.first as Map<String, dynamic>)['message'] as Map<String, dynamic>?;
+      final content = message?['content'];
+      return content is String && content.trim().isNotEmpty ? content : null;
+    } catch (_) {
+      return null;
+    } finally {
+      client?.close(force: true);
+    }
+  }
+
+  /// 支付页面精析（仅无障碍抓取的页面文本）：AI 返回修正后的候选；
+  /// 未开启 / 调用失败 / 结果非法 → null（回退规则解析）。
   static Future<AutoRecordCandidate?> refineNotification({
     required String title,
     required String body,

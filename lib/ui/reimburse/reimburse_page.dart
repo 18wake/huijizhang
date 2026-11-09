@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_miuix/miuix.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/models/transaction.dart';
 import '../../data/repositories/transaction_repository.dart';
 import '../../state/home_controller.dart';
+import '../common/hero_kit.dart';
 import '../home/widgets/bill_list.dart';
 
 /// ★ 报销管理（二期）：汇总「可报销 / 已报销」账单，看板 + 分组流水。
@@ -51,7 +50,6 @@ class _ReimbursePageState extends State<ReimbursePage> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final pending =
         _all.where((tx) => tx.reimburseStatus == 1).toList(growable: false);
     final done =
@@ -69,17 +67,17 @@ class _ReimbursePageState extends State<ReimbursePage> {
       appBar: AppBar(
         title: const Text('报销管理'),
         bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(46),
+          preferredSize: const Size.fromHeight(52),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: Row(
-              children: <Widget>[
-                _tabChip(isDark, '全部', 0, _all.length),
-                const SizedBox(width: 8),
-                _tabChip(isDark, '待报销', 1, pending.length),
-                const SizedBox(width: 8),
-                _tabChip(isDark, '已报销', 2, done.length),
+            child: AnimatedSegmentedControl(
+              labels: <String>[
+                '全部 ${_all.length}',
+                '待报销 ${pending.length}',
+                '已报销 ${done.length}',
               ],
+              index: _tab,
+              onChanged: (i) => setState(() => _tab = i),
             ),
           ),
         ),
@@ -92,21 +90,19 @@ class _ReimbursePageState extends State<ReimbursePage> {
               children: <Widget>[
                 Expanded(
                   child: _summaryCard(
-                    context,
                     title: '待报销',
                     count: pending.length,
                     amount: pendingSum,
-                    color: AppTheme.expense(isDark),
+                    colors: HeroPalette.blue,
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: _summaryCard(
-                    context,
                     title: '已报销',
                     count: done.length,
                     amount: doneSum,
-                    color: AppTheme.income(isDark),
+                    colors: HeroPalette.green,
                   ),
                 ),
               ],
@@ -130,61 +126,45 @@ class _ReimbursePageState extends State<ReimbursePage> {
     );
   }
 
-  Widget _tabChip(bool isDark, String label, int value, int count) {
-    final selected = _tab == value;
-    return Expanded(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: () => setState(() => _tab = value),
-        child: Container(
-          height: 34,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: selected ? AppTheme.primary : AppTheme.iconBackground(isDark),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Text(
-            '$label $count',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: selected ? Colors.white : AppTheme.iconForeground(isDark),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _summaryCard(
-    BuildContext context, {
+  Widget _summaryCard({
     required String title,
     required int count,
     required double amount,
-    required Color color,
+    required List<Color> colors,
   }) {
-    return MiuixCard(
-      insideMargin: const EdgeInsets.all(14),
+    return HeroCard(
+      colors: colors,
+      padding: const EdgeInsets.all(14),
+      radius: 16,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Text(
             title,
-            style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+            style: TextStyle(
+              fontSize: 12,
+              color: Colors.white.withValues(alpha: 0.72),
+            ),
           ),
           const SizedBox(height: 6),
-          Text(
-            Fmt.money(amount),
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              color: color,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              Fmt.money(amount),
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
+              ),
             ),
           ),
           const SizedBox(height: 2),
           Text(
             '$count 笔',
-            style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+            style: TextStyle(
+              fontSize: 11,
+              color: Colors.white.withValues(alpha: 0.66),
+            ),
           ),
         ],
       ),

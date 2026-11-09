@@ -1,7 +1,6 @@
 package com.huijizhang.huiwanji
 
 import android.accessibilityservice.AccessibilityService
-import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
@@ -54,6 +53,21 @@ class AutoRecordAccessibilityService : AccessibilityService() {
             "com.xunmeng.pinduoduo",        // 拼多多
             "com.jingdong.app.mall",        // 京东
             "com.ss.android.ugc.aweme",     // 抖音
+            "com.taobao.taobao",            // 淘宝
+            "com.tmall.wireless",           // 天猫
+            "com.jd.jrapp",                 // 京东金融
+            "me.ele",                       // 饿了么
+            "com.dianping.v1",              // 大众点评
+            "com.sdu.didi.psnger",          // 滴滴出行
+            "ctrip.android.view",           // 携程
+            "com.tongcheng.android",        // 同程旅行
+            "com.MobileTicket",             // 铁路12306
+            "com.suning.mobile.ebuy",       // 苏宁易购
+            "com.ubmain",                   // 唯品会
+            "com.netease.yanxuan",          // 网易严选
+            "com.taobao.idlefish",          // 闲鱼
+            "com.wuba.zhuanzhuan",          // 转转
+            "com.ss.android.ugc.aweme.lite", // 抖音极速版
         )
 
         // 包名 → 来源标签（与 Dart NotificationParser.sourceLabels 同源）
@@ -67,6 +81,21 @@ class AutoRecordAccessibilityService : AccessibilityService() {
             "com.xunmeng.pinduoduo" to "拼多多",
             "com.jingdong.app.mall" to "京东",
             "com.ss.android.ugc.aweme" to "抖音",
+            "com.taobao.taobao" to "淘宝",
+            "com.tmall.wireless" to "天猫",
+            "com.jd.jrapp" to "京东金融",
+            "me.ele" to "饿了么",
+            "com.dianping.v1" to "大众点评",
+            "com.sdu.didi.psnger" to "滴滴出行",
+            "ctrip.android.view" to "携程",
+            "com.tongcheng.android" to "同程旅行",
+            "com.MobileTicket" to "铁路12306",
+            "com.suning.mobile.ebuy" to "苏宁易购",
+            "com.ubmain" to "唯品会",
+            "com.netease.yanxuan" to "网易严选",
+            "com.taobao.idlefish" to "闲鱼",
+            "com.wuba.zhuanzhuan" to "转转",
+            "com.ss.android.ugc.aweme.lite" to "抖音极速版",
         )
 
         // 强成功短语（完整语义，作为「交易完成页」的权威闸门）。
@@ -76,6 +105,7 @@ class AutoRecordAccessibilityService : AccessibilityService() {
             "支付成功", "付款成功", "成功付款", "成功支付", "收款成功", "成功收款",
             "转账成功", "提现成功", "充值成功", "还款成功", "已收钱",
             "转入成功", "转出成功", "代付成功", "免密支付成功", "自动扣款成功",
+            "扣款成功", "支付完成", "付款完成",
             "已全额退款", "退款成功", "买单成功", "订单已完成",
             "支付成功￥", // 支付宝「支付成功￥30.00」连写
         )
@@ -98,27 +128,39 @@ class AutoRecordAccessibilityService : AccessibilityService() {
         // 商品价格、利率等）。成功短语闸门已挡住钱包首页/聊天页，这里只需确保是「金额」
         // 而非任意数字。
         private val MONEY_REGEX = Regex(
-            "[¥￥]\\s*\\d+(?:\\.\\d{1,2})?" +
-                "|\\d+(?:\\.\\d{1,2})?\\s*元" +
-                "|人民币\\s*\\d+(?:\\.\\d{1,2})?" +
-                "|[金额款][:：]\\s*[¥￥]?\\s*\\d+(?:\\.\\d{1,2})?",
+            "[¥￥]\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?" +
+                "|\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s*元" +
+                "|人民币\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?" +
+                "|[金额款][:：]\\s*[¥￥]?\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?",
         )
 
-        // 从金额文本中取数值（去符号），用于去重与展示
-        private val NUM_REGEX = Regex("\\d+(?:\\.\\d{1,2})?")
+        // 从金额文本中取数值（去符号，兼容千分位逗号），用于去重与展示
+        private val NUM_REGEX = Regex("\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?")
 
-        /** 无障碍服务是否已在系统设置中开启。 */
+        // 页面里的完整日期（2026-10-15 / 2026.10.15 / 2026年10月15日）。
+        // 用于区分「刚发生的支付」与「历史账单详情页」：回看某笔旧账单的详情页时，
+        // 页面同样含「交易成功 + 金额」，会重复弹窗——若页面日期存在且都不是今天，跳过。
+        private val FULL_DATE_REGEX = Regex("\\d{4}[-./年]\\s*\\d{1,2}[-./月]\\s*\\d{1,2}")
+
+        /** 无障碍服务是否已在系统设置中开启。
+         *  匹配做宽松兜底：部分 ROM 写入 ENABLED_ACCESSIBILITY_SERVICES 的组件串
+         *  与 flattenToString 不完全一致（大小写/短名），改用「包含包名 + 类名」判定，
+         *  修复「明明已授权却显示未授权/感叹号」的状态误报。 */
         fun isAccessibilityEnabled(context: Context): Boolean {
             return try {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
-                val expected = ComponentName(context, AutoRecordAccessibilityService::class.java)
-                    .flattenToString()
+                val pkg = context.packageName
                 val flat = Settings.Secure.getString(
                     context.contentResolver,
                     Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
                 ) ?: return false
-                // 多个服务以 : 分隔
-                flat.split(":").any { it.equals(expected, ignoreCase = true) }
+                // 多个服务以 : 分隔；宽松匹配「包名 + 服务类名同时出现」，
+                // 兼容各 ROM 对组件串的书写差异（完整名 / 短名 / 大小写）
+                flat.split(":").any {
+                    val svc = it.trim()
+                    svc.contains(pkg, ignoreCase = true) &&
+                        svc.contains("AutoRecordAccessibilityService", ignoreCase = true)
+                }
             } catch (_: Throwable) {
                 false
             }
@@ -126,15 +168,62 @@ class AutoRecordAccessibilityService : AccessibilityService() {
 
         /** 无障碍服务是否处于「已连接」健康状态（onServiceConnected 置 true）。
          *  状态位由系统回调权威维护：onServiceConnected→true，onUnbind/onDestroy→false。
-         *  不再叠加心跳新鲜度判定——心跳只在支付事件触发时更新，服务连着但暂无支付
-         *  事件时会误判未连接（「已授权却显示感叹号」的根因）。心跳仅留作诊断。 */
+         *  掉线自检：系统设置里已关闭、或服务被回收而回调未到达时，状态位可能残留
+         *  true（假绿）——此时与系统真实状态做一致性校验并修正。
+         *  不以心跳新鲜度判定连接：支付事件稀疏时心跳不更新，会误判未连接。 */
         fun isAccessibilityConnected(context: Context): Boolean {
             return try {
-                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                    .getBoolean(KEY_A11Y_CONNECTED, false)
+                val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                if (!prefs.getBoolean(KEY_A11Y_CONNECTED, false)) return false
+                if (!isAccessibilityEnabled(context)) {
+                    markConnected(context, false)
+                    try {
+                        NotificationListener.log(
+                            context, "$TAG 自检：系统已关闭无障碍，修正连接状态位"
+                        )
+                    } catch (_: Throwable) {
+                    }
+                    return false
+                }
+                true
             } catch (_: Throwable) {
                 false
             }
+        }
+
+        /** 无障碍健康诊断（只读）：供设置页与自愈流程展示/决策。
+         *  不写系统 Secure Settings、不绕过用户授权、不尝试强开无障碍。 */
+        fun accessibilityDiagnostics(context: Context): Map<String, Any> {
+            val systemEnabled = try {
+                isAccessibilityEnabled(context)
+            } catch (_: Throwable) {
+                false
+            }
+            val connected = isAccessibilityConnected(context)
+            val heartbeat = try {
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getLong(KEY_A11Y_HEARTBEAT, 0L)
+            } catch (_: Throwable) {
+                0L
+            }
+            val idleMinutes = if (heartbeat > 0) {
+                (System.currentTimeMillis() - heartbeat) / 60000L
+            } else {
+                -1L
+            }
+            val stale = systemEnabled && !connected
+            return mapOf(
+                "systemEnabled" to systemEnabled,
+                "connected" to connected,
+                "heartbeatAt" to heartbeat,
+                "idleMinutes" to idleMinutes,
+                "stale" to stale,
+                "suggestion" to when {
+                    !systemEnabled -> "未开启无障碍权限，请在系统设置中开启"
+                    stale -> "无障碍已开启但服务未连接，请关闭后重新开启"
+                    else -> "无障碍服务运行正常"
+                },
+            )
         }
 
         private fun markConnected(context: Context, connected: Boolean) {
@@ -152,6 +241,9 @@ class AutoRecordAccessibilityService : AccessibilityService() {
 
     // windowId → 上次处理时间戳，用于同窗口去抖
     private val windowDebounce = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+
+    // 弹窗指纹（包名+金额）→ 上次弹窗时间：90 秒内同一笔支付不重复弹窗
+    private val recentPopups = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
@@ -206,6 +298,25 @@ class AutoRecordAccessibilityService : AccessibilityService() {
                 return
             }
 
+            // 历史账单详情页排除：回看某笔旧账单时页面同样含「交易成功 + 金额」，
+            // 会重复弹窗。页面里的完整日期若存在且都不是今天 → 是历史页，跳过。
+            // （刚发生的支付页要么日期是今天，要么只显示「今天 HH:mm」相对时间）
+            val dateMatches = FULL_DATE_REGEX.findAll(body).toList()
+            if (dateMatches.isNotEmpty()) {
+                val now = java.util.Calendar.getInstance()
+                val isToday = dateMatches.any { m ->
+                    val parts = NUM_REGEX.findAll(m.value).map { it.value.toIntOrNull() ?: 0 }.toList()
+                    parts.size >= 3 &&
+                        parts[0] == now.get(java.util.Calendar.YEAR) &&
+                        parts[1] == now.get(java.util.Calendar.MONTH) + 1 &&
+                        parts[2] == now.get(java.util.Calendar.DAY_OF_MONTH)
+                }
+                if (!isToday) {
+                    NotificationListener.log(this, "$TAG 过滤：历史账单详情页（页面日期非今日，$pkg）")
+                    return
+                }
+            }
+
             // ② 列表 / 历史 / 统计页排除：账单列表里每条历史都含「支付成功」，
             //    但那是历史记录不是「当前完成页」。出现列表特征词 → 跳过。
             if (LIST_PAGE_INDICATORS.any { body.contains(it) }) {
@@ -241,6 +352,23 @@ class AutoRecordAccessibilityService : AccessibilityService() {
             val pageType = PageRuleRegistry.match(pkg, body) ?: successPhrase
             val amountText = amountMatch.value
             val sourceLabel = SOURCE_LABELS[pkg] ?: "自动记账"
+            val amountNum = NUM_REGEX.find(amountText)?.value
+                ?.replace(",", "")?.toDoubleOrNull() ?: 0.0
+
+            // 同笔支付弹窗指纹去重：支付完成页停留期间内容变化（动画/倒计时）会反复
+            // 触发事件，1.5s 窗口去抖挡不住隔几秒的再触发 → 同一笔支付重复弹窗。
+            // 以「包名+金额」为指纹，90 秒内已弹过的一律不再弹。
+            val popupFp = "$pkg:" + String.format(java.util.Locale.US, "%.2f", amountNum)
+            val lastPopup = recentPopups[popupFp]
+            if (lastPopup != null && now - lastPopup < 90_000L) {
+                NotificationListener.log(this, "$TAG 过滤：同笔支付 90 秒内已弹过（$popupFp）")
+                return
+            }
+            recentPopups[popupFp] = now
+            if (recentPopups.size > 50) {
+                val cutoff = now - 10 * 60_000L
+                recentPopups.entries.removeIf { it.value < cutoff }
+            }
 
             NotificationListener.log(
                 this,
@@ -253,8 +381,6 @@ class AutoRecordAccessibilityService : AccessibilityService() {
             captureScreenshotAsync(screenshotHolder)
 
             // 疑似重复判定（5 分钟同金额，仅影响弹窗提示与默认值，最终防重在 Dart 端）
-            val amountNum = Regex("\\d+(?:\\.\\d{1,2})?").find(amountText)?.value
-                ?.toDoubleOrNull() ?: 0.0
             val isDuplicate = NotificationListener.markRecentAndGetDuplicate(this, amountNum)
             val initialCategory = AutoRecordOverlay.guessCategory(body)
 
@@ -282,6 +408,13 @@ class AutoRecordAccessibilityService : AccessibilityService() {
                     if (category != null) put("category", category)
                     if (wallet != null) put("wallet", wallet)
                     put("shown", shown)
+                    // 静默记账标记：Dart 侧据此跳过「待补分类」二次弹窗
+                    put(
+                        "silent",
+                        AutoRecordOverlay.shouldSilence(
+                            appContext, amountText, isDuplicate, initialCategory
+                        ),
+                    )
                     // 无障碍侧附加字段：页面类型（诊断）+ 截图路径（账单图片）
                     put("pageType", pageType)
                     // 截图可能仍在异步落盘中；决策时若已完成则带上路径，否则不带

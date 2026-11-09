@@ -13,6 +13,7 @@ import '../../state/home_controller.dart';
 import '../common/app_menu.dart';
 import '../common/ai_icon_picker.dart';
 import '../common/app_toast.dart';
+import '../common/hero_kit.dart';
 
 /// 快速记账弹窗：「分类网格 + 数字键盘」，弹窗内完成记一笔 / 编辑，
 /// 不跳转新页面，提升记账效率。
@@ -151,49 +152,19 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
 
   // ------------------------------------------------------- 头部：类型切换
   Widget _header(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final scheme = Theme.of(context).colorScheme;
     return Row(
       children: <Widget>[
-        for (var index = 0; index < TxType.labels.length; index++) ...<Widget>[
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(20),
-              onTap: () => setState(() {
-                _type = index;
-                _category = AppCategories.of(index).first;
-              }),
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                decoration: BoxDecoration(
-                  color: _type == index
-                      ? scheme.primaryContainer
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: _type == index
-                        ? scheme.primary
-                        : (isDark ? Colors.white24 : const Color(0xFFE6EAF0)),
-                  ),
-                ),
-                child: Text(
-                  TxType.labels[index],
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight:
-                        _type == index ? FontWeight.w600 : FontWeight.w400,
-                    color: _type == index
-                        ? scheme.primary
-                        : (isDark ? Colors.white54 : const Color(0xFF98A2B3)),
-                  ),
-                ),
-              ),
-            ),
+        Expanded(
+          child: AnimatedSegmentedControl(
+            labels: TxType.labels,
+            index: _type,
+            onChanged: (index) => setState(() {
+              _type = index;
+              _category = AppCategories.of(index).first;
+            }),
           ),
-        ],
-        const Spacer(),
+        ),
+        const SizedBox(width: 8),
         IconButton(
           onPressed: () => Navigator.of(context).pop(),
           icon: const Icon(Icons.close, size: 20),
@@ -319,16 +290,15 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(12),
           color: selected
-              ? const Color(0xFF2E7D6B)
+              // 选中 = 品牌蓝浅底（与分类格子同语言）
+              ? scheme.primary.withValues(alpha: 0.12)
               : (isDark
                   ? const Color(0x14FFFFFF)
-                  : const Color(0xFFEAF6F1)),
+                  : const Color(0xFFF0F2F6)),
           border: Border.all(
             color: selected
-                ? const Color(0xFF2E7D6B)
-                : (isDark
-                    ? Colors.white12
-                    : const Color(0x00000000)),
+                ? scheme.primary
+                : Colors.transparent,
             width: 1.6,
           ),
         ),
@@ -338,8 +308,8 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
             fontSize: 13,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
             color: selected
-                ? Colors.white
-                : (isDark ? const Color(0xFF7FD4BF) : const Color(0xFF2E7D6B)),
+                ? scheme.primary
+                : (isDark ? Colors.white70 : const Color(0xFF5B6472)),
           ),
         ),
       ),

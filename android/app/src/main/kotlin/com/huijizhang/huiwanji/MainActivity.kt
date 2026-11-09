@@ -112,6 +112,9 @@ class MainActivity : FlutterActivity() {
                 // 无障碍服务是否处于已连接健康状态
                 "isAccessibilityConnected" ->
                     result.success(AutoRecordAccessibilityService.isAccessibilityConnected(this))
+                // 无障碍健康诊断（掉线自检结果，只读）
+                "getAccessibilityDiagnostics" ->
+                    result.success(AutoRecordAccessibilityService.accessibilityDiagnostics(this))
                 // 跳转系统「无障碍」设置页（用户手动开启「汇记账无障碍自动记账」）
                 "openAccessibilitySettings" -> {
                     try {

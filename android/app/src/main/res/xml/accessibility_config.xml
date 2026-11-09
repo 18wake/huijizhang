@@ -10,7 +10,7 @@
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/auto_record_a11y_desc"
     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
-    android:packageNames="com.tencent.mm,com.eg.android.AlipayGphone,com.unionpay,cn.gov.pbc.dcep,com.sankuai.meituan,com.sankuai.meituan.takeoutnew,com.xunmeng.pinduoduo,com.jingdong.app.mall,com.ss.android.ugc.aweme"
+    android:packageNames="com.tencent.mm,com.eg.android.AlipayGphone,com.unionpay,cn.gov.pbc.dcep,com.sankuai.meituan,com.sankuai.meituan.takeoutnew,com.xunmeng.pinduoduo,com.jingdong.app.mall,com.ss.android.ugc.aweme,com.taobao.taobao,com.tmall.wireless,com.jd.jrapp,me.ele,com.dianping.v1,com.sdu.didi.psnger,ctrip.android.view,com.tongcheng.android,com.MobileTicket,com.suning.mobile.ebuy,com.ubmain,com.netease.yanxuan,com.taobao.idlefish,com.wuba.zhuanzhuan,com.ss.android.ugc.aweme.lite"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:notificationTimeout="10"
     android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews|flagReportViewIds|flagRetrieveInteractiveWindows"

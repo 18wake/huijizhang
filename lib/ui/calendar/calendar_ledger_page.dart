@@ -13,6 +13,7 @@ import '../../data/repositories/transaction_repository.dart';
 import '../../state/custom_categories.dart';
 import '../../state/home_controller.dart';
 import '../common/app_menu.dart';
+import '../common/hero_kit.dart';
 import '../common/wheel_date_picker.dart';
 import '../quick_entry/quick_entry_sheet.dart';
 import '../transaction/transaction_detail_sheet.dart';
@@ -389,12 +390,11 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
         child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          // 分段式 Tab：收&支 / 结余 / 收入 / 支出（过滤下方当日账单）
-          Row(
-            children: <Widget>[
-              for (var i = 0; i < _tabs.length; i++)
-                Expanded(child: _segment(i, isDark)),
-            ],
+          // 分段式 Tab：收&支 / 收入 / 支出（过滤下方当日账单）
+          AnimatedSegmentedControl(
+            labels: _tabs,
+            index: _tabIndex,
+            onChanged: (i) => setState(() => _tabIndex = i),
           ),
           const SizedBox(height: 12),
           // 月度数据：仅「收&支」Tab 显示整行小字
@@ -588,34 +588,6 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
     if (mounted) {
       await _loadMonth(_focusedDay);
     }
-  }
-
-  Widget _segment(int index, bool isDark) {
-    final bool selected = _tabIndex == index;
-    return GestureDetector(
-      onTap: () => setState(() => _tabIndex = index),
-      child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 4),
-        padding: const EdgeInsets.symmetric(vertical: 7),
-        decoration: BoxDecoration(
-          color: selected
-              ? AppTheme.primary
-              : (isDark ? Colors.white10 : const Color(0xFFF0F2F5)),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          _tabs[index],
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-            color: selected
-                ? Colors.white
-                : (isDark ? Colors.white70 : const Color(0xFF5B6472)),
-          ),
-        ),
-      ),
-    );
   }
 
   // ------------------------------------------------------------- 悬浮按钮

@@ -495,8 +495,7 @@ class _PlanEditorState extends State<_PlanEditor> {
               controller: _name,
               maxLength: 20,
               decoration: const InputDecoration(
-                labelText: '名称',
-                hintText: '如「房租」「花呗分期」',
+                hintText: '名称，如「房租」「花呗分期」',
                 counterText: '',
               ),
             ),
@@ -508,14 +507,18 @@ class _PlanEditorState extends State<_PlanEditor> {
                     controller: _amount,
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: '每期金额'),
+                    decoration: const InputDecoration(hintText: '每期金额'),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: DropdownButtonFormField<int>(
                     initialValue: _type == TxType.income ? 1 : 0,
-                    decoration: const InputDecoration(labelText: '类型'),
+                    // 下拉永远有值，标签必须常驻浮动位（不能当占位 hint 用）
+                    decoration: const InputDecoration(
+                      labelText: '类型',
+                      floatingLabelBehavior: FloatingLabelBehavior.always,
+                    ),
                     items: const <DropdownMenuItem<int>>[
                       DropdownMenuItem(value: 0, child: Text('支出')),
                       DropdownMenuItem(value: 1, child: Text('收入')),
@@ -537,7 +540,10 @@ class _PlanEditorState extends State<_PlanEditor> {
             const SizedBox(height: 10),
             DropdownButtonFormField<CategoryDef>(
               initialValue: _category,
-              decoration: const InputDecoration(labelText: '分类'),
+              decoration: const InputDecoration(
+                labelText: '分类',
+                floatingLabelBehavior: FloatingLabelBehavior.always,
+              ),
               items: [
                 for (final cat in AppCategories.of(_type))
                   DropdownMenuItem(
@@ -563,7 +569,10 @@ class _PlanEditorState extends State<_PlanEditor> {
                 Expanded(
                   child: DropdownButtonFormField<String>(
                     initialValue: _freq,
-                    decoration: const InputDecoration(labelText: '周期'),
+                    decoration: const InputDecoration(
+                      labelText: '周期',
+                      floatingLabelBehavior: FloatingLabelBehavior.always,
+                    ),
                     items: const <DropdownMenuItem<String>>[
                       DropdownMenuItem(value: 'daily', child: Text('每天')),
                       DropdownMenuItem(value: 'weekly', child: Text('每周')),
@@ -583,8 +592,7 @@ class _PlanEditorState extends State<_PlanEditor> {
                     controller: _interval,
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
-                      labelText: '间隔',
-                      hintText: '每 1 期执行一次',
+                      hintText: '间隔，每 1 期执行一次',
                     ),
                   ),
                 ),
@@ -615,14 +623,14 @@ class _PlanEditorState extends State<_PlanEditor> {
               TextField(
                 controller: _periods,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: '总期数'),
+                decoration: const InputDecoration(hintText: '总期数'),
               ),
             const SizedBox(height: 10),
             TextField(
               controller: _note,
               maxLength: 30,
               decoration: const InputDecoration(
-                labelText: '备注（可选）',
+                hintText: '备注（可选）',
                 counterText: '',
               ),
             ),

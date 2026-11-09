@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
 
 import '../../state/settings_controller.dart';
+import 'changelog_page.dart';
 import 'open_source_page.dart';
 
 /// 关于 · 「汇记账」一级页（问题③）。
@@ -46,16 +47,6 @@ class AboutPage extends StatelessWidget {
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  Text(
-                    '本地离线记账 · 无广告 · 无账号 · 数据只存本机',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13,
-                      height: 1.5,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
                   const SizedBox(height: 14),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -77,11 +68,6 @@ class AboutPage extends StatelessWidget {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'github.com/18wake/huijizhang',
-                        style: TextStyle(fontSize: 12, color: scheme.primary),
                       ),
                     ],
                   ),
@@ -112,16 +98,16 @@ class AboutPage extends StatelessWidget {
                 const Divider(height: 1, indent: 16, endIndent: 16),
                 ListTile(
                   leading: Icon(
-                    Icons.code_outlined,
+                    Icons.history_outlined,
                     size: 22,
                     color: scheme.onSurfaceVariant,
                   ),
-                  title: const Text('项目主页'),
-                  subtitle: const Text('github.com/18wake/huijizhang'),
+                  title: const Text('更新日志'),
+                  subtitle: const Text('查看各版本改动记录'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
-                      builder: (_) => const OpenSourcePage(),
+                      builder: (_) => const ChangelogPage(),
                     ),
                   ),
                 ),

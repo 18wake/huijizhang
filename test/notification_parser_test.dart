@@ -42,6 +42,19 @@ void main() {
       expect(c.source, '支付宝');
     });
 
+    test('千分位金额：¥1,234.56 → 1234.56', () {
+      final c = parse(body: '你已成功付款¥1,234.56，收款方苹果专卖店');
+      expect(c, isNotNull);
+      expect(c!.amount, 1234.56);
+      expect(c.type, TxType.expense);
+    });
+
+    test('千分位金额：支出1,234.56元，余额千分位不误取', () {
+      final c = parse(body: '付款成功，支出1,234.56元，余额10,000.00元');
+      expect(c, isNotNull);
+      expect(c!.amount, 1234.56);
+    });
+
     test('银行短信：尾号与余额不误判为金额', () {
       final c = parse(
         pkg: 'com.android.mms',

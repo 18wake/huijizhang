@@ -1,0 +1,42 @@
+=== miuix_highlight.dart [200-240]
+ 200:     required this.highlight,
+ 201:     required this.shape,
+ 202:     required this.program,
+ 203:     required this.devicePixelRatio,
+ 204:     required Widget super.child,
+ 205:   });
+ 206: 
+ 207:   final Highlight highlight;
+ 208:   final ShapeBorder? shape;
+ 209:   final ui.FragmentProgram program;
+ 210:   final double devicePixelRatio;
+ 211: 
+ 212:   @override
+ 213:   RenderObject createRenderObject(BuildContext context) => _RenderHighlight(
+ 214:         highlight: highlight,
+ 215:         shape: shape,
+ 216:         shader: program.fragmentShader(),
+ 217:         devicePixelRatio: devicePixelRatio,
+ 218:       );
+ 219: 
+ 220:   @override
+ 221:   void updateRenderObject(BuildContext context, RenderObject renderObject) {
+ 222:     (renderObject as _RenderHighlight)
+ 223:       ..highlight = highlight
+ 224:       ..shape = shape
+ 225:       ..devicePixelRatio = devicePixelRatio;
+ 226:   }
+ 227: }
+ 228: class _RenderHighlight extends RenderProxyBox {
+ 229:   _RenderHighlight({
+ 230:     required this._highlight,
+ 231:     required this._shape,
+ 232:     required this._shader,
+ 233:     required this._devicePixelRatio,
+ 234:   });
+ 235: 
+ 236:   final ui.FragmentShader _shader;
+ 237: 
+ 238:   Highlight _highlight;
+ 239:   set highlight(Highlight v) {
+ 240:     if (_highlight == v) return;

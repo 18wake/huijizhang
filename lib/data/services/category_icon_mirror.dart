@@ -44,7 +44,9 @@ class CategoryIconMirror {
       } else {
         final resolved = AppIcons.has(name) ? name : AppIcons.fallback;
         svg = await rootBundle.loadString(AppIcons.asset(resolved));
-        final c = AppIcons.brandColors[resolved];
+        // 品牌色优先；material 包下未指定色的图标用浅蓝着色（与 App 内一致）。
+        final c = AppIcons.brandColors[resolved] ??
+            (AppIcons.coveredByPack(resolved) ? AppIcons.materialTint : null);
         tint = c == null ? null : ui.Color(c.toARGB32());
       }
       if (svg == null) return null;
@@ -60,11 +62,13 @@ class CategoryIconMirror {
           (_px - size.width * scale) / 2, (_px - size.height * scale) / 2);
       canvas.scale(scale);
       if (tint != null) {
-        // 品牌色着色：整层叠色滤镜（新版 drawPicture 不再收 paint 参数）
+        // 品牌色 / 图标包着色：整层叠色滤镜（新版 drawPicture 不再收 paint 参数）。
+        // bounds 必须为 null：saveLayer 的矩形是在「已 translate+scale」的局部
+        // 坐标系里计算的，Material 图标 scale 仅 0.086，写死 96×96 会把图层裁到
+        // 约 8×8 像素，产出全透明 PNG（悬浮窗图标消失）。
         final layer = ui.Paint()
           ..colorFilter = ui.ColorFilter.mode(tint, ui.BlendMode.srcIn);
-        canvas.saveLayer(
-            ui.Rect.fromLTWH(0, 0, _px.toDouble(), _px.toDouble()), layer);
+        canvas.saveLayer(null, layer);
         canvas.drawPicture(info.picture);
         canvas.restore();
       } else {

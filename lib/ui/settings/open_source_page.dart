@@ -44,11 +44,6 @@ class OpenSourcePage extends StatelessWidget {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'github.com/18wake/huijizhang',
-                    style: TextStyle(fontSize: 13, color: scheme.primary),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
                     '本项目基于以下开源项目构建，谨向各项目作者致谢：',
                     style: TextStyle(
                       fontSize: 13,

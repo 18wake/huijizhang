@@ -177,6 +177,28 @@ object AutoRecordOverlay {
         }
     }
 
+    /** 静默记账判定：调用方与 [show] 共用，保证「是否弹窗」与「入队标记」一致。
+     *
+     * 仍然弹窗的三类例外：
+     * 1. 疑似重复（5 分钟同金额）；
+     * 2. 金额文本里没有有效数字（金额没把握）；
+     * 3. 没识别出分类 / 方向（分类没把握）。
+     */
+    fun shouldSilence(
+        context: Context,
+        amountText: String,
+        isDuplicate: Boolean,
+        initialCategory: String?,
+    ): Boolean {
+        if (!NotificationListener.isSilentRecordEnabled(context)) return false
+        if (isDuplicate) return false
+        if (!Regex("""\d+(?:,\d{3})*(?:\.\d{1,2})?""").containsMatchIn(amountText)) {
+            return false
+        }
+        if (initialCategory.isNullOrBlank()) return false
+        return true
+    }
+
     /** 显示弹窗。无悬浮窗权限或任何异常时直接按默认值回调，绝不阻塞入账主流程。 */
     fun show(
         context: Context,
@@ -187,6 +209,22 @@ object AutoRecordOverlay {
         callback: Callback,
     ) {
         mainHandler.post {
+            // 静默记账：常规支付直接按默认决策入账，完全不展示弹窗。
+            // 重复 / 金额不确定 / 分类没把握时仍走正常弹窗让用户确认。
+            if (shouldSilence(context, amountText, isDuplicate, initialCategory)) {
+                try {
+                    NotificationListener.log(
+                        context, "静默记账：跳过确认弹窗直接入账 $amountText"
+                    )
+                    // 注意：isDuplicate 为 false 才会到这里，默认 action=null 即入账。
+                    callback.onDecide(null, null, false, guessWallet(subtitle))
+                } catch (t: Throwable) {
+                    NotificationListener.log(
+                        context, "静默记账回调异常：" + t.javaClass.simpleName
+                    )
+                }
+                return@post
+            }
             var pendingRequest: RequestState? = null
             try {
                 // 权限检查只作诊断：MIUI/HyperOS 的 canDrawOverlays 会误报 false

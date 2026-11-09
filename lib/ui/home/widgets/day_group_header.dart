@@ -20,10 +20,11 @@ class DayGroupHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(6, 14, 6, 8),
       child: Row(
         children: <Widget>[
+          // 日期（纯文字，无底色）
           Text(
             section.label,
             style: TextStyle(
-              fontSize: 14,
+              fontSize: 13,
               fontWeight: FontWeight.w600,
               color: labelColor,
             ),

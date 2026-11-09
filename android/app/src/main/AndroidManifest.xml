@@ -99,5 +99,20 @@
         <package android:name="com.xunmeng.pinduoduo"/>
         <package android:name="com.jingdong.app.mall"/>
         <package android:name="com.ss.android.ugc.aweme"/>
+        <package android:name="com.taobao.taobao"/>
+        <package android:name="com.tmall.wireless"/>
+        <package android:name="com.jd.jrapp"/>
+        <package android:name="me.ele"/>
+        <package android:name="com.dianping.v1"/>
+        <package android:name="com.sdu.didi.psnger"/>
+        <package android:name="ctrip.android.view"/>
+        <package android:name="com.tongcheng.android"/>
+        <package android:name="com.MobileTicket"/>
+        <package android:name="com.suning.mobile.ebuy"/>
+        <package android:name="com.ubmain"/>
+        <package android:name="com.netease.yanxuan"/>
+        <package android:name="com.taobao.idlefish"/>
+        <package android:name="com.wuba.zhuanzhuan"/>
+        <package android:name="com.ss.android.ugc.aweme.lite"/>
     </queries>
 </manifest>

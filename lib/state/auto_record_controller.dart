@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import '../data/repositories/account_book_repository.dart';
@@ -107,6 +109,40 @@ class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
     _a11yEnabled = await AutoRecordService.isAccessibilityEnabled();
     _a11yConnected = await AutoRecordService.isAccessibilityConnected();
     notifyListeners();
+    // 已授权但服务尚未连上（刚开启 / 系统正在拉起）：后台轮询自愈，
+    // 状态翻转立即刷新 UI——修复「无障碍状态确认不及时」。
+    unawaited(_ensureA11yWatch());
+  }
+
+  bool _a11yWatching = false;
+
+  /// 无障碍状态后台轮询：已授权但未连接时每 700ms 复查，最多约 10 秒。
+  Future<void> _ensureA11yWatch() async {
+    if (_a11yWatching || !_a11yEnabled || _a11yConnected) {
+      return;
+    }
+    _a11yWatching = true;
+    try {
+      for (var i = 0; i < 15; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+        try {
+          final enabled = await AutoRecordService.isAccessibilityEnabled();
+          final connected = await AutoRecordService.isAccessibilityConnected();
+          if (enabled != _a11yEnabled || connected != _a11yConnected) {
+            _a11yEnabled = enabled;
+            _a11yConnected = connected;
+            notifyListeners();
+          }
+          if (!enabled || connected) {
+            return;
+          }
+        } catch (_) {
+          // 通道异常按未连接继续等
+        }
+      }
+    } finally {
+      _a11yWatching = false;
+    }
   }
 
   /// 跳转系统「无障碍」设置页（开启「汇记账无障碍自动记账」）。
@@ -199,12 +235,32 @@ class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
 
   bool _healing = false;
 
+  /// 无障碍自检：已授权但服务未连接时给出明确引导，并留诊断日志。
+  /// 安全边界：只诊断与提示，不修改系统设置、不绕过用户授权。
+  Future<void> _healAccessibility() async {
+    try {
+      final diag = await AutoRecordService.getAccessibilityDiagnostics();
+      if (diag['stale'] != true) return;
+      final suggestion = diag['suggestion']?.toString() ?? '';
+      final message = suggestion.isEmpty
+          ? '无障碍服务未连接，请关闭后重新开启'
+          : suggestion;
+      AppToast.showRoot(message);
+      await AutoRecordService.logEvent('无障碍掉线自检：$message');
+    } catch (_) {
+      // 自愈不能影响 App 启动
+    }
+  }
+
   /// 打开 App 自动修复（问题②）：服务失联时自动请求重绑，
   /// 修复成功 toast 报喜；失败每会话最多提示一次。
   Future<void> autoHeal() async {
     if (_healing) return;
     _healing = true;
     try {
+      // 无障碍掉线自检（只读诊断 + 引导，不写系统 Secure Settings、
+      // 不尝试强开无障碍）：已授权但服务失联时给出明确提示。
+      await _healAccessibility();
       final enabled = await AutoRecordService.isListenerEnabled();
       if (!enabled) return;
       if (await AutoRecordService.isServiceConnected()) return;

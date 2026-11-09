@@ -6,7 +6,7 @@ import '../../../core/utils/formatters.dart';
 import '../../../data/models/transaction.dart';
 import '../../../state/custom_categories.dart';
 
-/// 单条账单：左=灰色系分类图标，中=分类名称 + 备注，右=带符号金额。
+/// 单条账单：左=彩色分类图标，中=分类名称 + 备注，右=带符号金额。
 class BillTile extends StatelessWidget {
   const BillTile({super.key, required this.tx, required this.onTap});
 
@@ -30,16 +30,10 @@ class BillTile extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: <Widget>[
-            // 左：分类图标（灰色系）
-            SizedBox(
-              width: 42,
-              height: 42,
-              child: Center(
-                child: CategoryIcon(
-                  name: CustomCategories.iconNameOfKey(tx.categoryIcon),
-                  size: 28,
-                ),
-              ),
+            // 左：分类图标（彩色直出，无底座）
+            CategoryIcon(
+              name: CustomCategories.iconNameOfKey(tx.categoryIcon),
+              size: 30,
             ),
             const SizedBox(width: 12),
             // 中：分类名称 + 备注 + 时间 / 标签
@@ -115,17 +109,12 @@ class BillTile extends StatelessWidget {
   }
 
   Widget _tag(String text, bool isDark) {
-    return Container(
-      margin: const EdgeInsets.only(left: 6),
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-      decoration: BoxDecoration(
-        color: isDark ? Colors.white10 : const Color(0xFFF0F2F5),
-        borderRadius: BorderRadius.circular(4),
-      ),
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
       child: Text(
         text,
         style: TextStyle(
-          fontSize: 10,
+          fontSize: 11,
           color: isDark ? Colors.white60 : const Color(0xFF8A94A6),
         ),
       ),

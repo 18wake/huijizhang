@@ -8,7 +8,7 @@ import '../models/transaction.dart';
 import '../repositories/account_book_repository.dart';
 import '../repositories/transaction_repository.dart';
 import '../repositories/wallet_repository.dart';
-import 'ai_service.dart';
+import 'ai_match_service.dart';
 import 'notification_parser.dart';
 
 /// Kotlin 侧暂存的一条原始通知。
@@ -23,6 +23,7 @@ class RawNotificationItem {
     this.category,
     this.wallet,
     this.shown = true,
+    this.silent = false,
     this.pageType,
     this.screenshotPath,
   });
@@ -46,6 +47,9 @@ class RawNotificationItem {
   /// 该笔按默认策略入账后记为「待补分类」，下次进 App 弹面板让用户补选。
   final bool shown;
 
+  /// 是否由「静默记账」跳过了确认弹窗（用户主动选择不弹窗时不再补分类）。
+  final bool silent;
+
   /// 无障碍侧命中的页面类型（如 WeChatPaySuccess / AlipayTransfer），
   /// 通知监听侧为 null。仅用于诊断与未来精析，当前不参与解析。
   final String? pageType;
@@ -67,6 +71,7 @@ class RawNotificationItem {
       category: m['category'] as String?,
       wallet: m['wallet'] as String?,
       shown: m['shown'] as bool? ?? true,
+      silent: m['silent'] as bool? ?? false,
       pageType: m['pageType'] as String?,
       screenshotPath: m['screenshotPath'] as String?,
     );
@@ -84,6 +89,10 @@ class AutoRecordService {
   /// 自动记账总开关（SharedPreferences）。
   static const String enabledKey = 'settings.auto_record_enabled';
 
+  /// 静默记账开关（关闭确认弹窗）：开启后常规支付直接入账，
+  /// 重复或识别没把握时仍由原生侧弹窗确认。
+  static const String silentRecordKey = 'settings.silent_record_enabled';
+
   /// 已处理通知 id（幂等键）持久化键。
   static const String processedIdsKey = 'settings.auto_record_processed_ids';
 
@@ -95,6 +104,12 @@ class AutoRecordService {
 
   /// 跳过日志最多保留条数。
   static const int maxSkipLog = 200;
+
+  /// 去重标记持久化键（第一道去重：金额+方向+来源+分钟）。
+  static const String billMarksKey = 'settings.auto_record_bill_marks';
+
+  /// 去重标记最多保留条数。
+  static const int maxBillMarks = 500;
 
   /// 总开关读取。默认开启（未获通知授权前不会捕获任何内容）。
   /// 任何异常（如存储后端不可用）都降级为开启，绝不阻塞自动记账主流程。
@@ -111,6 +126,23 @@ class AutoRecordService {
   static Future<void> setEnabled(bool value) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(enabledKey, value);
+  }
+
+  /// 静默记账是否开启（默认关闭，保持原有确认弹窗行为）。
+  static Future<bool> isSilentRecordEnabled() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(silentRecordKey) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> setSilentRecordEnabled(bool value) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(silentRecordKey, value);
+    } catch (_) {}
   }
 
   /// 通知读取权限是否已授予。通道不可用时返回 false。
@@ -195,6 +227,58 @@ class AutoRecordService {
     }
   }
 
+  /// 平台是否实现 pickImportFile（首次调用探测）。
+  /// Android 未实现（notImplemented → MissingPluginException）→ false，
+  /// 调用方回退 /huiji 目录流程；ohos 实现了 → true，取消即 null。
+  static bool _pickImportSupported = false;
+
+  /// 系统选择器挑导入文件（.csv/.txt/.xlsx）。返回 {name, bytes}；
+  /// 用户取消返回 null；平台不支持返回 null 且此后
+  /// [pickImportSupported] 为 false。
+  static Future<Map<Object?, Object?>?> pickImportFile() async {
+    try {
+      final picked =
+          await _channel.invokeMethod<Map<Object?, Object?>>('pickImportFile');
+      _pickImportSupported = true;
+      return picked;
+    } on MissingPluginException {
+      _pickImportSupported = false;
+      return null;
+    } on PlatformException {
+      _pickImportSupported = true;
+      return null;
+    }
+  }
+
+  /// pickImportFile 是否由当前平台实现（须先调用过一次 [pickImportFile]）。
+  static bool get pickImportSupported => _pickImportSupported;
+
+  /// 平台是否实现 exportBackupFile（探测机制同 [pickImportFile]）。
+  static bool _saveBackupSupported = false;
+
+  /// 系统保存选择器导出备份文件。返回保存位置 uri；
+  /// 用户取消 / 失败返回 null；平台不支持返回 null 且
+  /// [saveBackupSupported] 为 false（调用方回退 /huiji 流程）。
+  static Future<String?> saveBackupFile(String name, List<int> bytes) async {
+    try {
+      final uri = await _channel.invokeMethod<String>(
+        'exportBackupFile',
+        {'name': name, 'bytes': bytes},
+      );
+      _saveBackupSupported = true;
+      return uri;
+    } on MissingPluginException {
+      _saveBackupSupported = false;
+      return null;
+    } on PlatformException {
+      _saveBackupSupported = true;
+      return null;
+    }
+  }
+
+  /// exportBackupFile 是否由当前平台实现（须先调用过一次 [saveBackupFile]）。
+  static bool get saveBackupSupported => _saveBackupSupported;
+
   /// GBK / GB18030 字节流解码为字符串（UTF-8 解码失败时的兜底）。
   static Future<String?> decodeGbk(Uint8List bytes) async {
     try {
@@ -247,6 +331,21 @@ class AutoRecordService {
       return false;
     } on MissingPluginException {
       return false;
+    }
+  }
+
+  /// 无障碍健康诊断（只读掉线自检）：
+  /// `{systemEnabled, connected, heartbeatAt, idleMinutes, stale, suggestion}`。
+  /// 通道不可用时返回空 Map，绝不阻塞主流程。
+  static Future<Map<String, dynamic>> getAccessibilityDiagnostics() async {
+    try {
+      final raw = await _channel
+          .invokeMethod<Map<Object?, Object?>>('getAccessibilityDiagnostics');
+      if (raw == null) return const <String, dynamic>{};
+      return raw.map((k, v) => MapEntry(k.toString(), v));
+    } catch (_) {
+      // 通道不存在 / binding 未初始化 / 平台实现缺失，一律降级为空诊断
+      return const <String, dynamic>{};
     }
   }
 
@@ -363,6 +462,7 @@ class AutoRecordService {
     if (items.isEmpty) return 0;
     final targetBook = bookId ?? await _currentBookId(books);
     final processedIds = await _loadProcessedIds();
+    final billMarks = await _loadBillMarks();
     int count = 0;
     for (final item in items) {
       // 悬浮窗用户明确跳过（防御：Kotlin 侧已不入队）。
@@ -389,6 +489,7 @@ class AutoRecordService {
         title: item.title,
         body: item.text,
         time: item.time,
+        pageType: item.pageType,
       );
       if (candidate == null) {
         // 非支付样通知静默忽略（问题1），支付样但解析失败才留痕调规则。
@@ -403,46 +504,69 @@ class AutoRecordService {
       var resolved = item.category == null
           ? candidate
           : _withCategory(candidate, item.category!);
-      // AI 增强：用户未手选分类时交给接入的大模型精析（金额/方向/分类/商户），
-      // 失败或未开启静默回退规则解析，绝不影响记账主流程。
-      // AI 真正改动了结果时在账单备注标注「· AI 精析」，让用户看得见 AI 生效。
+      // AI 智能匹配：本地置信度足够时直接用规则结果，不足时才调大模型；
+      // 模型结果需过置信度阈值与金额偏差校验，失败/拒绝一律静默回退。
+      // 仅对无障碍抓取的支付页启用（通知文案信息量少，AI 误改风险大于收益）；
+      // 真正改动了结果时在备注标注「· AI 精析」，让用户看得见 AI 生效。
       var aiRefined = false;
-      if (item.category == null && await AiService.enabled) {
-        final refined = await AiService.refineNotification(
-          title: item.title,
-          body: item.text,
+      if (item.pageType != null) {
+        final outcome = await AiMatchService.run(
           fallback: resolved,
+          title: item.title,
+          pageText: item.text,
+          pageType: item.pageType,
+          userChoseCategory: item.category != null,
         );
-        if (refined != null) {
+        if (outcome.applied) {
+          final refined = outcome.candidate;
           aiRefined = refined.amount != resolved.amount ||
               refined.type != resolved.type ||
               refined.categoryKey != resolved.categoryKey ||
               refined.merchant != resolved.merchant;
           resolved = refined;
-          await logEvent('AI 精析：${refined.amount} ${refined.categoryKey}');
+          await logEvent('AI 智能匹配：采纳（置信度 '
+              '${outcome.aiConfidence?.toStringAsFixed(2)}，${outcome.reason}）');
+        } else if (outcome.stage != 'local') {
+          await logEvent('AI 智能匹配：${outcome.stage}（${outcome.reason}）');
         }
       }
-      // 钱包：悬浮窗用户选择 > 按支付来源（微信/支付宝）猜 > AI 提示 > 未指定。
-      final guessed =
-          WalletRepository.guessWallet('${item.title} ${item.text} ${resolved.note}');
-      final aiWallet = resolved.aiWalletHint == 'wechat'
-          ? '微信钱包'
-          : resolved.aiWalletHint == 'alipay'
-              ? '支付宝钱包'
-              : '';
-      final wallet = (item.wallet != null && item.wallet!.isNotEmpty)
-          ? item.wallet!
-          : (guessed.isNotEmpty ? guessed : aiWallet);
-      // 2. 语义去重：5 分钟内同金额同方向视为同一笔；
-      //    用户明确「再记一笔」（action='record'）时绕过。
-      if (item.action != 'record' && await _isDuplicate(transactions, resolved)) {
-        await _logSkip(item, '重复账单（5 分钟内同金额同方向）');
-        processedIds.add(item.id);
-        continue;
+      // 钱包：悬浮窗用户选择 > 来源/账户线索/卡尾号匹配 > AI 提示 > 未指定。
+      final wallet = await _resolveWallet(item, resolved);
+      // 去重三道（用户明确「再记一笔」时全部绕过）：
+      // ① billMark：同分钟同金额同方向同来源；
+      // ② 无时间同金额：同金额同方向同备注，窗口放宽到 2 小时；
+      // ③ 语义去重：5 分钟内同金额同方向。
+      if (item.action != 'record') {
+        if (resolved.billMark.isNotEmpty &&
+            billMarks.contains(resolved.billMark)) {
+          await _logSkip(item, '重复账单（同分钟同金额同来源）');
+          processedIds.add(item.id);
+          continue;
+        }
+        if (await _isDuplicateNoTime(transactions, resolved)) {
+          await _logSkip(item, '重复账单（同金额同备注）');
+          processedIds.add(item.id);
+          continue;
+        }
+        if (await _isDuplicate(transactions, resolved)) {
+          await _logSkip(item, '重复账单（5 分钟内同金额同方向）');
+          processedIds.add(item.id);
+          continue;
+        }
       }
-      final rowId = await transactions.insert(
-          _toTransaction(resolved, targetBook,
-              wallet: wallet, aiRefined: aiRefined, imagePath: item.screenshotPath));
+      // 备注清洗结果：仅在解析不到商户时补充，避免污染既有「来源·商户」格式。
+      final noteOverride = resolved.merchant.isEmpty &&
+              resolved.cleanRemark.isNotEmpty
+          ? '${resolved.note}·${_shortRemark(resolved.cleanRemark)}'
+          : null;
+      final rowId = await transactions.insert(_toTransaction(
+        resolved,
+        targetBook,
+        wallet: wallet,
+        aiRefined: aiRefined,
+        imagePath: item.screenshotPath,
+        noteOverride: noteOverride,
+      ));
       if (wallet.isNotEmpty) {
         // 悬浮窗「+ 新建」的钱包在这里落库，保证资产页可见。
         // 失败绝不影响记账（测试环境/无 path_provider 时静默降级）。
@@ -451,10 +575,11 @@ class AutoRecordService {
         } catch (_) {}
       }
       processedIds.add(item.id);
+      if (resolved.billMark.isNotEmpty) billMarks.add(resolved.billMark);
       count++;
       // 弹窗没真实展示过（MIUI 禁止后台弹窗等）：记为「待补分类」，
       // 下次进 App 弹面板让用户确认/修改分类（问题④兜底）。
-      if (!item.shown && rowId > 0) {
+      if (!item.shown && !item.silent && rowId > 0) {
         await _appendPendingClassify(rowId, item.title, item.time);
       }
       final dirName = resolved.type == TxType.income
@@ -467,7 +592,38 @@ class AutoRecordService {
       );
     }
     await _saveProcessedIds(processedIds);
+    await _saveBillMarks(billMarks);
     return count;
+  }
+
+  /// 截图 AI 识别记账的独立入账入口。
+  ///
+  /// 与自动记账的区别：这是用户主动选图并确认的一笔，**不走通知解析、
+  /// 不走防重复拦截**；但仍复用统一的分类映射、钱包匹配与备注格式。
+  static Future<int> recordScreenshotBill({
+    required AutoRecordCandidate candidate,
+    required String imagePath,
+    required TransactionRepository transactions,
+    required AccountBookRepository books,
+  }) async {
+    final bookId = await _currentBookId(books);
+    final wallet = WalletRepository.guessWallet(
+        '${candidate.source} ${candidate.note} ${candidate.raw}');
+    final rowId = await transactions.insert(_toTransaction(
+      candidate,
+      bookId,
+      wallet: wallet,
+      aiRefined: true,
+      imagePath: imagePath,
+    ));
+    if (wallet.isNotEmpty) {
+      try {
+        await WalletRepository.instance.create(wallet);
+      } catch (_) {}
+    }
+    await logEvent(
+        '截图 AI 记账：${candidate.amount.toStringAsFixed(2)} ${candidate.categoryKey}');
+    return rowId;
   }
 
   /// 非支付样通知判断（与 Kotlin 粗筛同口径：金额 + 支付关键词）。
@@ -526,6 +682,83 @@ class AutoRecordService {
       type: candidate.type,
     );
     return rows.any((t) => (t.amount - candidate.amount).abs() < 0.005);
+  }
+
+  /// 第二道去重：不带时间的同金额拦截（同金额 + 同方向 + 同备注，
+  /// 窗口放宽到 2 小时）。要求备注一致，避免误杀不同商户的同额消费。
+  static Future<bool> _isDuplicateNoTime(
+    TransactionRepository transactions,
+    AutoRecordCandidate candidate,
+  ) async {
+    final from = candidate.time.subtract(const Duration(hours: 2));
+    final to = candidate.time.add(const Duration(hours: 2));
+    final rows = await transactions.search(
+      from: from,
+      to: to,
+      type: candidate.type,
+    );
+    return rows.any((t) =>
+        (t.amount - candidate.amount).abs() < 0.005 &&
+        (t.note ?? '') == candidate.note);
+  }
+
+  /// 钱包匹配：悬浮窗选择 > 支付来源 > 账户线索 > 卡尾号 > AI 提示。
+  static Future<String> _resolveWallet(
+    RawNotificationItem item,
+    AutoRecordCandidate c,
+  ) async {
+    if (item.wallet != null && item.wallet!.isNotEmpty) return item.wallet!;
+    final guessed =
+        WalletRepository.guessWallet('${item.title} ${item.text} ${c.note}');
+    if (guessed.isNotEmpty) return guessed;
+    if (c.assetHint.isNotEmpty) {
+      final byAsset = WalletRepository.guessWallet(c.assetHint);
+      if (byAsset.isNotEmpty) return byAsset;
+    }
+    if (c.tailDigits.isNotEmpty) {
+      try {
+        final byTail =
+            await WalletRepository.matchByTailDigits(c.tailDigits);
+        if (byTail.isNotEmpty) return byTail;
+      } catch (_) {
+        // 无数据库（测试环境）时静默跳过尾号匹配
+      }
+    }
+    return c.aiWalletHint == 'wechat'
+        ? '微信钱包'
+        : c.aiWalletHint == 'alipay'
+            ? '支付宝钱包'
+            : '';
+  }
+
+  static String _shortRemark(String text) {
+    final t = text.trim();
+    return t.length > 20 ? t.substring(0, 20) : t;
+  }
+
+  /// 去重标记集合（JSON 数组持久化，最多保留 [maxBillMarks] 条）。
+  static Future<Set<String>> _loadBillMarks() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(billMarksKey);
+      if (raw == null || raw.isEmpty) return <String>{};
+      return (jsonDecode(raw) as List<dynamic>).whereType<String>().toSet();
+    } catch (_) {
+      return <String>{};
+    }
+  }
+
+  static Future<void> _saveBillMarks(Set<String> marks) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = marks.toList();
+      final trimmed = list.length > maxBillMarks
+          ? list.sublist(list.length - maxBillMarks)
+          : list;
+      await prefs.setString(billMarksKey, jsonEncode(trimmed));
+    } catch (_) {
+      // 去重标记保存失败不影响入账主流程
+    }
   }
 
   /// 已处理通知 id 集合（JSON 数组持久化，最多保留 500 条）。
@@ -709,6 +942,7 @@ class AutoRecordService {
     String wallet = '',
     bool aiRefined = false,
     String? imagePath,
+    String? noteOverride,
   }) {
     final defs = AppCategories.of(c.type);
     CategoryDef? def;
@@ -722,15 +956,17 @@ class AutoRecordService {
       c.type == TxType.income ? 'other_income' : 'other_expense',
       null,
     );
+    final baseNote = noteOverride ?? c.note;
     return Transaction(
       amount: c.amount,
       type: c.type,
       categoryIcon: (def ?? defs.first).key,
       categoryName: (def ?? defs.first).name,
-      note: aiRefined ? '${c.note} · AI 精析' : c.note,
+      note: aiRefined ? '$baseNote · AI 精析' : baseNote,
       billTime: c.time,
       accountBookId: accountBookId,
       wallet: wallet,
+      reimburseStatus: c.reimburseStatus,
       imagePath: imagePath,
     );
   }

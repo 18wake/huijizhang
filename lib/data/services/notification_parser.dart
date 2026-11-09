@@ -1,4 +1,5 @@
 import '../../core/constants/categories.dart';
+import 'record_rules.dart';
 
 /// 自动记账候选：从一条支付类通知解析出的账单草稿。
 class AutoRecordCandidate {
@@ -12,6 +13,15 @@ class AutoRecordCandidate {
     required this.raw,
     this.needsConfirm = false,
     this.aiWalletHint,
+    this.pageKind = PageKind.unknown,
+    this.status = TxStatus.unknown,
+    this.originalAmount,
+    this.discountAmount,
+    this.assetHint = '',
+    this.tailDigits = '',
+    this.cleanRemark = '',
+    this.reimburseStatus = 0,
+    this.billMark = '',
   });
 
   /// 金额（正数）。
@@ -42,6 +52,72 @@ class AutoRecordCandidate {
   /// AI 增强给的支付钱包提示（wechat/alipay/other/unknown），可空。
   /// 仅在 AI 精析成功时由 AiService 设置，钱包最终以提示映射优先。
   final String? aiWalletHint;
+
+  /// 页面类别（支付成功 / 账单详情 / 待确认）。
+  final PageKind pageKind;
+
+  /// 交易状态（成功 / 退款 / 失败 / 处理中）。
+  final TxStatus status;
+
+  /// 优惠前金额、优惠金额（用于「实付 = 原价 − 优惠」修正）。
+  final double? originalAmount;
+  final double? discountAmount;
+
+  /// 账户线索与卡尾号（钱包匹配用）。
+  final String assetHint;
+  final String tailDigits;
+
+  /// 清洗后的备注（过滤广告尾块与导航词）。
+  final String cleanRemark;
+
+  /// 0 不可报销 / 1 可报销。
+  final int reimburseStatus;
+
+  /// 去重标记：金额 + 方向 + 来源 + 分钟级时间。
+  final String billMark;
+
+  /// 生成修正副本（AI 智能匹配用）：未指定的字段全部沿用原值，
+  /// 保证页面类别、账户线索、报销标记、去重标记等不因 AI 修正而丢失。
+  AutoRecordCandidate copyWith({
+    double? amount,
+    int? type,
+    String? categoryKey,
+    String? merchant,
+    String? source,
+    DateTime? time,
+    String? raw,
+    bool? needsConfirm,
+    String? aiWalletHint,
+    PageKind? pageKind,
+    TxStatus? status,
+    double? originalAmount,
+    double? discountAmount,
+    String? assetHint,
+    String? tailDigits,
+    String? cleanRemark,
+    int? reimburseStatus,
+    String? billMark,
+  }) =>
+      AutoRecordCandidate(
+        amount: amount ?? this.amount,
+        type: type ?? this.type,
+        categoryKey: categoryKey ?? this.categoryKey,
+        merchant: merchant ?? this.merchant,
+        source: source ?? this.source,
+        time: time ?? this.time,
+        raw: raw ?? this.raw,
+        needsConfirm: needsConfirm ?? this.needsConfirm,
+        aiWalletHint: aiWalletHint ?? this.aiWalletHint,
+        pageKind: pageKind ?? this.pageKind,
+        status: status ?? this.status,
+        originalAmount: originalAmount ?? this.originalAmount,
+        discountAmount: discountAmount ?? this.discountAmount,
+        assetHint: assetHint ?? this.assetHint,
+        tailDigits: tailDigits ?? this.tailDigits,
+        cleanRemark: cleanRemark ?? this.cleanRemark,
+        reimburseStatus: reimburseStatus ?? this.reimburseStatus,
+        billMark: billMark ?? this.billMark,
+      );
 
   /// 账单备注：「来源·商户」。
   String get note {
@@ -102,14 +178,16 @@ class NotificationParser {
   /// 数字后须接单位/标点/空白/结尾，避免把「尾号1234」当金额。
   static final RegExp _amountNearKeyword = RegExp(
     r'(?:成功付款|付款成功|已付款|成功支付|支付成功|成功收款|收款成功|已收款|免密支付|代扣|扣费|代付|结息|入账|退回|返现|转出|转入|存入|支出|收入|消费|转账|退款|充值|缴费|扣款|到账|提现|还款|付款|收款)'
-    r'[^0-9]{0,12}?[¥￥]?\s*(\d+(?:\.\d{1,2})?)(?:元|[，,。；;！!？?\s]|$)',
+    r'[^0-9]{0,12}?[¥￥]?\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)(?:元|[，,。；;！!？?\s]|$)',
   );
 
-  /// 兜底：¥30.00。
-  static final RegExp _yenAmount = RegExp(r'[¥￥]\s*(\d+(?:\.\d{1,2})?)');
+  /// 兜底：¥30.00（支持千分位 ¥1,234.56）。
+  static final RegExp _yenAmount =
+      RegExp(r'[¥￥]\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)');
 
-  /// 兜底：30.00元。
-  static final RegExp _yuanAmount = RegExp(r'(\d+(?:\.\d{1,2})?)\s*元');
+  /// 兜底：30.00元（支持千分位 1,234.56元）。
+  static final RegExp _yuanAmount =
+      RegExp(r'(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*元');
 
   /// 视为余额等干扰数字的前缀词（命中则跳过该数字）。
   static const List<String> _amountExclusions = ['余额', '结余', '剩余', '可用'];
@@ -168,6 +246,7 @@ class NotificationParser {
     required String title,
     required String body,
     required DateTime time,
+    String? pageType,
   }) {
     final text = ('$title\n$body').trim();
     if (text.isEmpty) return null;
@@ -175,16 +254,27 @@ class NotificationParser {
     // 广告 / 待支付提醒不入账（0.6.0）。
     if (skipReason(text) != null) return null;
 
-    final amount = _extractAmount(text);
+    // 通用规则层：页面类别、交易状态、金额候选打分、账户与备注清洗。
+    final insight = RecordRules.analyze(text, pageType: pageType);
+    // 非成功页（待确认 / 处理中 / 失败 / 取消）不产生账单。
+    if (insight.pageKind == PageKind.pending ||
+        insight.status == TxStatus.failed ||
+        insight.status == TxStatus.processing ||
+        insight.status == TxStatus.cancelled) {
+      return null;
+    }
+
+    // 自研打分优先，取不到时回退原有三条正则，保持「宁可不记不误记」。
+    final amount = RecordRules.effectiveAmount(insight) ?? _extractAmount(text);
     if (amount == null || amount <= 0) return null;
 
-    final detected = _detectType(text);
+    final detected = insight.directionHint ?? _detectType(text);
     // 尽量记录：方向不明不再整条丢弃，默认支出并标「待确认」。
     final type = detected ?? TxType.expense;
     final needsConfirm = detected == null;
 
-    final categoryKey = _guessCategory(text, type);
-    final merchant = _extractMerchant(text);
+    final categoryKey = _guessCategory(insight.clean, type);
+    final merchant = _extractMerchant(insight.clean);
     final source = sourceLabels[packageName] ?? _fallbackSource(title);
 
     return AutoRecordCandidate(
@@ -196,7 +286,23 @@ class NotificationParser {
       time: time,
       raw: text,
       needsConfirm: needsConfirm,
+      pageKind: insight.pageKind,
+      status: insight.status,
+      originalAmount: insight.originalAmount,
+      discountAmount: insight.discountAmount,
+      assetHint: insight.assetHint,
+      tailDigits: insight.tailDigits,
+      cleanRemark: insight.remark,
+      reimburseStatus: insight.reimburseStatus,
+      billMark: _billMark(amount, type, source, time),
     );
+  }
+
+  /// 去重标记：方向 + 金额 + 来源 + 分钟级时间（第一道去重）。
+  static String _billMark(
+      double amount, int type, String source, DateTime time) {
+    final minute = time.millisecondsSinceEpoch ~/ 60000;
+    return '$type|${amount.toStringAsFixed(2)}|$source|$minute';
   }
 
   /// 金额提取：优先取语义关键词紧邻的数字，其次 ¥ 形式，最后「N元」形式。
@@ -218,7 +324,8 @@ class NotificationParser {
         // 仅在排除词紧贴数字时跳过，「可用余额支付30元」的 30 照常记录。
         final head = text.substring(0, start);
         if (_balanceAdjacent.hasMatch(head)) continue;
-        final v = double.tryParse(m.group(1)!);
+        // 千分位逗号去掉再解析（¥1,234.56 → 1234.56）。
+        final v = double.tryParse(m.group(1)!.replaceAll(',', ''));
         if (v != null && v > 0) return v;
       }
     }
@@ -256,12 +363,32 @@ class NotificationParser {
     return best;
   }
 
-  /// 分类猜测：按关键词表顺序命中第一个。
+  /// 自定义分类名索引（type → [(key, name)]），由 CustomCategories 启动时注入。
+  /// 让「打车」「宠物」这类用户自建分类也能被自动记账命中。
+  static final Map<int, List<(String, String)>> customCategoryNames =
+      <int, List<(String, String)>>{};
+
+  /// 分类猜测：自定义分类名优先（长名先匹配），再按内置关键词表顺序。
   static String _guessCategory(String text, int type) {
     if (type == TxType.transfer) {
       if (text.contains('提现')) return 'withdraw';
       if (text.contains('还款')) return 'repay';
       return 'transfer';
+    }
+    final customs = customCategoryNames[type];
+    if (customs != null && customs.isNotEmpty) {
+      // ① 精确包含：长名优先，避免短名抢走长名。
+      final sorted = List<(String, String)>.from(customs)
+        ..sort((a, b) => b.$2.length.compareTo(a.$2.length));
+      for (final entry in sorted) {
+        if (entry.$2.length >= 2 && text.contains(entry.$2)) return entry.$1;
+      }
+      // ② 相似度兜底：文本有错字或简写时仍能命中自建分类。
+      final index = <String, String>{
+        for (final entry in customs) entry.$1: entry.$2,
+      };
+      final similar = TextSimilarity.bestMatch(index, text, threshold: 0.6);
+      if (similar != null) return similar.key;
     }
     final table = type == TxType.income
         ? _incomeCategoryKeywords

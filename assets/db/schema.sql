@@ -129,6 +129,36 @@ CREATE TABLE IF NOT EXISTS assets (
 );
 
 -- ---------------------------------------------------------------------------
+-- 9. budgets 预算表（每账本 × 周期类型一条：月预算 / 年预算）
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS budgets (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_book_id INTEGER NOT NULL,
+    period_type     TEXT    NOT NULL CHECK (period_type IN ('month','year')),
+    amount          REAL    NOT NULL CHECK (amount >= 0),
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL,
+    deleted_at      INTEGER,
+    FOREIGN KEY (account_book_id) REFERENCES account_books (id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_budget_book_type ON budgets (account_book_id, period_type);
+
+-- ---------------------------------------------------------------------------
+-- 10. category_budgets 分类预算表（细分：挂在某条预算下的每分类额度）
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS category_budgets (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    budget_id   INTEGER NOT NULL,
+    category_key TEXT   NOT NULL,
+    amount      REAL    NOT NULL CHECK (amount >= 0),
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    deleted_at  INTEGER,
+    FOREIGN KEY (budget_id) REFERENCES budgets (id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cat_budget_unique ON category_budgets (budget_id, category_key);
+
+-- ---------------------------------------------------------------------------
 -- 索引：主页「当月流水倒序分组」与统计查询的性能保障
 -- ---------------------------------------------------------------------------
 CREATE INDEX IF NOT EXISTS idx_txn_book_time  ON transactions (account_book_id, bill_time DESC);

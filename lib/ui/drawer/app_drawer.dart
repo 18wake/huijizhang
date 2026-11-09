@@ -1,22 +1,20 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_miuix/miuix.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/constants/app_icons.dart';
 import '../../data/services/hitokoto_service.dart';
 import '../../state/books_controller.dart';
 import '../books/account_books_page.dart';
 import '../common/feature_placeholder.dart';
+import '../common/hero_kit.dart';
 import '../periodic/periodic_bills_page.dart';
 import '../reimburse/reimburse_page.dart';
 import '../search/search_page.dart';
 import '../settings/settings_page.dart';
 
-/// 侧边栏（参照钱迹原版布局）：
-/// 本地版不做账号体系，头像 / 用户名 / VIP / 使用天数等账号信息全部移除。
-/// 0.7.0：整体白色主题与主界面一致；标题「汇记账」下接入开源「一言」短语；
-/// 菜单项整体下移，彩色图标（Fluent Emoji Flat）。
-/// 存钱计划入口已移至首页顶栏（原扫码记账位置）。
+/// 侧边栏：品牌头部卡（应用身份 + 一言）+ 彩色图标菜单。
+///
+/// 与设置页同一套「彩色小方块图标」语言；头部用渐变 Hero 卡
+/// 呼应首页收支/预算，菜单区保持高信息密度。
 class AppDrawer extends StatelessWidget {
   const AppDrawer({super.key});
 
@@ -26,76 +24,134 @@ class AppDrawer extends StatelessWidget {
     final bookName = context.watch<BooksController>().currentBookName;
     final quote = context.watch<HitokotoService>();
     return Drawer(
-      backgroundColor: isDark ? const Color(0xFF1C1C1E) : Colors.white,
+      backgroundColor: isDark ? const Color(0xFF15191F) : const Color(0xFFF7F8FA),
       child: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 4),
-              child: Text(
-                '汇记账',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
-                  color: isDark ? Colors.white : const Color(0xFF1F2733),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+              child: HeroCard(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: Image.asset(
+                              'assets/icons/app_icon.png',
+                              width: 44,
+                              height: 44,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        const Expanded(
+                          child: Text(
+                            '汇记账',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      '「${quote.text}」',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontStyle: FontStyle.italic,
+                        height: 1.5,
+                        color: Colors.white.withValues(alpha: 0.78),
+                      ),
+                    ),
+                    if (bookName.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 10),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            Icons.menu_book_outlined,
+                            size: 13,
+                            color: Colors.white.withValues(alpha: 0.7),
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              bookName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Colors.white.withValues(alpha: 0.78),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),
-            // 「一言」短语（开源 hitokoto.cn）：与首页月份位置同一句。
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
-              child: Text(
-                '「${quote.text}」',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontStyle: FontStyle.italic,
-                  height: 1.5,
-                  color: isDark ? Colors.white54 : const Color(0xFF8A94A6),
-                ),
-              ),
-            ),
-            // 菜单项整体下移。
-            const SizedBox(height: 56),
+            const SizedBox(height: 14),
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                 children: <Widget>[
                   _MenuTile(
-                    icon: AppIcons.menu['books']!,
+                    icon: Icons.auto_stories_outlined,
+                    tint: const Color(0xFF2F6BFF),
                     title: '我的账本',
                     trailing: bookName,
                     onTap: () => _push(context, const AccountBooksPage()),
                   ),
                   _MenuTile(
-                    icon: AppIcons.menu['reimburse']!,
+                    icon: Icons.receipt_long_outlined,
+                    tint: const Color(0xFF10B981),
                     title: '报销管理',
                     onTap: () => _push(context, const ReimbursePage()),
                   ),
                   _MenuTile(
-                    icon: AppIcons.menu['search']!,
+                    icon: Icons.search_outlined,
+                    tint: const Color(0xFF6366F1),
                     title: '搜索账单',
                     onTap: () => _push(context, const SearchPage()),
                   ),
                   _MenuTile(
-                    icon: AppIcons.menu['periodic']!,
+                    icon: Icons.event_repeat_outlined,
+                    tint: const Color(0xFFF97316),
                     title: '分期·周期',
                     onTap: () => _push(context, const PeriodicBillsPage()),
                   ),
                   _MenuTile(
-                    icon: AppIcons.menu['feedback']!,
+                    icon: Icons.chat_bubble_outline_rounded,
+                    tint: const Color(0xFFEC4899),
                     title: '意见反馈',
                     onTap: () => _open(
                       context,
                       '意见反馈',
                       '当前版本不收集任何反馈数据。'
-                      '可将想法记录在本地便签，或通过应用商店评价反馈。',
+                          '可将想法记录在本地便签，或通过应用商店评价反馈。',
                     ),
                   ),
                   _MenuTile(
-                    icon: AppIcons.menu['settings']!,
+                    icon: Icons.settings_outlined,
+                    tint: const Color(0xFF64748B),
                     title: '设置·关于',
                     onTap: () {
                       final navigator = Navigator.of(context);
@@ -140,16 +196,18 @@ class AppDrawer extends StatelessWidget {
   }
 }
 
-/// 菜单项：彩色图标 + 标题（+ 右侧值 / 箭头）。
+/// 菜单项：彩色小方块图标 + 标题（+ 右侧值 / 箭头）。
 class _MenuTile extends StatelessWidget {
   const _MenuTile({
     required this.icon,
+    required this.tint,
     required this.title,
     required this.onTap,
     this.trailing,
   });
 
-  final String icon;
+  final IconData icon;
+  final Color tint;
   final String title;
   final String? trailing;
   final VoidCallback onTap;
@@ -157,34 +215,61 @@ class _MenuTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return ListTile(
-      onTap: onTap,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      hoverColor: isDark ? Colors.white10 : const Color(0xFFF0F4FA),
-      splashColor: isDark ? Colors.white12 : const Color(0xFFE3ECFB),
-      leading: CategoryIcon(name: icon, size: 24),
-      title: MiuixText(
-        title,
-        fontSize: 15,
-        fontWeight: FontWeight.w500,
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          if (trailing != null)
-            Text(
-              trailing!,
-              style: TextStyle(
-                fontSize: 13,
-                color: isDark ? Colors.white38 : const Color(0xFFB6BEC9),
-              ),
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Material(
+        color: isDark ? Colors.white.withValues(alpha: 0.04) : Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(16),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            child: Row(
+              children: <Widget>[
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: tint.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(icon, size: 20, color: tint),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ),
+                if (trailing != null)
+                  Flexible(
+                    child: Text(
+                      trailing!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                const SizedBox(width: 4),
+                Icon(
+                  Icons.chevron_right,
+                  size: 18,
+                  color: scheme.onSurfaceVariant.withValues(alpha: 0.5),
+                ),
+              ],
             ),
-          Icon(
-            Icons.chevron_right,
-            size: 20,
-            color: isDark ? Colors.white24 : const Color(0xFFD3D9E2),
           ),
-        ],
+        ),
       ),
     );
   }

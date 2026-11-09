@@ -1,4 +1,4 @@
-# 钱迹（本地版）· 核心数据模型
+# 钱迹 · 核心数据模型
 
 > 存储：SQLite（单文件 `qianji_local.db`，位于应用私有文档目录）。
 > 建表语句唯一来源：[assets/db/schema.sql](../assets/db/schema.sql)，

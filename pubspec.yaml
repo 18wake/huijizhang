@@ -1,7 +1,7 @@
 name: huijizhang
-description: "汇记账——本地优先的个人记账 App。数据仅存本机，暂不提供账号云同步。"
+description: "汇记账——个人记账 App。"
 publish_to: "none"
-version: 8.0.0+26102901
+version: 9.0.0+26110900
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -49,6 +49,8 @@ flutter:
   # 建表语句作为唯一数据源，随包发布、随包升级
   assets:
     - assets/db/schema.sql
+    - CHANGELOG.md
     - assets/icons/app_icon.png
     - assets/icons/fluent/
+    - assets/icons/material/
     - assets/icons/brands/

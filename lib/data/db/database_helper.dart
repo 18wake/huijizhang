@@ -18,7 +18,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._();
 
   static const String dbName = 'qianji_local.db';
-  static const int dbVersion = 5;
+  static const int dbVersion = 6;
   static const String schemaAsset = 'assets/db/schema.sql';
 
   sq.Database? _database;
@@ -57,6 +57,35 @@ class DatabaseHelper {
         // v5：账单图片（无障碍自动记账截图支付完成页）。
         if (oldVersion < 5) {
           await db.execute('ALTER TABLE transactions ADD COLUMN image_path TEXT');
+        }
+        // v6：预算（总预算月/年 + 分类细分预算）。
+        if (oldVersion < 6) {
+          await db.execute('''
+CREATE TABLE IF NOT EXISTS budgets (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_book_id INTEGER NOT NULL,
+    period_type     TEXT    NOT NULL CHECK (period_type IN ('month','year')),
+    amount          REAL    NOT NULL CHECK (amount >= 0),
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL,
+    deleted_at      INTEGER,
+    FOREIGN KEY (account_book_id) REFERENCES account_books (id) ON DELETE CASCADE
+)''');
+          await db.execute(
+              'CREATE UNIQUE INDEX IF NOT EXISTS idx_budget_book_type ON budgets (account_book_id, period_type)');
+          await db.execute('''
+CREATE TABLE IF NOT EXISTS category_budgets (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    budget_id   INTEGER NOT NULL,
+    category_key TEXT   NOT NULL,
+    amount      REAL    NOT NULL CHECK (amount >= 0),
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    deleted_at  INTEGER,
+    FOREIGN KEY (budget_id) REFERENCES budgets (id) ON DELETE CASCADE
+)''');
+          await db.execute(
+              'CREATE UNIQUE INDEX IF NOT EXISTS idx_cat_budget_unique ON category_budgets (budget_id, category_key)');
         }
         // v4：钱包余额与自定义图标 + 用户资产表。
         if (oldVersion < 4) {

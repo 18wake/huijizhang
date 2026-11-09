@@ -6,6 +6,7 @@ import 'package:sqflite/sqflite.dart' as sq;
 
 import 'core/theme/app_theme.dart';
 import 'data/repositories/account_book_repository.dart';
+import 'data/repositories/budget_repository.dart';
 import 'data/repositories/periodic_bill_repository.dart';
 import 'data/repositories/savings_plan_repository.dart';
 import 'data/repositories/transaction_repository.dart';
@@ -17,6 +18,162 @@ import 'state/home_controller.dart';
 import 'state/settings_controller.dart';
 import 'ui/home/home_page.dart';
 import 'ui/onboarding/onboarding_page.dart';
+
+/// 密码锁门禁：开启后冷启动必须先验证 4 位密码；App 退到后台超过 60 秒
+/// 再回来也重新上锁。未开启 / 未设置密码时直接放行。
+class LockGate extends StatefulWidget {
+  const LockGate({super.key});
+
+  @override
+  State<LockGate> createState() => _LockGateState();
+}
+
+class _LockGateState extends State<LockGate> with WidgetsBindingObserver {
+  bool _unlocked = false;
+  DateTime? _pausedAt;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _pausedAt = DateTime.now();
+    } else if (state == AppLifecycleState.resumed) {
+      final paused = _pausedAt;
+      _pausedAt = null;
+      if (paused != null &&
+          DateTime.now().difference(paused) > const Duration(seconds: 60) &&
+          mounted) {
+        setState(() => _unlocked = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = context.watch<SettingsController>();
+    final pin = settings.lockPin ?? '';
+    final needLock = settings.lockEnabled && pin.length == 4;
+    if (!needLock || _unlocked) return const AppGate();
+    return LockScreen(
+      pin: pin,
+      onVerified: () => setState(() => _unlocked = true),
+    );
+  }
+}
+
+/// 锁屏页：4 位数字密码，输满自动校验；错误清空重输。
+class LockScreen extends StatefulWidget {
+  const LockScreen({
+    super.key,
+    required this.pin,
+    required this.onVerified,
+  });
+
+  final String pin;
+  final VoidCallback onVerified;
+
+  @override
+  State<LockScreen> createState() => _LockScreenState();
+}
+
+class _LockScreenState extends State<LockScreen> {
+  final TextEditingController _controller = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit(String value) {
+    if (value.length != 4) return;
+    if (value == widget.pin) {
+      widget.onVerified();
+      return;
+    }
+    setState(() {
+      _error = '密码不正确，请重试';
+      _controller.clear();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: Image.asset(
+                    'assets/icons/app_icon.png',
+                    width: 72,
+                    height: 72,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                const Text(
+                  '汇记账',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '请输入 4 位数字密码',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: 200,
+                  child: TextField(
+                    controller: _controller,
+                    autofocus: true,
+                    obscureText: true,
+                    textAlign: TextAlign.center,
+                    keyboardType: TextInputType.number,
+                    maxLength: 4,
+                    style: const TextStyle(fontSize: 22, letterSpacing: 8),
+                    decoration: InputDecoration(
+                      counterText: '',
+                      hintText: '••••',
+                      errorText: _error,
+                      prefixIcon: const Icon(Icons.lock_outline, size: 20),
+                    ),
+                    onChanged: (value) {
+                      if (_error != null) setState(() => _error = null);
+                      if (value.length == 4) _submit(value);
+                    },
+                    onSubmitted: _submit,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// 首启门禁（问题④）：首次安装先过「开始页」（两项权限就绪才进软件），
 /// 之后每次启动直接进主页。
@@ -102,6 +259,9 @@ class QianjiApp extends StatelessWidget {
         Provider<SavingsPlanRepository>(
           create: (_) => SavingsPlanRepository(database),
         ),
+        Provider<BudgetRepository>(
+          create: (_) => BudgetRepository(database),
+        ),
         ChangeNotifierProvider<BooksController>(
           create: (context) =>
               BooksController(context.read<AccountBookRepository>())..load(),
@@ -148,7 +308,7 @@ class QianjiApp extends StatelessWidget {
               child: child ?? const SizedBox.shrink(),
             );
           },
-          home: const AppGate(),
+          home: const LockGate(),
         ),
       ),
     );

@@ -52,16 +52,17 @@ class BackupService {
     return dir;
   }
 
-  /// 导出备份到 /huiji/汇记账备份_YYYY-MM-dd_HH_mm.csv（含钱包列）。
-  static Future<File> exportToHuiji(List<Transaction> rows) async {
-    final dir = backupDir;
-    if (!await dir.exists()) {
-      await dir.create(recursive: true);
-    }
+  /// 备份文件名：汇记账备份_YYYY-MM-dd_HH_mm.csv。
+  static String backupFileName() {
     final now = DateTime.now();
     String two(int v) => v.toString().padLeft(2, '0');
-    final name = '汇记账备份_${now.year}-${two(now.month)}-${two(now.day)}'
+    return '汇记账备份_${now.year}-${two(now.month)}-${two(now.day)}'
         '_${two(now.hour)}${two(now.minute)}.csv';
+  }
+
+  /// 构建备份 CSV 内容（含钱包列）。
+  /// 导出目标无关：写 /huiji、系统保存选择器（exportBackupFile 通道）共用。
+  static String buildBackupCsv(List<Transaction> rows) {
     final buffer = StringBuffer()
       ..writeln('ID,金额,类型,分类图标,分类,备注,时间,账本ID,报销状态,是否分期,期次,钱包');
     for (final tx in rows) {
@@ -80,8 +81,17 @@ class BackupService {
         _csv(tx.wallet),
       ].join(','));
     }
-    final file = File(p.join(dir.path, name));
-    await file.writeAsString(buffer.toString(), flush: true);
+    return buffer.toString();
+  }
+
+  /// 导出备份到 /huiji/汇记账备份_YYYY-MM-dd_HH_mm.csv（含钱包列）。
+  static Future<File> exportToHuiji(List<Transaction> rows) async {
+    final dir = backupDir;
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    final file = File(p.join(dir.path, backupFileName()));
+    await file.writeAsString(buildBackupCsv(rows), flush: true);
     return file;
   }
 

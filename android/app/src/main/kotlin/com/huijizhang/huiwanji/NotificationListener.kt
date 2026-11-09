@@ -90,15 +90,15 @@ private const val KEY_DIAG_DATE = "diag_log_date"
         // 金额特征（0.5.1 放宽）：¥30.00 / ￥30 / 30.00元 / 人民币30元 /
         // 金额：30.00 / 款:30 / 纯两位小数（30.00）。必须与支付关键词同时命中才入队。
         private val MONEY_REGEX = Regex(
-            "[¥￥]\\s*\\d+(?:\\.\\d{1,2})?" +
-                "|\\d+(?:\\.\\d{1,2})?\\s*元" +
-                "|人民币\\s*\\d+(?:\\.\\d{1,2})?" +
-                "|[金额款][:：]\\s*[¥￥]?\\s*\\d+(?:\\.\\d{1,2})?" +
+            "[¥￥]\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?" +
+                "|\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s*元" +
+                "|人民币\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?" +
+                "|[金额款][:：]\\s*[¥￥]?\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?" +
                 "|\\d+\\.\\d{2}",
         )
 
-        // 纯数字（从金额文本中取数值做疑似重复判定）
-        private val NUM_REGEX = Regex("\\d+(?:\\.\\d{1,2})?")
+        // 纯数字（从金额文本中取数值做疑似重复判定，兼容千分位逗号）
+        private val NUM_REGEX = Regex("\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?")
 
         // 支付语义关键词（与 Dart 端方向词表保持同源，宁多勿漏）
         private val PAY_KEYWORDS = listOf(
@@ -140,6 +140,16 @@ private const val KEY_DIAG_DATE = "diag_log_date"
                     .getBoolean("flutter.settings.auto_record_enabled", true)
             } catch (_: Throwable) {
                 true
+            }
+        }
+
+        /** 静默记账开关：开启后常规支付直接入账不弹窗，重复/没把握除外。 */
+        internal fun isSilentRecordEnabled(context: Context): Boolean {
+            return try {
+                context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                    .getBoolean("flutter.settings.silent_record_enabled", false)
+            } catch (_: Throwable) {
+                false
             }
         }
 
@@ -408,16 +418,29 @@ private const val KEY_DIAG_DATE = "diag_log_date"
             }
         }
 
-        /** 构造常驻状态通知（展示服务运行状态）。 */
+        /** 构造常驻状态通知（展示自动记账服务运行状态）。
+         *  状态以无障碍服务为主通道、通知监听为兜底：
+         *  - 无障碍已授权且连接 → 运行中；
+         *  - 无障碍已授权未连接 → 引导去系统无障碍设置重新开启（不再提示「自动修复」，
+         *    设置页已无该入口）；
+         *  - 无障碍未授权时回退展示通知监听状态；
+         *  - 两者皆未就绪 → 引导去开启权限。 */
         fun buildStatusNotification(
             context: Context,
             captured: Int,
-            connected: Boolean = true,
         ): Notification {
+            val a11yEnabled = AutoRecordAccessibilityService.isAccessibilityEnabled(context)
+            val a11yConnected = AutoRecordAccessibilityService.isAccessibilityConnected(context)
             val text = when {
-                !connected -> "服务未连接 · 打开「汇记账」可自动修复"
-                captured > 0 -> "服务运行中 · 今日已捕获 $captured 条支付通知"
-                else -> "服务运行中 · 等待支付通知"
+                a11yEnabled && a11yConnected ->
+                    if (captured > 0) "服务运行中 · 今日已捕获 $captured 笔"
+                    else "服务运行中 · 等待支付完成页"
+                a11yEnabled ->
+                    "无障碍服务未连接 · 请到系统设置的无障碍里重新开启「汇记账无障碍自动记账」"
+                isListenerEnabled(context) && isServiceConnected(context) ->
+                    if (captured > 0) "通知兜底模式 · 今日已捕获 $captured 条支付通知"
+                    else "通知兜底模式 · 等待支付通知"
+                else -> "自动记账未就绪 · 请在应用设置中开启无障碍权限"
             }
             val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 Notification.Builder(context, CHANNEL_ID)
@@ -436,18 +459,16 @@ private const val KEY_DIAG_DATE = "diag_log_date"
 
         /**
          * 刷新常驻通知文案（先建渠道再发，任何异常都不影响主流程）。
-         * 连接状态一律实时读状态位——不再由调用方传入，杜绝「过期 healthy 覆写
-         * 正确通知」的老毛病（问题②：通知永远卡在「未连接·打开可修复」的元凶）。
+         * 状态实时读无障碍/通知双通道状态位，杜绝「过期状态覆写正确通知」。
          */
         fun updateStatusNotification(context: Context, captured: Int) {
             try {
                 ensureChannel(context)
-                val connected = isServiceConnected(context)
                 val manager =
                     context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 manager.notify(
                     NOTIF_ID,
-                    buildStatusNotification(context, captured, connected),
+                    buildStatusNotification(context, captured),
                 )
             } catch (_: Throwable) {
             }
@@ -462,7 +483,7 @@ private const val KEY_DIAG_DATE = "diag_log_date"
             markConnected(this)
             ensureChannel(this)
             val captured = todayCaptured(getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))
-            val notification = buildStatusNotification(this, captured, true)
+            val notification = buildStatusNotification(this, captured)
             try {
                 val manager =
                     getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -487,15 +508,17 @@ private const val KEY_DIAG_DATE = "diag_log_date"
     override fun onListenerDisconnected() {
         try {
             markDisconnected(this)
-            updateStatusNotification(
-                this,
-                getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt(KEY_CAPTURED, 0),
-            )
+            // 先摘前台态再刷新通知：stopForeground(REMOVE) 会连带移除同 id 通知，
+            // 若先 notify 再 stop 前台，刚刷新的状态通知会被误删
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
             } else {
                 @Suppress("DEPRECATION") stopForeground(true)
             }
+            updateStatusNotification(
+                this,
+                getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt(KEY_CAPTURED, 0),
+            )
         } catch (_: Throwable) {
         }
         super.onListenerDisconnected()
@@ -599,7 +622,8 @@ private const val KEY_DIAG_DATE = "diag_log_date"
             val amountText = MONEY_REGEX.find(body)?.value ?: title.take(20)
             val isDuplicate = markRecentAndGetDuplicate(
                 applicationContext,
-                NUM_REGEX.find(amountText)?.value?.toDoubleOrNull() ?: 0.0,
+                NUM_REGEX.find(amountText)?.value
+                    ?.replace(",", "")?.toDoubleOrNull() ?: 0.0,
             )
             val appContext = applicationContext
             // 问题①：预选识别分类，弹窗高亮展示「目前选的是什么」
@@ -619,6 +643,12 @@ private const val KEY_DIAG_DATE = "diag_log_date"
                     if (category != null) decided.put("category", category)
                     if (wallet != null) decided.put("wallet", wallet)
                     decided.put("shown", shown)
+                    decided.put(
+                        "silent",
+                        AutoRecordOverlay.shouldSilence(
+                            appContext, amountText, isDuplicate, initialCategory
+                        ),
+                    )
                     enqueue(appContext, decided)
                     try {
                         val ch = MainActivity.channel

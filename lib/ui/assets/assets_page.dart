@@ -10,6 +10,7 @@ import '../common/ai_icon_picker.dart';
 import '../common/app_menu.dart';
 import '../common/wheel_date_picker.dart';
 import '../common/app_toast.dart';
+import '../home/widgets/net_asset_card.dart';
 
 /// 资产页：净资产总览（流动资产 / 总资产）+ 钱包（余额、图标、流水）+ 用户资产。
 class AssetsPage extends StatefulWidget {
@@ -90,7 +91,7 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
                 children: <Widget>[
-                  _NetCard(
+                  NetAssetCard(
                       liquid: _liquidTotal, total: _liquidTotal + _assetTotal),
                   const SizedBox(height: 20),
                   _sectionHeader(context, '钱包',
@@ -207,14 +208,17 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
                   controller: nameCtrl,
                   maxLength: 12,
                   decoration: const InputDecoration(
-                      labelText: '名称', hintText: '如 现金 / 银行卡'),
+                    counterText: '',
+                    hintText: '名称，如 现金 / 银行卡',
+                  ),
                 ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: balanceCtrl,
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
                   decoration: const InputDecoration(
-                      labelText: '余额（元）', hintText: '如 1200.00'),
+                      hintText: '余额（元），如 1200.00'),
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -345,20 +349,23 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
                   controller: nameCtrl,
                   maxLength: 20,
                   decoration: const InputDecoration(
-                      labelText: '名称', hintText: '如 金条 / MacBook'),
+                    counterText: '',
+                    hintText: '名称，如 金条 / MacBook',
+                  ),
                 ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: valueCtrl,
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
                   decoration: const InputDecoration(
-                      labelText: '价值（元）', hintText: '如 8999'),
+                      hintText: '价值（元），如 8999'),
                 ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: timeCtrl,
                   decoration: InputDecoration(
-                    labelText: '购买日期',
-                    hintText: '如 ${DateTime.now().year}-03-15',
+                    hintText: '购买日期，如 ${DateTime.now().year}-03-15',
                     suffixIcon: IconButton(
                       icon: const Icon(Icons.calendar_month_outlined, size: 20),
                       onPressed: () async {
@@ -378,12 +385,15 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: noteCtrl,
                   maxLines: 3,
                   maxLength: 200,
                   decoration: const InputDecoration(
-                      labelText: '备注详情', hintText: '购买渠道、成色、附件等'),
+                    counterText: '',
+                    hintText: '备注详情（购买渠道、成色、附件等）',
+                  ),
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -560,53 +570,6 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
 }
 
 // ------------------------------------------------------------ 卡片 ----
-
-/// 净资产总览：总资产（含用户资产）+ 流动资产（钱包余额合计）。
-class _NetCard extends StatelessWidget {
-  const _NetCard({required this.liquid, required this.total});
-
-  final double liquid;
-  final double total;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[Color(0xFF2E7D6B), Color(0xFF3E9B85)],
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text('总资产（含资产）',
-              style: TextStyle(
-                  fontSize: 13, color: Colors.white.withValues(alpha: 0.78))),
-          const SizedBox(height: 6),
-          Text(_money(total),
-              style: const TextStyle(
-                  fontSize: 30,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white)),
-          const SizedBox(height: 14),
-          Text('流动资产（钱包余额）',
-              style: TextStyle(
-                  fontSize: 12, color: Colors.white.withValues(alpha: 0.78))),
-          const SizedBox(height: 3),
-          Text(_money(liquid),
-              style: const TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.white)),
-        ],
-      ),
-    );
-  }
-}
 
 class _WalletCard extends StatelessWidget {
   const _WalletCard(

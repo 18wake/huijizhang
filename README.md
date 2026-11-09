@@ -1,7 +1,6 @@
 # 汇记账（HuiJiZhang）
 
-> 完全离线、纯本地运行的个人记账 App。
-> **没有云端服务、没有服务器接口、没有账号登录**，所有数据只存在你自己的手机里。
+> 个人记账 App。
 
 ---
 
@@ -55,7 +54,7 @@ flutter run
 - ✅ 点击账单 → 详情弹窗（编辑 / 删除 / 标记可报销 / 标记已报销）
 - ✅ 顶部月份 → 滚轮日期选择器，切换后列表与统计即时刷新
 - ✅ **日历账本**（右上角日历图标进入）：白色圆角日历卡片 + 农历/节气 + 当日结余联动（绿+/红-）+ 收&支/结余/收入/支出统计面板 + 记账/「今」双悬浮按钮
-- ✅ 侧边栏：应用标题 + 七项菜单（本地版不做账号体系，头像 / 用户名 / VIP 等已移除）
+- ✅ 侧边栏：应用标题 + 七项菜单
 - ✅ 设置：暗黑模式、密码锁、导出 CSV 备份、清除本地数据
 
 **二期（本次已实现 UI 与业务逻辑，接入侧边栏菜单）**
@@ -149,7 +148,7 @@ qianji_local/
         ├── reimburse/                  # ★ 报销管理
         ├── periodic/                   # ★ 分期 · 周期（到期生成器）
         ├── savings/                    # ★ 存钱计划
-        ├── drawer/                     # 侧边栏菜单（无账号信息）
+        ├── drawer/                     # 侧边栏菜单
         ├── settings/                   # 设置·关于
         └── common/                     # 占位页等通用组件
 ```
@@ -225,7 +224,7 @@ flutter test        # 63 个测试：13 逻辑 + 16 数据库集成（真实 SQL
 | 8 | 点右上角日历图标 | 进入**日历账本页**：自定义星期栏（一~日）、日期下显示农历/节气、有账单的日期显示日总结余（+红 / -绿）、选中日期浅蓝高亮；下方「收&支/收入/支出」Tab 过滤当日账单（「收&支」额外显示月度小字与日期下的日总结余）；底部蓝色「+」记账、白色「今」回今天 |
 | 9 | 点一条账单 | 详情弹窗：编辑 / 删除（二次确认）/ 可报销→已报销→取消报销 循环打标 |
 | 10 | 编辑账单 | 复用记账弹窗并回填原值，保存后列表刷新 |
-| 11 | 汉堡菜单 | 抽屉：应用标题 + 七项菜单（本地版无账号信息） |
+| 11 | 汉堡菜单 | 抽屉：应用标题 + 七项菜单 |
 | 12 | 设置·关于 | 暗黑模式即时生效；密码锁可设 4 位密码；导出 CSV 生成到文档目录；清除数据后列表清空并保留「日常账本」 |
 | 13 | 抽屉「我的账本」 | 账本卡片列表（当前账本绿标「使用中」）；新建 / 重命名 / 归档 / 删除；点其他账本卡片切换，主页流水随账本过滤 |
 | 14 | 抽屉「搜索账单」 | 输入关键词（350ms 防抖）+ 类型/时间筛选；汇总行「共 N 笔 · 支出 · 收入」；点结果进详情弹窗 |
@@ -252,17 +251,30 @@ flutter test        # 63 个测试：13 逻辑 + 16 数据库集成（真实 SQL
 
 **仓库**：[github.com/18wake/huijizhang](https://github.com/18wake/huijizhang) · 开源协议 MIT（[LICENSE](LICENSE)）·
 更新记录见 [CHANGELOG.md](CHANGELOG.md)；安装包发布在
-[Releases](https://github.com/18wake/huijizhang/releases)（按 CPU 架构分包：arm64 / armeabi-v7a / x86_64）。
+[Releases](https://github.com/18wake/huijizhang/releases)（只发布 arm64 单包）。
 
 ### 6.1 一键发版（推荐）
 
-双击（或在终端运行）`build_release.bat`，自动完成：
+**只构建 arm64 单包**（不再产出 armeabi-v7a / x86_64 与通用 fat 包）：
 
-1. `flutter build apk --release --split-per-abi` 构建安装包；
-2. **自动替换桌面安装包**：`汇记账_v<版本>_手机版.apk`（arm64）与 `app-arm64-v8a-release.apk`，
-   同时清掉桌面上的历史版本包；
-3. `scripts/release.js` 提交并推送源码到 GitHub、创建 `v<版本>` **Release** 并上传全部安装包
-   （Release 说明自动取自 CHANGELOG 对应版本段落）。
+```bash
+python tool/build_apk.py
+```
+
+自动完成：自愈设置页引用 → 源码校验 → `flutter build apk --release --target-platform
+android-arm64` → 产物校验（架构 / 图标 / 设置入口）→ **替换桌面安装包**
+`汇记账_v<版本>_手机版.apk` 与 `app-arm64-v8a-release.apk`。
+
+**发布到 GitHub**：
+
+```bash
+python tool/publish_github.py
+```
+
+同步 CHANGELOG 到仓库与公开 Pages（App 的在线日志源）、创建 `v<版本>`
+**Release** 并上传安装包（Release 说明取自 CHANGELOG 对应版本段落）。
+凭据复用 Windows 凭据管理器中 github.com 的令牌，脚本不保存令牌；
+github.com 直连不通时全程走 `api.github.com`。
 
 
 **版本号约定**：显示版本为 `v{主}.{次}.{当日迭代}.{MMDD}`（如 `v8.0.0.1023`），末位是当日日期（月日）；

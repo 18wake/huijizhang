@@ -152,6 +152,21 @@ class WalletRepository {
     }
   }
 
+  /// 按卡尾号匹配用户自建钱包（钱包名中含该 4 位尾号）。
+  /// 无数据库或找不到时返回空串，绝不影响记账主流程。
+  static Future<String> matchByTailDigits(String tail) async {
+    if (tail.isEmpty) return '';
+    try {
+      final wallets = await instance.list();
+      for (final w in wallets) {
+        if (w.name.contains(tail)) return w.name;
+      }
+    } catch (_) {
+      // 测试环境 / 数据库未就绪
+    }
+    return '';
+  }
+
   /// 根据支付来源猜默认钱包（微信 / 支付宝）。
   static String guessWallet(String source) {
     final s = source.toLowerCase();

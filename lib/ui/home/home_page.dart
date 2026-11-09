@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants/app_icons.dart';
@@ -12,9 +13,9 @@ import '../drawer/app_drawer.dart';
 import '../assets/assets_page.dart';
 import '../quick_entry/quick_entry_sheet.dart';
 import 'widgets/bill_list.dart';
+import 'widgets/summary_stack.dart';
 import 'widgets/empty_bills_view.dart';
 import 'widgets/home_top_bar.dart';
-import 'widgets/month_summary_header.dart';
 
 /// ★ 主页：顶部栏 + 月度汇总 + 当月账单流水（按日倒序分组）+ 底部 FAB。
 ///
@@ -44,7 +45,7 @@ class HomePage extends StatelessWidget {
             Column(
               children: <Widget>[
                 HomeTopBar(controller: controller),
-                MonthSummaryHeader(controller: controller),
+                SummaryStack(controller: controller),
                 Expanded(child: _BillArea(controller: controller)),
               ],
             ),
@@ -61,7 +62,21 @@ class HomePage extends StatelessWidget {
                   // Scaffold.of 找不到祖先会抛异常（表现为点了没反应）。
                   Builder(
                     builder: (inner) => _RoundActionButton(
-                      icon: const Icon(Icons.menu, size: 26, color: Color(0xFF3C4043)),
+                      icon: ValueListenableBuilder<IconPack>(
+                        valueListenable: AppIcons.packNotifier,
+                        builder: (context, pack, _) => pack == IconPack.material
+                            ? SvgPicture.asset(
+                                'assets/icons/material/drawer-menu.svg',
+                                width: 26,
+                                height: 26,
+                                colorFilter: const ColorFilter.mode(
+                                  AppIcons.materialTint,
+                                  BlendMode.srcIn,
+                                ),
+                              )
+                            : const Icon(Icons.menu,
+                                size: 26, color: Color(0xFF3C4043)),
+                      ),
                       tooltip: '侧边栏',
                       onTap: () => Scaffold.of(inner).openDrawer(),
                     ),

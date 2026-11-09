@@ -3,19 +3,61 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../data/services/ai_service.dart';
 
+/// 图标包：同一套图标 key，两套视觉。
+enum IconPack {
+  /// 彩色经典：Fluent Emoji Flat（MIT），全彩扁平。
+  fluent,
+
+  /// 简约浅蓝：Material Symbols（Apache 2.0），单色填充 + 浅蓝着色。
+  material,
+}
+
 /// 彩色图标库（0.6.x）：[Fluent Emoji Flat](https://github.com/microsoft/fluentui-emoji)
 /// （MIT 许可，经 Iconify 整理为 `fluent-emoji-flat` 集）。
 ///
 /// 全部 SVG 已打包进 `assets/icons/fluent/`，离线可用；
 /// 分类图标、抽屉菜单、顶栏动作统一走这里，备用图库给自定义分类挑图标。
+///
+/// 0.7.0 起支持图标包切换（设置·外观）：Material 包覆盖内置分类 / 菜单 /
+/// 顶栏全部 key，其余图标（备用图库、品牌）自动回退 fluent 包。
 class AppIcons {
   AppIcons._();
 
   /// 资产目录。
   static const String _dir = 'assets/icons/fluent';
 
+  /// Material 图标包目录（文件名与 fluent 同 key）。
+  static const String _materialDir = 'assets/icons/material';
+
   /// 兜底图标（未知 key）。
   static const String fallback = 'star';
+
+  /// 当前图标包（全局；切换时通知所有监听处原地重绘）。
+  static final ValueNotifier<IconPack> packNotifier =
+      ValueNotifier<IconPack>(IconPack.fluent);
+
+  static IconPack get pack => packNotifier.value;
+
+  /// Material 包默认着色：浅蓝（与 App 主色同族）。
+  static const Color materialTint = Color(0xFF64B5F6);
+
+  /// Material 包覆盖的图标 key（其余 key 走 fluent 包回退）。
+  static const Set<String> materialCovered = <String>{
+    // 分类 · 支出
+    'hamburger', 'bus', 'shopping-bags', 'video-game', 'house',
+    'shopping-cart', 'mobile-phone', 'hospital', 'graduation-cap',
+    'wrapped-gift', 'cat', 'red-question-mark',
+    // 分类 · 收入 / 转账
+    'money-bag', 'trophy', 'chart-increasing', 'red-envelope', 'briefcase',
+    'plus', 'left-right-arrow', 'credit-card', 'atm-sign',
+    // 功能
+    'bar-chart', 'receipt', 'calendar', 'pig-face', 'books',
+    'magnifying-glass-tilted-left', 'memo', 'gear', 'coin', 'gem-stone',
+  };
+
+  /// [name] 在当前包下是否有专属资产（决定是否回退 fluent）。
+  static bool coveredByPack(String name) =>
+      pack == IconPack.material && materialCovered.contains(name);
 
   /// 品牌图标目录（微信支付 / 支付宝，simple-icons CC0-1.0）。
   static const String _brandDir = 'assets/icons/brands';
@@ -26,10 +68,17 @@ class AppIcons {
     'brand-alipay': Color(0xFF1677FF),
   };
 
-  /// 图标资产路径（brand-* 走品牌目录，其余走 fluent 图库）。
-  static String asset(String name) => name.startsWith('brand-')
-      ? '$_brandDir/${name.substring(6)}.svg'
-      : '$_dir/$name.svg';
+  /// 图标资产路径（brand-* 走品牌目录；material 包下已覆盖的 key 走
+  /// material 目录；其余走 fluent 图库）。
+  static String asset(String name) {
+    if (name.startsWith('brand-')) {
+      return '$_brandDir/${name.substring(6)}.svg';
+    }
+    if (coveredByPack(name)) {
+      return '$_materialDir/$name.svg';
+    }
+    return '$_dir/$name.svg';
+  }
 
   /// 内置分类 key → 图标名。
   static const Map<String, String> category = <String, String>{
@@ -69,7 +118,9 @@ class AppIcons {
 
   /// 顶栏动作图标名。
   /// stats = bar-chart 柱状图（用户从 79 图标一览中选定 #5）。
+  /// budget = receipt 票据（用户从图标总览中自选）。
   static const Map<String, String> action = <String, String>{
+    'budget': 'receipt',
     'calendar': 'calendar',
     'stats': 'bar-chart',
   };
@@ -213,25 +264,33 @@ class CategoryIcon extends StatelessWidget {
         },
       );
     }
+    // 内置图库：监听图标包切换，切包时全部原地换成新包资产。
     final resolved = AppIcons.has(name) ? name : AppIcons.fallback;
-    final tint = color ?? AppIcons.brandColors[resolved];
-    return SvgPicture.asset(
-      AppIcons.asset(resolved),
-      width: size,
-      height: size,
-      colorFilter:
-          tint == null ? null : ColorFilter.mode(tint, BlendMode.srcIn),
-      placeholderBuilder: (_) => SizedBox(
-        width: size,
-        height: size,
-        child: const Center(
-          child: SizedBox(
-            width: 12,
-            height: 12,
-            child: CircularProgressIndicator(strokeWidth: 2),
+    return ValueListenableBuilder<IconPack>(
+      valueListenable: AppIcons.packNotifier,
+      builder: (context, _, __) {
+        final tint = color ??
+            AppIcons.brandColors[resolved] ??
+            (AppIcons.coveredByPack(resolved) ? AppIcons.materialTint : null);
+        return SvgPicture.asset(
+          AppIcons.asset(resolved),
+          width: size,
+          height: size,
+          colorFilter:
+              tint == null ? null : ColorFilter.mode(tint, BlendMode.srcIn),
+          placeholderBuilder: (_) => SizedBox(
+            width: size,
+            height: size,
+            child: const Center(
+              child: SizedBox(
+                width: 12,
+                height: 12,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

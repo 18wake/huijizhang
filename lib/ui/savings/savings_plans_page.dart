@@ -11,6 +11,7 @@ import '../../data/services/image_pick_service.dart';
 import '../../state/books_controller.dart';
 import '../common/app_toast.dart';
 import '../common/floating_block.dart';
+import '../common/hero_kit.dart';
 import '../common/wheel_date_picker.dart';
 import '../home/widgets/day_group_header.dart';
 
@@ -69,12 +70,29 @@ class _SavingsPlansPageState extends State<SavingsPlansPage> {
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
                 children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      _stat('进行中', '$active'),
-                      _stat('已存', Fmt.money(savedSum)),
-                      _stat('目标', Fmt.money(targetSum)),
-                    ],
+                  HeroCard(
+                    padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        const Text(
+                          '存钱总览',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: Colors.white70,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: <Widget>[
+                            _heroStat('进行中', '$active'),
+                            _heroStat('已存', Fmt.money(savedSum)),
+                            _heroStat('目标', Fmt.money(targetSum)),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 16),
                   if (_plans.isEmpty)
@@ -111,37 +129,32 @@ class _SavingsPlansPageState extends State<SavingsPlansPage> {
     );
   }
 
-  Widget _stat(String label, String value) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+  Widget _heroStat(String label, String value) {
     return Expanded(
-      child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 4),
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        decoration: BoxDecoration(
-          color: cardColorOf(context),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Column(
-          children: <Widget>[
-            FittedBox(
-              child: Text(
-                value,
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              color: Colors.white.withValues(alpha: 0.62),
+            ),
+          ),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
               ),
             ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                color: AppTheme.iconForeground(isDark),
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -214,15 +227,7 @@ class _SavingsPlansPageState extends State<SavingsPlansPage> {
               ],
             ),
             const SizedBox(height: 12),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: progress,
-                minHeight: 6,
-                backgroundColor: AppTheme.iconBackground(isDark),
-                valueColor: AlwaysStoppedAnimation(statusColor),
-              ),
-            ),
+            AnimatedProgressBar(ratio: progress, color: statusColor),
             const SizedBox(height: 8),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -777,8 +782,7 @@ class _PlanEditorState extends State<_PlanEditor> {
           controller: _name,
           maxLength: 20,
           decoration: const InputDecoration(
-            labelText: '计划名称',
-            hintText: '如「换手机」「旅行基金」',
+            hintText: '计划名称，如「换手机」「旅行基金」',
             counterText: '',
           ),
         ),
@@ -786,24 +790,21 @@ class _PlanEditorState extends State<_PlanEditor> {
         TextField(
           controller: _target,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(labelText: '目标金额'),
+          decoration: const InputDecoration(hintText: '目标金额（元）'),
         ),
         const SizedBox(height: 8),
-        SegmentedButton<String>(
-          segments: const <ButtonSegment<String>>[
-            ButtonSegment(value: 'flexible', label: Text('灵活存钱')),
-            ButtonSegment(value: 'fixed', label: Text('固定月存')),
-          ],
-          selected: <String>{_planType},
-          onSelectionChanged: (selection) =>
-              setState(() => _planType = selection.first),
+        AnimatedSegmentedControl(
+          labels: const <String>['灵活存钱', '固定月存'],
+          index: _planType == 'fixed' ? 1 : 0,
+          onChanged: (i) =>
+              setState(() => _planType = i == 1 ? 'fixed' : 'flexible'),
         ),
         if (_planType == 'fixed') ...<Widget>[
           const SizedBox(height: 8),
           TextField(
             controller: _monthly,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: '每月存入'),
+            decoration: const InputDecoration(hintText: '每月存入金额（元）'),
           ),
         ],
         const SizedBox(height: 4),
@@ -836,8 +837,7 @@ class _PlanEditorState extends State<_PlanEditor> {
           maxLines: 2,
           maxLength: 200,
           decoration: const InputDecoration(
-            labelText: '备注（可选）',
-            hintText: '写下这个目标的理由、计划……',
+            hintText: '备注（可选），写下这个目标的理由、计划……',
             counterText: '',
           ),
         ),

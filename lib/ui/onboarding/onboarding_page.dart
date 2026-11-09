@@ -130,7 +130,7 @@ class _OnboardingPageState extends State<OnboardingPage>
             const SizedBox(height: 8),
             Center(
               child: Text(
-                '本地离线记账 · 无广告 · 数据只存本机\n开始前请完成下面的权限设置，自动记账才能稳定工作',
+                '开始前请完成下面的权限设置，自动记账才能稳定工作',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 13,
