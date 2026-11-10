@@ -13,6 +13,17 @@ import android.service.notification.StatusBarNotification
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** 双通道仲裁结论（捕获侧按结论决定走自己的流程还是让位）。 */
+enum class DualVerdict {
+    PROCEED,           // 无冲突：按本通道流程走
+    PROCEED_SUPPRESS,  // 本通道流程走，且对侧未决条目/弹窗已让位
+    YIELD,             // 本条让位：走对侧结果
+    SKIP_RECORDED,     // 对侧已裁决同额：本条不重复处理
+}
+
+/** 双通道仲裁结果：verdict + 本通道条目 uid（PROCEED/PROCEED_SUPPRESS 时非空）。 */
+class DualDecision(val verdict: DualVerdict, val uid: String?, val otherAmount: Double?)
+
 /**
  * 通知监听服务：捕获支付类通知，暂存到本机 SharedPreferences 队列，
  * 交由 Flutter 侧解析入账。解析规则只存在于 Dart 端，便于统一维护与测试；
@@ -56,6 +67,27 @@ private const val KEY_DIAG_DATE = "diag_log_date"
         // 疑似重复判定（5 分钟窗口同金额）：仅影响弹窗提示与默认值，最终防重在 Dart 端
         private const val KEY_RECENT = "recent"
         private const val DUP_WINDOW_MS = 5 * 60 * 1000L
+
+        // ── 双通道瞬时比对（无障碍优先，通知兜底） ─────────────────────────
+        // 两通道同时捕获同一笔支付：先到者登记 open 条目，后到者立刻按金额比对——
+        // 一致 → 走无障碍结果（通知条目/弹窗让位）；不一致 → 走通知结果。
+        // 窗口与悬浮窗超时对齐（30s），过期条目自动清理。仅内存态，进程重启即清空。
+        private const val CHANNEL_WINDOW_MS = 30_000L
+        private val channelLock = Any()
+        private val channelCaptures = ArrayList<ChannelCapture>()
+        private val channelUidSeq = java.util.concurrent.atomic.AtomicLong(0)
+
+        /** 通道捕获条目。state：open=流程未决 / closed=已裁决（入账或跳过）/ consumed=被对侧接管 */
+        private class ChannelCapture(
+            val uid: String,
+            val channel: String,   // "a11y" / "notif"
+            val amount: Double,
+            val time: Long,
+        ) {
+            var state = "open"
+        }
+
+        /** 双通道仲裁结论见文件顶层 [DualVerdict] / [DualDecision]。 */
 
         // 常见支付类 App 包名（问题⑤：国内外常用支付软件白名单）
         private val PAY_PACKAGES = setOf(
@@ -128,9 +160,11 @@ private const val KEY_DIAG_DATE = "diag_log_date"
         )
 
         // 交易完成语义：出现即认为是真实账单，广告/提醒词不再拦截。
+        // 「交易提醒」：支付宝真实交易推送的固定标题（正文常只有「点击查看详情」
+        // 而无成功/已付字样，曾被「查看详情」广告词误拦——红包支付识别失效根因）。
         private val PAY_DONE_KEYWORDS = listOf(
             "成功", "已支付", "已付款", "已扣", "已收", "已还", "已退", "已充",
-            "已缴", "到账", "已存", "已转",
+            "已缴", "到账", "已存", "已转", "交易提醒",
         )
 
         /** 自动记账总开关（与 Flutter shared_preferences 同一存储文件）。 */
@@ -264,6 +298,8 @@ private const val KEY_DIAG_DATE = "diag_log_date"
                 val ts = java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US)
                     .format(java.util.Date())
                 file.appendText("[$ts] $msg\n")
+                // logcat 镜像：USB 调试排查用（adb logcat -s HuiJiA11Y 实时看全链路）
+                android.util.Log.d("HuiJiA11Y", msg)
             } catch (_: Throwable) {
             }
         }
@@ -356,6 +392,93 @@ private const val KEY_DIAG_DATE = "diag_log_date"
             }
         }
 
+        private fun purgeChannelCapturesLocked(now: Long) {
+            channelCaptures.removeAll { now - it.time > CHANNEL_WINDOW_MS }
+        }
+
+        private fun registerChannelCaptureLocked(channel: String, amount: Double): String {
+            val uid = "cc" + channelUidSeq.incrementAndGet()
+            channelCaptures.add(ChannelCapture(uid, channel, amount, System.currentTimeMillis()))
+            return uid
+        }
+
+        /**
+         * 双通道瞬时比对仲裁（捕获侧在弹窗/入账前调用，任意线程）。
+         * 与对侧 30s 窗口内的条目按金额比对，结论见 [DualVerdict]；
+         * PROCEED / PROCEED_SUPPRESS 返回本条 uid，流程收口时须调 [closeChannelCapture]。
+         */
+        internal fun arbitrateDualChannel(myChannel: String, amount: Double): DualDecision {
+            if (amount <= 0.0) return DualDecision(DualVerdict.PROCEED, null, null)
+            synchronized(channelLock) {
+                val now = System.currentTimeMillis()
+                purgeChannelCapturesLocked(now)
+                val otherChannel = if (myChannel == "a11y") "notif" else "a11y"
+                val others = channelCaptures.filter {
+                    it.channel == otherChannel && now - it.time <= CHANNEL_WINDOW_MS
+                }
+                // ① 一致且对侧未决：a11y 接管（撤通知弹窗）/ notif 让位（走无障碍结果）
+                val matchedOpen = others.firstOrNull {
+                    it.state == "open" && Math.abs(it.amount - amount) < 0.005
+                }
+                if (matchedOpen != null) {
+                    return if (myChannel == "a11y") {
+                        matchedOpen.state = "consumed"
+                        try {
+                            AutoRecordOverlay.cancelPendingByAmount(
+                                matchedOpen.amount,
+                                "双通道一致：无障碍结果接管，通知弹窗让位",
+                            )
+                        } catch (_: Throwable) {
+                        }
+                        DualDecision(
+                            DualVerdict.PROCEED_SUPPRESS,
+                            registerChannelCaptureLocked("a11y", amount),
+                            matchedOpen.amount,
+                        )
+                    } else {
+                        DualDecision(DualVerdict.YIELD, null, matchedOpen.amount)
+                    }
+                }
+                // ② 一致但对侧已裁决（已入账或用户已跳过）：本条不重复处理
+                if (others.any { it.state == "closed" && Math.abs(it.amount - amount) < 0.005 }) {
+                    return DualDecision(DualVerdict.SKIP_RECORDED, null, null)
+                }
+                // ③ 不一致：走通知结果——a11y 让位；notif 照常走并撤下对侧未决弹窗
+                val mismatch = others.firstOrNull { Math.abs(it.amount - amount) >= 0.005 }
+                if (mismatch != null) {
+                    return if (myChannel == "a11y") {
+                        DualDecision(DualVerdict.YIELD, null, mismatch.amount)
+                    } else {
+                        if (mismatch.state == "open") {
+                            mismatch.state = "consumed"
+                            try {
+                                AutoRecordOverlay.cancelPendingByAmount(
+                                    mismatch.amount,
+                                    "双通道不一致：走通知结果，无障碍弹窗让位",
+                                )
+                            } catch (_: Throwable) {
+                            }
+                        }
+                        DualDecision(
+                            DualVerdict.PROCEED_SUPPRESS,
+                            registerChannelCaptureLocked("notif", amount),
+                            mismatch.amount,
+                        )
+                    }
+                }
+                // ④ 无冲突：按本通道流程走
+                return DualDecision(DualVerdict.PROCEED, registerChannelCaptureLocked(myChannel, amount), null)
+            }
+        }
+
+        /** 流程收口：本通道条目已裁决（入账或跳过）后调用，对侧后续同额捕获将据此让位。 */
+        internal fun closeChannelCapture(uid: String?) {
+            if (uid == null) return
+            synchronized(channelLock) {
+                channelCaptures.firstOrNull { it.uid == uid }?.let { it.state = "closed" }
+            }
+        }
+
         /** 取出并清空待处理通知，返回 JSON 数组字符串（加锁 + 同步提交，避免读删竞态丢通知）。 */
         fun drainQueue(context: Context): String {
             return synchronized(LOCK) {
@@ -433,8 +556,8 @@ private const val KEY_DIAG_DATE = "diag_log_date"
             val a11yConnected = AutoRecordAccessibilityService.isAccessibilityConnected(context)
             val text = when {
                 a11yEnabled && a11yConnected ->
-                    if (captured > 0) "服务运行中 · 今日已捕获 $captured 笔"
-                    else "服务运行中 · 等待支付完成页"
+                    if (captured > 0) "服务运行中 · 双通道监听 · 今日已捕获 $captured 笔"
+                    else "服务运行中 · 双通道监听（无障碍+通知）· 等待支付"
                 a11yEnabled ->
                     "无障碍服务未连接 · 请到系统设置的无障碍里重新开启「汇记账无障碍自动记账」"
                 isListenerEnabled(context) && isServiceConnected(context) ->
@@ -531,13 +654,9 @@ private const val KEY_DIAG_DATE = "diag_log_date"
             // 忽略本应用自身的通知，避免自触发
             if (pkg == packageName) return
 
-            // 无障碍自动记账已启用并连接时，通知通道退居二线——由无障碍读取支付完成页，
-            // 信息更完整且不依赖推送；通知捕获只在无障碍未启用时作为兜底。
-            if (AutoRecordAccessibilityService.isAccessibilityEnabled(this) &&
-                AutoRecordAccessibilityService.isAccessibilityConnected(this)
-            ) {
-                return
-            }
+            // 双通道模式：无障碍与通知监听同时捕获（无障碍在线与否由下方
+            // arbitrateDualChannel 按比对结果决定归属），不再整体退场——
+            // 无障碍读不到支付页（如微信整树屏蔽）时由通知通道兜底。
 
             val notification = posted.notification ?: return
             val flags = notification.flags
@@ -602,7 +721,7 @@ private const val KEY_DIAG_DATE = "diag_log_date"
                     return
                 }
             }
-            log(this, "捕获：$pkg「" + title.take(16) + "」金额特征=$hasMoney")
+            log(this, "【通知】捕获：$pkg「" + title.take(16) + "」金额特征=$hasMoney")
 
             val baseItem = JSONObject().apply {
                 put("id", "${posted.key}@${posted.postTime}")
@@ -620,25 +739,58 @@ private const val KEY_DIAG_DATE = "diag_log_date"
 
             // 弹窗让用户选择「使用需求」（分类）：首次超时直接入账；5 分钟内重复则提示确认
             val amountText = MONEY_REGEX.find(body)?.value ?: title.take(20)
-            val isDuplicate = markRecentAndGetDuplicate(
-                applicationContext,
-                NUM_REGEX.find(amountText)?.value
-                    ?.replace(",", "")?.toDoubleOrNull() ?: 0.0,
-            )
+            val amountNum = NUM_REGEX.find(amountText)?.value
+                ?.replace(",", "")?.toDoubleOrNull() ?: 0.0
             val appContext = applicationContext
+
+            // ── 双通道瞬时比对（无障碍优先，通知兜底）──────────────────────
+            val a11yActive = AutoRecordAccessibilityService.isAccessibilityEnabled(appContext) &&
+                AutoRecordAccessibilityService.isAccessibilityConnected(appContext)
+            var myUid: String? = null
+            var isDuplicate = false
+            if (a11yActive) {
+                val d = arbitrateDualChannel("notif", amountNum)
+                when (d.verdict) {
+                    DualVerdict.YIELD -> {
+                        log(this, "【双通道】比对一致（¥$amountNum）→ 走无障碍结果，本条通知让位")
+                        return
+                    }
+                    DualVerdict.SKIP_RECORDED -> {
+                        log(this, "【双通道】无障碍通道已裁决同额 → 本条通知不重复处理")
+                        return
+                    }
+                    DualVerdict.PROCEED_SUPPRESS -> log(
+                        this,
+                        "【双通道】不一致（无障碍 ¥${d.otherAmount} ≠ 通知 ¥$amountNum）→ 走通知结果，无障碍弹窗已让位",
+                    )
+                    DualVerdict.PROCEED -> log(
+                        this,
+                        "【双通道】无障碍侧 30s 内无同类捕获 → 通知兜底生效（¥$amountNum）",
+                    )
+                }
+                myUid = d.uid
+                // 双通道模式下疑似重复判定由无障碍侧主导：
+                // 通知先标记会让同笔支付的无障碍弹窗被误标「重复」而默认跳过
+            } else {
+                // 通知独走模式（无障碍未启用/未连接）：沿用原疑似重复判定
+                isDuplicate = markRecentAndGetDuplicate(appContext, amountNum)
+            }
+
             // 问题①：预选识别分类，弹窗高亮展示「目前选的是什么」
             val initialCategory = AutoRecordOverlay.guessCategory(body)
             AutoRecordOverlay.show(
-                appContext, amountText, title, isDuplicate, initialCategory,
+                appContext, amountText, "【通知】$title", isDuplicate, initialCategory,
             ) { action, category, shown, wallet ->
+                closeChannelCapture(myUid)
                 // 用户「跳过」或疑似重复的默认跳过：不入队（问题2：首次直接记，重复须确认）
                 val skip = action == "skip" || (action == null && isDuplicate)
                 if (skip) {
-                    log(appContext, "不入账（skip/重复默认跳过）：" + title.take(16))
+                    log(appContext, "【通知】不入账（skip/重复默认跳过）：" + title.take(16))
                 }
                 if (!skip) {
                     // 用户决策后入队（把 action/category 带给 Dart 端），并实时通知 Flutter 立即落库
                     val decided = JSONObject(baseItem.toString())
+                    decided.put("channel", "notif")
                     if (action != null) decided.put("action", action)
                     if (category != null) decided.put("category", category)
                     if (wallet != null) decided.put("wallet", wallet)
@@ -649,6 +801,7 @@ private const val KEY_DIAG_DATE = "diag_log_date"
                             appContext, amountText, isDuplicate, initialCategory
                         ),
                     )
+                    log(appContext, "【通知】入账：¥$amountNum（通知通道捕获）")
                     enqueue(appContext, decided)
                     try {
                         val ch = MainActivity.channel

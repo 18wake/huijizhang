@@ -9,6 +9,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import org.json.JSONObject
 
 /**
@@ -23,8 +24,10 @@ import org.json.JSONObject
  * 6. 复用 [NotificationListener.enqueue] / [AutoRecordOverlay.show] / MainActivity channel，
  *    下游解析（金额/方向/分类/商户）、悬浮窗、落库、去重、诊断日志全部复用通知版。
  *
- * 与通知监听互补：通知监听拿「支付通知文案」，无障碍拿「支付完成页全文」，
- * 后者商户/金额信息更完整，且不依赖 App 推送通知（部分场景无通知）。
+ * 双通道协同（无障碍优先，通知兜底）：两通道同时开启、同时捕获同一笔支付；
+ * 捕获时与对侧 30s 内条目做金额瞬时比对——一致 → 走无障碍结果（完成页全文，
+ * 商户/金额更完整且不依赖推送），通知条目让位；不一致或无障碍读不到
+ * （微信支付页整树屏蔽）→ 走通知结果。比对机制见 NotificationListener.arbitrateDualChannel。
  *
  * 保活：不做 1px 悬浮窗；仅 onServiceConnected 时续常驻通知状态，
  * 失联靠用户在设置页重新开启（系统会自动重启无障碍服务）。
@@ -128,11 +131,18 @@ class AutoRecordAccessibilityService : AccessibilityService() {
         // 商品价格、利率等）。成功短语闸门已挡住钱包首页/聊天页，这里只需确保是「金额」
         // 而非任意数字。
         private val MONEY_REGEX = Regex(
-            "[¥￥]\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?" +
-                "|\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s*元" +
-                "|人民币\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?" +
-                "|[金额款][:：]\\s*[¥￥]?\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?",
+            // 注意：不能用 \s——Java \s 不匹配不换行空格(U+00A0)/全角空格(U+3000)，
+            // 微信金额排版「¥ 0.01」常用 nbsp 防换行，用 \s 会直接失配（实测踩坑）
+            "[¥￥][\\s\\u00A0\\u3000]*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?" +
+                "|\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?[\\s\\u00A0\\u3000]*元" +
+                "|人民币[\\s\\u00A0\\u3000]*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?" +
+                "|[金额款][:：][\\s\\u00A0\\u3000]*[¥￥]?[\\s\\u00A0\\u3000]*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?",
         )
+
+        // 兜底金额（仅成功短语已通过时使用）：微信大字金额页「¥」符号可能是自绘
+        // 控件、不在文本树，只暴露「0.01」纯数字。要求必须带小数点（排除尾号/
+        // 年份/序号等整数），且全页仅一个此类数字才采用。
+        private val STANDALONE_AMOUNT_REGEX = Regex("\\d{1,7}(?:,\\d{3})*\\.\\d{1,2}")
 
         // 从金额文本中取数值（去符号，兼容千分位逗号），用于去重与展示
         private val NUM_REGEX = Regex("\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?")
@@ -245,6 +255,116 @@ class AutoRecordAccessibilityService : AccessibilityService() {
     // 弹窗指纹（包名+金额）→ 上次弹窗时间：90 秒内同一笔支付不重复弹窗
     private val recentPopups = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    // 诊断日志节流：同一原因 12 秒内只记一条，避免高频事件刷屏
+    private val logThrottle = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** 带节流的诊断日志：静默退出点留痕用，绝不抛异常影响主流程。 */
+    private fun logThrottled(reason: String, msg: String) {
+        val now = System.currentTimeMillis()
+        val last = logThrottle[reason] ?: 0L
+        if (now - last < 12_000L) return
+        logThrottle[reason] = now
+        try {
+            NotificationListener.log(this, msg)
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** 采集页面文本：活动窗口优先，无文本时扫描「同一包名的」应用窗口挑文本最丰富者。 */
+    private fun collectAllWindowTexts(primary: AccessibilityNodeInfo?, pkg: String): ArrayList<String> {
+        val texts = ArrayList<String>()
+        if (primary != null) collectTexts(primary, texts, depth = 0, maxDepth = 22)
+        if (texts.isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            try {
+                for (w in windows) {
+                    if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                    val wr = w.root
+                    // 只采事件包名自己的窗口：否则后台里本 App/其他 App 的带字窗口
+                    // 会被误采（实测采到自己设置页文本，与微信事件交叉误配）
+                    if (wr?.packageName?.toString() != pkg) {
+                        wr?.recycle()
+                        continue
+                    }
+                    val t = ArrayList<String>()
+                    collectTexts(wr, t, depth = 0, maxDepth = 22)
+                    if (t.size > texts.size) {
+                        texts.clear()
+                        texts.addAll(t)
+                    }
+                    wr?.recycle()
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return texts
+    }
+
+    // ── 无文本补采重试 ─────────────────────────────────────────────
+    // 窗口切换事件常在页面内容挂载前触发（微信支付页采样瞬间 nodes=0/root=null，
+    // 深诊断已证实），静态完成页渲染完不再发内容变化事件 → 必须主动延时补采。
+    private val pendingRetries = HashMap<Int, MutableList<Runnable>>()
+
+    /** 取消某窗口所有未执行的补采任务。 */
+    private fun cancelPendingRetry(winId: Int) {
+        val list = pendingRetries.remove(winId) ?: return
+        for (r in list) mainHandler.removeCallbacks(r)
+    }
+
+    /**
+     * 无文本时按包名分级延时补采（逆向钱迹 4.5.5 对齐其节奏）：
+     *   钱迹实测：alipay 160ms+450ms 两级；wechat 150/300ms 按事件类型；default 兜底。
+     *   我们在其基础上追加一档慢速兜底（1500ms），任一次采到文本即走解析管线。
+     */
+    private fun scheduleNoTextRetry(pkg: String, winId: Int) {
+        cancelPendingRetry(winId)
+        val delays = when (pkg) {
+            // 实测（21:51 成功采样）：微信支付页无障碍树 1.5~2s 才挂载完成，
+            // 终档必须 ≥2s（钱迹 wechat 150/300ms 只覆盖快路径，慢机渲染兜不了）
+            "com.tencent.mm" -> longArrayOf(150L, 300L, 1500L, 2600L)
+            "com.eg.android.AlipayGphone" -> longArrayOf(160L, 450L, 1500L)
+            else -> longArrayOf(300L, 1200L)
+        }
+        val idx = intArrayOf(0)
+        val runnable = object : Runnable {
+            override fun run() {
+                try {
+                    if (idx[0] >= delays.size) return
+                    val attempt = idx[0]++
+                    if (pendingRetries[winId]?.contains(this) != true) return
+                    val primary = rootInActiveWindow
+                    val texts = collectAllWindowTexts(primary, pkg)
+                    if (texts.isNotEmpty()) {
+                        pendingRetries.remove(winId)
+                        val body = texts.joinToString("\n").trim()
+                        if (body.isNotBlank()) {
+                            processPageBody(pkg, body, System.currentTimeMillis(), winId, primary)
+                        }
+                        return
+                    }
+                    if (attempt >= delays.size - 1) {
+                        val root = rootInActiveWindow
+                        // 终档仍无文本：微信支付页对无障碍整树屏蔽（uiautomator 以 shell
+                        // 身份实测也读不到）。不做本地 OCR——同笔支付由通知监听通道
+                        // 兜底捕获（双通道机制，见 NotificationListener.arbitrateDualChannel）。
+                        logThrottled(
+                            "no-text-retry",
+                            "$TAG 补采×${delays.size} 仍无文本（$pkg，active root=" +
+                                (root?.let { "nodes=${it.childCount}" } ?: "null") +
+                                "）→ 交由通知通道兜底",
+                        )
+                        return
+                    }
+                    mainHandler.postDelayed(this, delays[attempt + 1] - delays[attempt])
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        val list = ArrayList<Runnable>()
+        list.add(runnable)
+        pendingRetries[winId] = list
+        mainHandler.postDelayed(runnable, delays[0])
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
         try {
@@ -255,24 +375,92 @@ class AutoRecordAccessibilityService : AccessibilityService() {
             if (pkg == packageName) return            // 忽略本应用
             if (pkg !in PAY_PACKAGES) return          // 非支付类 App 直接忽略
 
-            val source = e.source ?: return
-            val root = rootInActiveWindow ?: return
-            // 仅处理同一窗口的事件（root 的 windowId 与 source 一致才可靠）
-            val winId = root.windowId
-
-            // 同窗口去抖：支付完成页内容频繁刷新，短时间内只处理一次
+            // 修复（识别失效回归）：不再要求 e.source 非空。
+            // 窗口切换事件（TYPE_WINDOW_STATE_CHANGED）在多数 ROM 上 source 为 null，
+            // 旧代码在此静默丢弃事件 → 支付完成页永远到不了解析阶段且不留日志。
+            // 实际文本采集只依赖窗口节点树，source 变量本就未被使用。
+            // ① 先去抖（轻量）：直接用事件自带 windowId，不碰任何节点树。
+            //    抖音/支付宝内容变化事件每秒多次，若先做全窗口 DFS 再去抖（9.0.2 的回归），
+            //    主线程被节点遍历占满 → 悬浮窗点击/超时全部失灵（「点确认卡死」根因）。
+            val winId = e.windowId
             val now = System.currentTimeMillis()
             val last = windowDebounce[winId] ?: 0L
             if (now - last < WINDOW_DEBOUNCE_MS) return
             windowDebounce[winId] = now
 
-            // DFS 采集页面文本
-            val texts = ArrayList<String>()
-            collectTexts(root, texts, depth = 0, maxDepth = 30)
-            if (texts.isEmpty()) return
+            // ②③ 采集页面文本：活动窗口优先，全部应用窗口兜底（实现见 collectAllWindowTexts，
+            //     供下方「无文本补采重试」复用）
+            val primary = rootInActiveWindow
+            val texts = collectAllWindowTexts(primary, pkg)
+
+            if (texts.isEmpty()) {
+                // 深诊断：dump 每个窗口的类型/归属包/子节点数/样例文本。
+                // 一次微信支付即可定位「读不到」的层级：
+                //   winN=0 → 系统没给我们任何窗口（白名单/权限层问题）；
+                //   有窗口但 nodes=0/txt 空 → 节点被系统清空（FLAG_SECURE 层）；
+                //   有文本但不含支付内容 → 完成页窗口不在这个列表里。
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    try {
+                        val sb = StringBuilder("winN=")
+                        val wins = windows
+                        sb.append(wins.size)
+                        for (w in wins) {
+                            val wr = w.root
+                            val t = ArrayList<String>()
+                            if (wr != null) collectTexts(wr, t, depth = 0, maxDepth = 4)
+                            sb.append(" | [type=").append(w.type)
+                                .append(" pkg=").append(wr?.packageName ?: "?")
+                                .append(" title=").append(
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                                        w.title?.toString()?.take(20) ?: "-"
+                                    } else "-",
+                                )
+                                .append(" nodes=").append(wr?.childCount ?: -1)
+                                .append(" act=").append(w.isActive)
+                                .append(" txt=").append(t.take(2).joinToString("/").take(40))
+                                .append("]")
+                            wr?.recycle()
+                        }
+                        logThrottled("no-text", "$TAG 无文本诊断（$pkg）：$sb")
+                    } catch (_: Throwable) {
+                        logThrottled("no-text", "$TAG 活动窗口无可读文本节点（$pkg）")
+                    }
+                } else {
+                    logThrottled("no-text", "$TAG 活动窗口无可读文本节点（$pkg）")
+                }
+                // 关键修复：窗口切换事件常在页面内容挂载前触发（深诊断证实微信
+                // 支付页采样瞬间 nodes=0/root=null），静态完成页渲染后不再发内容
+                // 变化事件 → 无第二次机会。主动延时补采三次。
+                scheduleNoTextRetry(pkg, winId)
+                return
+            }
             val body = texts.joinToString("\n").trim()
             if (body.isBlank()) return
 
+            // 采集成功 → 取消该窗口未执行的补采，直接进入解析
+            cancelPendingRetry(winId)
+            processPageBody(pkg, body, now, winId, primary)
+        } catch (t: Throwable) {
+            // 任何异常都不让无障碍服务崩溃（崩溃会被系统解绑）
+            try {
+                NotificationListener.log(this, "$TAG 处理异常：" + t.javaClass.simpleName + ": " + t.message)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    /**
+     * 解析页面文本并触发弹窗/入账（三重闸门 → 金额 → 弹窗 → 入账）。
+     * 事件路径与「无文本补采重试」共用。
+     */
+    private fun processPageBody(
+        pkg: String,
+        body: String,
+        now: Long,
+        winId: Int,
+        primary: AccessibilityNodeInfo?,
+    ) {
+        try {
             // 心跳：证明服务在干活
             try {
                 getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -294,7 +482,16 @@ class AutoRecordAccessibilityService : AccessibilityService() {
             //    聊天页、钱包首页、订单列表（无完成语义）在此被挡下。
             val successPhrase = SUCCESS_PHRASES.firstOrNull { body.contains(it) }
             if (successPhrase == null) {
-                // 非完成页静默忽略（不刷日志，避免噪音）
+                // 非完成页默认静默忽略（不刷日志，避免噪音）；
+                // 但页面含货币金额时留一条节流日志——支付完成页若漏配成功短语，
+                // 这条日志能直接看到页面原文，不再「无声失败」
+                if (MONEY_REGEX.containsMatchIn(body)) {
+                    logThrottled(
+                        "no-phrase",
+                        "$TAG 页面含金额但无成功短语，忽略（$pkg）：" +
+                            body.take(80).replace("\n", " "),
+                    )
+                }
                 return
             }
 
@@ -326,7 +523,7 @@ class AutoRecordAccessibilityService : AccessibilityService() {
 
             // 聊天页排除：支付宝/微信好友聊天里的转账消息气泡也含「转账成功 ¥100」，
             // 但聊天页底部恒有「消息输入框」（EditText），转账完成页没有 → 据此区分。
-            if (hasEditableTextInput(root, 0)) {
+            if (hasEditableTextInput(primary, 0)) {
                 NotificationListener.log(this, "$TAG 过滤：聊天页含转账/支付记录气泡（检测到输入框，$pkg）")
                 return
             }
@@ -334,8 +531,22 @@ class AutoRecordAccessibilityService : AccessibilityService() {
             // ③ 金额：必须带货币符号（¥/元/人民币），排除纯小数（余额、价格）。
             //    成功短语闸门已挡住钱包首页/聊天页，这里只需页面含「金额」即可。
             val amountMatches = MONEY_REGEX.findAll(body).toList()
-            if (amountMatches.isEmpty()) {
-                NotificationListener.log(this, "$TAG 含「$successPhrase」但无货币金额，跳过（$pkg）")
+
+            // 兜底：微信大字金额页的「¥」符号可能是自绘控件（不在文本树），
+            // 页面只暴露「0.01」纯数字。成功短语已通过的前提下，若全页只有
+            // 一个「带小数点的独立数字」则采用；多于一个无法定位，维持跳过。
+            val standaloneAmounts = if (amountMatches.isEmpty()) {
+                STANDALONE_AMOUNT_REGEX.findAll(body).map { it.value }.toSet()
+            } else {
+                emptySet()
+            }
+            if (amountMatches.isEmpty() && standaloneAmounts.size != 1) {
+                // 附页面原文前 80 字：金额明明可见却取不到时，日志直接可见原因
+                NotificationListener.log(
+                    this,
+                    "$TAG 含「$successPhrase」但无货币金额，跳过（$pkg）：" +
+                        body.take(80).replace("\n", " "),
+                )
                 return
             }
             // 历史列表 vs 完成页：看「不同金额数量」。
@@ -346,21 +557,57 @@ class AutoRecordAccessibilityService : AccessibilityService() {
                 NotificationListener.log(this, "$TAG 过滤：不同金额 $distinctAmounts 个，疑似历史列表（$pkg）")
                 return
             }
-            val amountMatch = amountMatches.first()
 
             // pageType 诊断标注（AND 语义精确匹配，不再作闸门）
             val pageType = PageRuleRegistry.match(pkg, body) ?: successPhrase
-            val amountText = amountMatch.value
+            val amountText = amountMatches.firstOrNull()?.value ?: standaloneAmounts.first()
             val sourceLabel = SOURCE_LABELS[pkg] ?: "自动记账"
             val amountNum = NUM_REGEX.find(amountText)?.value
                 ?.replace(",", "")?.toDoubleOrNull() ?: 0.0
 
+            // 金额必须为正：抖音等页面常含「0元购/0元领取」，MONEY_REGEX 会命中「0元」
+            // 造成误弹窗（实测命中 pageType=支付完成 amount=0元）。零/负金额一律跳过。
+            if (amountNum <= 0.0) {
+                NotificationListener.log(this, "$TAG 过滤：金额非正数（$amountText，$pkg），跳过")
+                return
+            }
+
+            // ── 双通道瞬时比对（无障碍优先，通知兜底）──────────────────────
+            // 与通知通道 30s 内的捕获按金额比对：一致 → 本条走无障碍结果（通知弹窗让位）；
+            // 通知已裁决同额 / 不一致 → 走通知结果，本条让位。
+            val decision = NotificationListener.arbitrateDualChannel("a11y", amountNum)
+            var channelUid: String? = null
+            var suppressOther = false
+            when (decision.verdict) {
+                DualVerdict.PROCEED -> channelUid = decision.uid
+                DualVerdict.PROCEED_SUPPRESS -> {
+                    channelUid = decision.uid
+                    suppressOther = true
+                    NotificationListener.log(
+                        this,
+                        "$TAG【双通道】比对一致（¥$amountNum）→ 走无障碍结果（通知弹窗已让位）",
+                    )
+                }
+                DualVerdict.YIELD -> {
+                    NotificationListener.log(
+                        this,
+                        "$TAG【双通道】不一致（通知 ¥${decision.otherAmount} ≠ 无障碍 ¥$amountNum）→ 走通知结果，本条让位",
+                    )
+                    return
+                }
+                DualVerdict.SKIP_RECORDED -> {
+                    NotificationListener.log(this, "$TAG【双通道】通知通道已裁决同额 → 无障碍不重复")
+                    return
+                }
+            }
+
             // 同笔支付弹窗指纹去重：支付完成页停留期间内容变化（动画/倒计时）会反复
             // 触发事件，1.5s 窗口去抖挡不住隔几秒的再触发 → 同一笔支付重复弹窗。
             // 以「包名+金额」为指纹，90 秒内已弹过的一律不再弹。
+            // （双通道接管路径绕过：该笔此前由通知弹窗持有并已让位，属独立新支付实例）
             val popupFp = "$pkg:" + String.format(java.util.Locale.US, "%.2f", amountNum)
             val lastPopup = recentPopups[popupFp]
-            if (lastPopup != null && now - lastPopup < 90_000L) {
+            if (!suppressOther && lastPopup != null && now - lastPopup < 90_000L) {
                 NotificationListener.log(this, "$TAG 过滤：同笔支付 90 秒内已弹过（$popupFp）")
                 return
             }
@@ -372,7 +619,7 @@ class AutoRecordAccessibilityService : AccessibilityService() {
 
             NotificationListener.log(
                 this,
-                "$TAG 命中支付完成页：pkg=$pkg pageType=$pageType amount=$amountText 文本长度=${body.length}",
+                "$TAG【无障碍】命中支付完成页：pkg=$pkg pageType=$pageType amount=$amountText 文本长度=${body.length}",
             )
 
             // 账单图片：Android 11+ 用无障碍 takeScreenshot 截支付完成页
@@ -389,11 +636,12 @@ class AutoRecordAccessibilityService : AccessibilityService() {
             val id = "a11y:$pkg:${amountText.hashCode()}:${winId}"
 
             AutoRecordOverlay.show(
-                appContext, amountText, sourceLabel, isDuplicate, initialCategory,
+                appContext, amountText, "【无障碍】$sourceLabel", isDuplicate, initialCategory,
             ) { action, category, shown, wallet ->
+                NotificationListener.closeChannelCapture(channelUid)
                 val skip = action == "skip" || (action == null && isDuplicate)
                 if (skip) {
-                    NotificationListener.log(appContext, "$TAG 不入账（skip/重复默认跳过）：$amountText")
+                    NotificationListener.log(appContext, "$TAG【无障碍】不入账（skip/重复默认跳过）：$amountText")
                     return@show
                 }
                 // 组装与通知监听同款的条目，下游 NotificationParser.parse(package,title,body,time) 解析
@@ -404,6 +652,8 @@ class AutoRecordAccessibilityService : AccessibilityService() {
                     // 截断超长页面文本，避免 SharedPreferences 队列膨胀；保留含金额与商户的关键段
                     put("text", body.take(600))
                     put("time", captureTime)
+                    // 通道标识：a11y=无障碍完成页捕获 / notif=通知捕获（双通道诊断与统计用）
+                    put("channel", "a11y")
                     if (action != null) put("action", action)
                     if (category != null) put("category", category)
                     if (wallet != null) put("wallet", wallet)
@@ -421,6 +671,7 @@ class AutoRecordAccessibilityService : AccessibilityService() {
                     val path = screenshotHolder[0]
                     if (path != null) put("screenshotPath", path)
                 }
+                NotificationListener.log(appContext, "$TAG【无障碍】入账：$amountText（无障碍通道捕获，pageType=$pageType）")
                 NotificationListener.enqueue(appContext, item)
                 // 实时通知 Flutter 立即落库（复用通知监听的反向通道）
                 try {

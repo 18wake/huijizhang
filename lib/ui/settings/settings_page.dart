@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 
 import 'icon_pack_picker.dart';
 import 'ai_smart_match_preference.dart';
+import 'auto_record_switch_preference.dart';
 import 'silent_record_preference.dart';
 import 'screenshot_ai_entry.dart';
 import '../../core/constants/categories.dart';
@@ -62,6 +63,8 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsController>();
+    // 订阅自动记账控制器变更：开关拨动 / 授权状态刷新时本页立即重建。
+    context.watch<AutoRecordController>();
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
@@ -124,13 +127,9 @@ class _SettingsPageState extends State<SettingsPage> {
           ]),
           _gap(),
           _group(context, '自动记账', <Widget>[
-            MiuixSwitchPreference(
+            AutoRecordSwitchPreference(
               startAction: _tintedIcon(context, Icons.accessibility_new,
                   const Color(0xFF10B981)),
-              title: '无障碍自动记账',
-              summary:
-                  '读取微信 / 支付宝支付完成页面，自动抓取金额与商户入账（已启用 AI 精析时会用大模型修正识别结果）',
-              value: autoOf(context).enabled,
               onChanged: (value) => _toggleAutoRecord(context, autoOf(context), value),
             ),
             _divider(),
@@ -579,7 +578,9 @@ class _SettingsPageState extends State<SettingsPage> {
     AutoRecordController auto,
     bool value,
   ) async {
+    await AutoRecordService.logEvent('设置开关：toggle 处理器进入 value=$value');
     await auto.setEnabled(value);
+    await AutoRecordService.logEvent('设置开关：控制器落盘完成');
     if (value) {
       // 开启时顺带申请常驻通知权限（后台保活 + 服务状态展示）
       await AutoRecordService.requestNotifPermission();

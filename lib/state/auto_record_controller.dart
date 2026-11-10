@@ -287,9 +287,16 @@ class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// 切换总开关；关闭时丢弃暂存通知。
   Future<void> setEnabled(bool value) async {
+    await AutoRecordService.logEvent('控制器：setEnabled($value) 进入');
     _enabled = value;
     notifyListeners();
+    await AutoRecordService.logEvent(
+      '控制器：notifyListeners 已发（enabled=$_enabled）',
+    );
     await AutoRecordService.setEnabled(value);
+    await AutoRecordService.logEvent(
+      '控制器：prefs 写入完成，回读=${await AutoRecordService.isEnabled()}',
+    );
     if (!value) {
       await AutoRecordService.clearPending();
     }

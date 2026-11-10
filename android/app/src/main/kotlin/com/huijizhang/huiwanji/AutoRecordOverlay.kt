@@ -48,6 +48,9 @@ object AutoRecordOverlay {
     /** 同时最多排队的弹窗数（超出丢最旧，避免长时间遮挡）。 */
     private const val MAX_PENDING = 3
 
+    /** 金额文本 → 数值提取（千分位兼容），双通道按金额比对用。 */
+    private val AMOUNT_NUM_REGEX = Regex("""\d+(?:,\d{3})*(?:\.\d{1,2})?""")
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
     /** 单条弹窗请求的独立状态（并发互不污染）。 */
@@ -341,7 +344,7 @@ object AutoRecordOverlay {
     }
 
     /** 启动/重置超时倒计时：用户触摸弹窗即重新计时，选择中绝不自动消失。 */
-    private fun armTimeout(request: RequestState) {
+    private fun armTimeout(request: RequestState, timeoutMs: Long = TIMEOUT_MS) {
         request.timeout?.let { mainHandler.removeCallbacks(it) }
         val task = Runnable {
             val picked = request.selectedCategory
@@ -362,7 +365,7 @@ object AutoRecordOverlay {
             )
         }
         request.timeout = task
-        mainHandler.postDelayed(task, TIMEOUT_MS)
+        mainHandler.postDelayed(task, timeoutMs)
     }
 
     /** 输入行需要软键盘时临时拿走焦点（悬浮窗默认 FLAG_NOT_FOCUSABLE，不改无法打字）。 */
@@ -453,6 +456,42 @@ object AutoRecordOverlay {
                 } catch (_: Throwable) {
                     settle(next, if (next.isDuplicate) "skip" else null, null, "展示失败")
                 }
+            }
+        }
+    }
+
+    /** 金额文本转数值（双通道按金额比对用）。 */
+    private fun amountNumOf(amountText: String): Double? {
+        return AMOUNT_NUM_REGEX.find(amountText)?.value?.replace(",", "")?.toDoubleOrNull()
+    }
+
+    /**
+     * 双通道协同：按金额取消未决弹窗（另一通道结果接管该笔支付时调用）。
+     * 只结算「未决策且金额一致」的请求（当前展示 + 排队中），以 skip 结算 → 回调方不入账。
+     * 任意线程可调（内部切主线程，异步执行）。
+     */
+    fun cancelPendingByAmount(amountNum: Double, reason: String) {
+        if (amountNum <= 0.0) return
+        mainHandler.post {
+            try {
+                val toCancel = ArrayList<RequestState>()
+                currentRequest?.let { r ->
+                    if (!r.decided &&
+                        amountNumOf(r.amountText)?.let { Math.abs(it - amountNum) < 0.005 } == true
+                    ) {
+                        toCancel.add(r)
+                    }
+                }
+                val rest = ArrayDeque<RequestState>()
+                while (waiting.isNotEmpty()) {
+                    val r = waiting.removeFirst()
+                    val matched = !r.decided &&
+                        amountNumOf(r.amountText)?.let { Math.abs(it - amountNum) < 0.005 } == true
+                    if (matched) toCancel.add(r) else rest.addLast(r)
+                }
+                while (rest.isNotEmpty()) waiting.addLast(rest.removeFirst())
+                for (r in toCancel) settle(r, "skip", null, reason)
+            } catch (_: Throwable) {
             }
         }
     }
@@ -697,11 +736,9 @@ object AutoRecordOverlay {
             walletRenameTarget = target
             walletInput.setText(prefill ?: "")
             walletInputRow.visibility = View.VISIBLE
-            // 输入期间暂停超时倒计时：绝不趁打字把弹窗收走
-            currentRequest?.let { request ->
-                request.timeout?.let { mainHandler.removeCallbacks(it) }
-                request.timeout = null
-            }
+            // 输入期间延长倒计时而非无限解除：用户弃走后弹窗仍会自动收起，
+            // 可聚焦窗口绝不永久滞留（修复「点新建输入后弹窗卡死不消失」）
+            currentRequest?.let { armTimeout(it, TIMEOUT_MS * 2) }
             setImeFocusable(root, true)
             walletInput.requestFocus()
             val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
