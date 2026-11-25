@@ -148,7 +148,7 @@ void main() {
     expect((await txRepo.all()).length, 1);
   });
 
-  test('语义去重：同金额同方向 5 分钟内只记一次（App 推送+银行短信）', () async {
+  test('不同类别：同金额的 App 推送与银行短信保留为不同账单', () async {
     final count = await AutoRecordService.recordItems(
       [
         item(id: 'app_push'),
@@ -162,8 +162,8 @@ void main() {
       transactions: txRepo,
       books: bookRepo,
     );
-    expect(count, 1);
-    expect((await txRepo.all()).length, 1);
+    expect(count, 2);
+    expect((await txRepo.all()).length, 2);
   });
 
   test('方向不明默认支出、首次直接入账不标待确认', () async {

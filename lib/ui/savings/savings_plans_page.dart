@@ -56,11 +56,9 @@ class _SavingsPlansPageState extends State<SavingsPlansPage> {
     final targetSum = _plans.fold<double>(0, (sum, p) => sum + p.targetAmount);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('存钱计划')),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showEditor(context),
-        icon: const Icon(Icons.add),
-        label: const Text('新建计划'),
+      appBar: AppBar(
+        title: const Text(''),
+        backgroundColor: Colors.transparent,
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -68,8 +66,18 @@ class _SavingsPlansPageState extends State<SavingsPlansPage> {
               onRefresh: _load,
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 120),
                 children: <Widget>[
+                  Text(
+                    '存钱计划',
+                    style: TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.5,
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
                   HeroCard(
                     padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
                     child: Column(
@@ -94,7 +102,14 @@ class _SavingsPlansPageState extends State<SavingsPlansPage> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 20),
+                  SectionHeader(
+                    title: '我的计划',
+                    count: _plans.length,
+                    actionLabel: '新建',
+                    onAction: () => _showEditor(context),
+                  ),
+                  const SizedBox(height: 10),
                   if (_plans.isEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 60),

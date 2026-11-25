@@ -10,6 +10,9 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import com.huijizhang.huiwanji.rule.BillResult
+import com.huijizhang.huiwanji.rule.PageRuleRegistry
+import com.huijizhang.huiwanji.rule.UiNode
 import org.json.JSONObject
 
 /**
@@ -252,8 +255,9 @@ class AutoRecordAccessibilityService : AccessibilityService() {
     // windowId → 上次处理时间戳，用于同窗口去抖
     private val windowDebounce = java.util.concurrent.ConcurrentHashMap<Int, Long>()
 
-    // 弹窗指纹（包名+金额）→ 上次弹窗时间：90 秒内同一笔支付不重复弹窗
-    private val recentPopups = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    // 页面捕获去重：只挡住「同一页面实例 + 相同内容」的重复采样，
+    // 不再用「包名+金额」在 90 秒内一刀切，避免吞掉真实的第二笔同额支付。
+    private val captureDeduper = PageCaptureDeduper()
 
     // 诊断日志节流：同一原因 12 秒内只记一条，避免高频事件刷屏
     private val logThrottle = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -388,6 +392,15 @@ class AutoRecordAccessibilityService : AccessibilityService() {
             if (now - last < WINDOW_DEBOUNCE_MS) return
             windowDebounce[winId] = now
 
+            // 页面跳转信号：只有窗口状态切换才推进页面实例；内容变化事件
+            // （动画/倒计时）不能当作「又发生了一笔」。
+            if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                val marker = e.className?.toString().orEmpty() + "|" +
+                    e.contentDescription?.toString().orEmpty() + "|" +
+                    e.text.joinToString("/")
+                captureDeduper.markPageTransition(pkg, winId, marker)
+            }
+
             // ②③ 采集页面文本：活动窗口优先，全部应用窗口兜底（实现见 collectAllWindowTexts，
             //     供下方「无文本补采重试」复用）
             val primary = rootInActiveWindow
@@ -476,6 +489,16 @@ class AutoRecordAccessibilityService : AccessibilityService() {
                 return
             }
 
+            // ── 优先走结构化规则引擎 ──────────────────────────────────
+            // 钱迹的做法：先用「页面特征」确认这是哪一页，再按「标签 → 相邻节点」抠字段。
+            // 这条路比整页文本启发式准得多：金额不会被其他数字干扰、方向判得准、
+            // 备注也不会把订单号当商户名。命中即接管，后面的三重闸门只作兜底。
+            val structured = extractWithRules(pkg, primary, now)
+            if (structured != null) {
+                handleStructuredBill(pkg, structured, body, now, winId)
+                return
+            }
+
             // ── 三重闸门（只认「交易完成页」，拒绝任意页面误触）──
 
             // ① 强成功短语：页面必须含「支付成功/转账成功/提现成功…」等完整成功语义。
@@ -558,8 +581,7 @@ class AutoRecordAccessibilityService : AccessibilityService() {
                 return
             }
 
-            // pageType 诊断标注（AND 语义精确匹配，不再作闸门）
-            val pageType = PageRuleRegistry.match(pkg, body) ?: successPhrase
+            val pageType = PageTypeHint.match(pkg, body) ?: successPhrase
             val amountText = amountMatches.firstOrNull()?.value ?: standaloneAmounts.first()
             val sourceLabel = SOURCE_LABELS[pkg] ?: "自动记账"
             val amountNum = NUM_REGEX.find(amountText)?.value
@@ -601,20 +623,16 @@ class AutoRecordAccessibilityService : AccessibilityService() {
                 }
             }
 
-            // 同笔支付弹窗指纹去重：支付完成页停留期间内容变化（动画/倒计时）会反复
-            // 触发事件，1.5s 窗口去抖挡不住隔几秒的再触发 → 同一笔支付重复弹窗。
-            // 以「包名+金额」为指纹，90 秒内已弹过的一律不再弹。
-            // （双通道接管路径绕过：该笔此前由通知弹窗持有并已让位，属独立新支付实例）
-            val popupFp = "$pkg:" + String.format(java.util.Locale.US, "%.2f", amountNum)
-            val lastPopup = recentPopups[popupFp]
-            if (!suppressOther && lastPopup != null && now - lastPopup < 90_000L) {
-                NotificationListener.log(this, "$TAG 过滤：同笔支付 90 秒内已弹过（$popupFp）")
+            // 同页重复采样去重：完成页停留期间动画/倒计时会反复触发事件，
+            // 1.5s 窗口去抖挡不住隔几秒的再触发。这里按「包名+金额+页面类型」
+            // 只挡住同一页面实例；页面跳转后同额交易会正常进入疑似重复流程。
+            // （双通道接管路径绕过：该笔此前由通知弹窗持有并已让位）
+            if (!suppressOther && captureDeduper.shouldSuppress(pkg, amountNum, pageType, now)) {
+                logThrottled(
+                    "dup-page",
+                    "$TAG 过滤：同页重复采样（$pkg ¥$amountNum $pageType）",
+                )
                 return
-            }
-            recentPopups[popupFp] = now
-            if (recentPopups.size > 50) {
-                val cutoff = now - 10 * 60_000L
-                recentPopups.entries.removeIf { it.value < cutoff }
             }
 
             NotificationListener.log(
@@ -627,9 +645,11 @@ class AutoRecordAccessibilityService : AccessibilityService() {
             val screenshotHolder = arrayOfNulls<String>(1)
             captureScreenshotAsync(screenshotHolder)
 
-            // 疑似重复判定（5 分钟同金额，仅影响弹窗提示与默认值，最终防重在 Dart 端）
-            val isDuplicate = NotificationListener.markRecentAndGetDuplicate(this, amountNum)
             val initialCategory = AutoRecordOverlay.guessCategory(body)
+            // 疑似重复按分类隔离：餐饮 12 元 / 购物 12 元是两笔，不是重复
+            val isDuplicate = NotificationListener.markRecentAndGetDuplicate(
+                this, amountNum, scope = "$pkg|${initialCategory ?: "unclassified"}",
+            )
 
             val appContext = applicationContext
             val captureTime = now
@@ -661,9 +681,7 @@ class AutoRecordAccessibilityService : AccessibilityService() {
                     // 静默记账标记：Dart 侧据此跳过「待补分类」二次弹窗
                     put(
                         "silent",
-                        AutoRecordOverlay.shouldSilence(
-                            appContext, amountText, isDuplicate, initialCategory
-                        ),
+                        AutoRecordOverlay.shouldSilence(appContext, amountText, isDuplicate),
                     )
                     // 无障碍侧附加字段：页面类型（诊断）+ 截图路径（账单图片）
                     put("pageType", pageType)
@@ -691,6 +709,192 @@ class AutoRecordAccessibilityService : AccessibilityService() {
             // 任何异常都不让无障碍服务崩溃（崩溃会被系统解绑）
             try {
                 NotificationListener.log(this, "$TAG 处理异常：" + t.javaClass.simpleName + ": " + t.message)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    // ── 结构化规则引擎 ────────────────────────────────────────────────
+
+    /**
+     * 用规则引擎识别页面并抽取账单。
+     *
+     * 与整页文本启发式的根本区别：这里看的是**节点结构**——
+     * 「支付金额」标签的下一节点才是金额，而不是全页第一个带 ¥ 的字符串。
+     */
+    private fun extractWithRules(
+        pkg: String,
+        root: AccessibilityNodeInfo?,
+        now: Long,
+    ): BillResult? {
+        if (root == null) return null
+        if (!PageRuleRegistry.supports(pkg)) return null
+        return try {
+            val nodes = UiNode.flatten(root)
+            if (nodes.isEmpty()) return null
+            PageRuleRegistry.extract(pkg, nodes, now)
+        } catch (t: Throwable) {
+            logThrottled("rule-error", "$TAG 规则引擎异常（$pkg）：${t.javaClass.simpleName}")
+            null
+        }
+    }
+
+    /**
+     * 结构化结果 → 双通道仲裁 → 悬浮窗 → 入账。
+     * 流程与启发式路径一致，只是字段来自规则引擎而非正则。
+     */
+    private fun handleStructuredBill(
+        pkg: String,
+        bill: BillResult,
+        body: String,
+        now: Long,
+        winId: Int,
+    ) {
+        val amountNum = bill.amount
+        if (amountNum <= 0.0) {
+            NotificationListener.log(this, "$TAG 规则命中但金额非正（${bill.pageType}），跳过")
+            return
+        }
+
+        // 聊天页排除：转账气泡也会命中结构，但聊天页恒有输入框
+        if (hasEditableTextInput(rootInActiveWindow, 0)) {
+            NotificationListener.log(this, "$TAG 规则命中但检测到输入框（疑似聊天页，$pkg），跳过")
+            return
+        }
+
+        // 历史账单回看：页面带显式时间时，必须是「刚刚发生的交易」。
+        // 只按日期判断不够——今天早上的旧账单晚上回看仍会命中。
+        if (bill.timeText.isNotBlank() && bill.timeMillis > 0L) {
+            val staleMillis = 10 * 60 * 1000L
+            if (kotlin.math.abs(bill.timeMillis - now) > staleMillis) {
+                NotificationListener.log(
+                    this,
+                    "$TAG 规则命中但页面时间距当前超过10分钟" +
+                        "（${bill.timeText}，${bill.pageType}），跳过",
+                )
+                return
+            }
+        }
+
+        val decision = NotificationListener.arbitrateDualChannel("a11y", amountNum)
+        var channelUid: String? = null
+        var suppressOther = false
+        when (decision.verdict) {
+            DualVerdict.PROCEED -> channelUid = decision.uid
+            DualVerdict.PROCEED_SUPPRESS -> {
+                channelUid = decision.uid
+                suppressOther = true
+            }
+            DualVerdict.YIELD -> {
+                NotificationListener.log(
+                    this,
+                    "$TAG【双通道】规则结果 ¥$amountNum ≠ 通知 ¥${decision.otherAmount} → 让位通知",
+                )
+                return
+            }
+            DualVerdict.SKIP_RECORDED -> {
+                NotificationListener.log(this, "$TAG【双通道】通知已裁决同额 → 规则结果不重复")
+                return
+            }
+        }
+
+        // 结构化路径同样只抑制同一页面实例的重复采样；
+        // 页面跳转后的同额交易进入疑似重复判定，由用户确认而不是直接丢弃。
+        val pageSignature = bill.pageType + "|" +
+            if (bill.timeText.isNotBlank()) bill.timeText else amountNum.toString()
+        if (!suppressOther &&
+            captureDeduper.shouldSuppress(pkg, amountNum, pageSignature, now)
+        ) {
+            logThrottled(
+                "dup-page",
+                "$TAG 过滤：结构化页面重复采样（$pkg ¥$amountNum ${bill.pageType}）",
+            )
+            return
+        }
+
+        val sourceLabel = SOURCE_LABELS[pkg] ?: "自动记账"
+        // 备注优先用规则抠到的商户名/备注，其次退回页面文本推断
+        val remarkText = when {
+            bill.remark.isNotBlank() -> bill.remark
+            bill.merchant.isNotBlank() -> bill.merchant
+            else -> ""
+        }
+
+        NotificationListener.log(
+            this,
+            "$TAG【规则】命中 pageType=${bill.pageType} amount=${bill.amount} " +
+                "type=${bill.type} remark=$remarkText time=${bill.timeText}",
+        )
+
+        val screenshotHolder = arrayOfNulls<String>(1)
+        captureScreenshotAsync(screenshotHolder)
+        // 分类预选用整页文本：既有「支付成功/转账」等方向词，也有商户名；
+        // 只看备注会丢掉方向词，转账类还会被判成「无分类」。
+        val initialCategory = AutoRecordOverlay.guessCategory(body)
+        // 疑似重复按分类隔离；转出/转入详情即使没有预选分类，也不和普通支出互相误判
+        val isDuplicate = NotificationListener.markRecentAndGetDuplicate(
+            this, amountNum,
+            scope = "$pkg|${initialCategory ?: "type:${bill.type}"}",
+        )
+        val amountText = "¥" + String.format(java.util.Locale.US, "%.2f", amountNum)
+
+        val appContext = applicationContext
+        val captureTime = if (bill.timeMillis > 0L) bill.timeMillis else now
+        val id = "a11y:$pkg:${bill.pageType}:${bill.amount}:$winId:$captureTime"
+
+        AutoRecordOverlay.show(
+            appContext, amountText, "【无障碍】$sourceLabel", isDuplicate, initialCategory,
+        ) { action, category, shown, wallet ->
+            NotificationListener.closeChannelCapture(channelUid)
+            val skip = action == "skip" || (action == null && isDuplicate)
+            if (skip) {
+                NotificationListener.log(appContext, "$TAG【规则】不入账（skip/重复）：$amountText")
+                return@show
+            }
+            val item = JSONObject().apply {
+                put("id", id)
+                put("package", pkg)
+                put("title", sourceLabel)
+                put("text", body.take(600))
+                put("time", captureTime)
+                put("channel", "a11y")
+                if (action != null) put("action", action)
+                if (category != null) put("category", category)
+                if (wallet != null) put("wallet", wallet)
+                put("shown", shown)
+                put(
+                    "silent",
+                    AutoRecordOverlay.shouldSilence(appContext, amountText, isDuplicate),
+                )
+                put("pageType", bill.pageType)
+                // 结构化字段：Dart 侧优先用它们，不必再从文本里猜
+                put("ruleAmount", bill.amount)
+                put("ruleType", bill.type)
+                if (remarkText.isNotBlank()) put("ruleRemark", remarkText)
+                if (bill.merchant.isNotBlank()) put("ruleMerchant", bill.merchant)
+                if (bill.firstAsset.isNotBlank()) put("ruleOutAsset", bill.firstAsset)
+                if (bill.secondAsset.isNotBlank()) put("ruleInAsset", bill.secondAsset)
+                if (bill.feeAmount != 0.0) put("ruleFee", bill.feeAmount)
+                bill.timeMillis.takeIf { it > 0L }?.let { put("ruleTime", it) }
+                if (bill.isSuccessPage) put("ruleSuccessPage", true)
+                val path = screenshotHolder[0]
+                if (path != null) put("screenshotPath", path)
+            }
+            NotificationListener.log(
+                appContext,
+                "$TAG【规则】入账：$amountText（pageType=${bill.pageType}）",
+            )
+            NotificationListener.enqueue(appContext, item)
+            try {
+                val ch = MainActivity.channel
+                if (ch != null) {
+                    mainHandler.post {
+                        try {
+                            ch.invokeMethod("onNotificationCaptured", item.toString())
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
             } catch (_: Throwable) {
             }
         }

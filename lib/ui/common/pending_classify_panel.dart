@@ -19,6 +19,9 @@ Future<void> showPendingClassifyPanel(
   if (_panelGuard) return;
   _panelGuard = true;
   try {
+    // 静默记账 = 用户明确不想被打扰：历史遗留的「待补分类」也不再弹面板，
+    // 否则开关打开后仍会因旧记录而弹窗（与静默开关的承诺矛盾）。
+    if (await AutoRecordService.isSilentRecordEnabled()) return;
     final items = await AutoRecordService.getPendingClassify();
     if (items.isEmpty || !context.mounted) return;
     await showDialog<void>(

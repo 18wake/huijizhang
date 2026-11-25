@@ -38,6 +38,16 @@ class MainActivity : FlutterActivity() {
         channel = methodChannel
         methodChannel.setMethodCallHandler { call, result ->
             when (call.method) {
+                "openUrl" -> {
+                    try {
+                        val url = call.arguments as? String
+                            ?: throw IllegalArgumentException("URL is missing")
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("open_url_failed", e.message, null)
+                    }
+                }
             "syncCategoryIcons" -> {
                 // Dart 栅格化的分类图标 PNG（base64），悬浮窗从 filesDir/cat_icons/ 渲染
                 try {

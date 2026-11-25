@@ -13,8 +13,8 @@ import '../../state/custom_categories.dart';
 import '../../state/home_controller.dart';
 import '../common/app_menu.dart';
 import '../common/app_toast.dart';
+import '../common/hero_kit.dart';
 import '../common/wheel_date_picker.dart';
-import '../home/widgets/day_group_header.dart';
 
 /// ★ 分期·周期（二期）：周期账单 / 分期计划管理 + 到期账单生成器。
 class PeriodicBillsPage extends StatefulWidget {
@@ -81,7 +81,8 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('分期 · 周期'),
+        title: const Text(''),
+        backgroundColor: Colors.transparent,
         actions: <Widget>[
           IconButton(
             tooltip: '生成到期账单',
@@ -90,35 +91,33 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showEditor(context),
-        icon: const Icon(Icons.add),
-        label: const Text('新建计划'),
-      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 120),
                 children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      _stat(isDark, '进行中', '$active'),
-                      _stat(isDark, '待生成', '$due 笔'),
-                      _stat(isDark, '已结束', '$done'),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
                   Text(
-                    '点击右上角 ↻ 可立即生成所有到期账单；生成的账单会进入对应账本。',
+                    '分期 · 周期',
                     style: TextStyle(
-                      fontSize: 12,
-                      color: AppTheme.iconForeground(isDark),
+                      fontSize: 28,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.5,
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
+                  _overviewHero(context, active: active, due: due, done: done),
+                  const SizedBox(height: 20),
+                  SectionHeader(
+                    title: '全部计划',
+                    count: _plans.length,
+                    actionLabel: '新建',
+                    onAction: () => _showEditor(context),
+                  ),
+                  const SizedBox(height: 10),
                   if (_plans.isEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 60),
@@ -145,35 +144,80 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
     );
   }
 
-  Widget _stat(bool isDark, String label, String value) => Expanded(
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 4),
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          decoration: BoxDecoration(
-            color: cardColorOf(context),
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Column(
+  /// 计划概览 Hero 卡：与预算页同一套渐变设计语言。
+  Widget _overviewHero(
+    BuildContext context, {
+    required int active,
+    required int due,
+    required int done,
+  }) {
+    return HeroCard(
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
             children: <Widget>[
-              Text(
-                value,
-                style: const TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
+              const Text(
+                '计划概览',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: Colors.white70,
                 ),
               ),
-              const SizedBox(height: 2),
+              const Spacer(),
               Text(
-                label,
+                due > 0 ? '$due 笔待生成' : '暂无待生成',
                 style: TextStyle(
-                  fontSize: 11,
-                  color: AppTheme.iconForeground(isDark),
+                  fontSize: 12,
+                  color: Colors.white.withValues(alpha: 0.8),
                 ),
               ),
             ],
           ),
-        ),
-      );
+          const SizedBox(height: 12),
+          Row(
+            children: <Widget>[
+              _heroStat('进行中', '$active'),
+              _heroStat('待生成', '$due 笔'),
+              _heroStat('已结束', '$done'),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _heroStat(String label, String value) {
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              color: Colors.white.withValues(alpha: 0.62),
+            ),
+          ),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _planCard(BuildContext context, bool isDark, PeriodicBill plan) {
     final isExpense = plan.type == TxType.expense;

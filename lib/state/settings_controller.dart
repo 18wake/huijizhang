@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/constants/app_icons.dart';
@@ -22,7 +23,19 @@ class SettingsController extends ChangeNotifier {
   /// 抽屉用户信息（本机固定值）
   static const String userName = 'langwei';
   static const String bookName = '日常账本';
-  static const String appVersion = 'v9.0.0.1109';
+
+  /// App 显示版本（v{主}.{次}.{当日迭代}.{月日}）。
+  /// 从安装包读取，避免版本展示与实际安装版本不一致。
+  static String appVersion = 'v9.0.0.1125';
+
+  static Future<void> initAppVersion() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (info.version.isNotEmpty) appVersion = 'v${info.version}';
+    } catch (_) {
+      // 读取失败时保留回退版本，不阻塞启动。
+    }
+  }
 
   static Future<SettingsController> load() async =>
       SettingsController(await SharedPreferences.getInstance());

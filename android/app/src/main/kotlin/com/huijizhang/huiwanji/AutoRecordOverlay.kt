@@ -180,27 +180,27 @@ object AutoRecordOverlay {
         }
     }
 
-    /** 静默记账判定：调用方与 [show] 共用，保证「是否弹窗」与「入队标记」一致。
+    /**
+     * 静默记账判定：调用方与 [show] 共用，保证「是否弹窗」与「入队标记」一致。
      *
-     * 仍然弹窗的三类例外：
-     * 1. 疑似重复（5 分钟同金额）；
-     * 2. 金额文本里没有有效数字（金额没把握）；
-     * 3. 没识别出分类 / 方向（分类没把握）。
+     * 开启后常规支付不弹窗，两类例外仍弹窗：
+     * 1. 疑似重复（5 分钟内同金额）——可能真是两笔，猜错就是丢账，交给用户确认；
+     * 2. 金额文本里没有有效数字——异常兜底，保持弹窗可让用户发现问题。
+     *
+     * 历史教训（勿回退）：
+     * 1. 曾要求「必须猜到分类」，但转账/提现/还款在分类网格里根本没有对应项，
+     *    猜不到就弹窗 → 静默记账对这三类永远失效；
+     * 2. 分类网格依赖同步的镜像文件，缺失时同样会误判为「没把握」，不能作为闸门。
      */
     fun shouldSilence(
         context: Context,
         amountText: String,
         isDuplicate: Boolean,
-        initialCategory: String?,
-    ): Boolean {
-        if (!NotificationListener.isSilentRecordEnabled(context)) return false
-        if (isDuplicate) return false
-        if (!Regex("""\d+(?:,\d{3})*(?:\.\d{1,2})?""").containsMatchIn(amountText)) {
-            return false
-        }
-        if (initialCategory.isNullOrBlank()) return false
-        return true
-    }
+    ): Boolean = SilencePolicy.decide(
+        silentEnabled = NotificationListener.isSilentRecordEnabled(context),
+        amountText = amountText,
+        isDuplicate = isDuplicate,
+    )
 
     /** 显示弹窗。无悬浮窗权限或任何异常时直接按默认值回调，绝不阻塞入账主流程。 */
     fun show(
@@ -212,14 +212,15 @@ object AutoRecordOverlay {
         callback: Callback,
     ) {
         mainHandler.post {
-            // 静默记账：常规支付直接按默认决策入账，完全不展示弹窗。
-            // 重复 / 金额不确定 / 分类没把握时仍走正常弹窗让用户确认。
-            if (shouldSilence(context, amountText, isDuplicate, initialCategory)) {
+            // 静默记账：直接按默认决策入账，不展示弹窗。
+            // 疑似重复不会走到这里（由 shouldSilence 放行到弹窗），
+            // 因为「同金额」既可能是重复采样，也可能是真实的两笔。
+            if (shouldSilence(context, amountText, isDuplicate)) {
                 try {
                     NotificationListener.log(
-                        context, "静默记账：跳过确认弹窗直接入账 $amountText"
+                        context,
+                        "静默记账：跳过确认弹窗直接入账 $amountText（duplicate=$isDuplicate）",
                     )
-                    // 注意：isDuplicate 为 false 才会到这里，默认 action=null 即入账。
                     callback.onDecide(null, null, false, guessWallet(subtitle))
                 } catch (t: Throwable) {
                     NotificationListener.log(
@@ -351,7 +352,8 @@ object AutoRecordOverlay {
             val action: String? = when {
                 // 用户真的点过分类：明确记录（绕过 5 分钟去重）
                 request.userTouched -> "record"
-                // 疑似重复且用户没表态：默认跳过（预选只是展示，不当作表态）
+                // 疑似重复且用户没表态：默认跳过（预选只是展示，不当作表态）。
+                // 宁可漏记让用户在账本里补一笔，也不要静默重复记账。
                 request.isDuplicate -> "skip"
                 // 未点选但有预选识别分类：按识别分类记录（去重照常生效）
                 else -> null

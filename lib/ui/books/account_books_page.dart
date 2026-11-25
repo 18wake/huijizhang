@@ -7,7 +7,8 @@ import '../../state/books_controller.dart';
 import '../../state/home_controller.dart';
 import '../common/app_menu.dart';
 import '../common/app_toast.dart';
-import '../home/widgets/day_group_header.dart';
+import '../common/hero_kit.dart';
+import '../home/widgets/day_group_header.dart' show cardColorOf;
 
 /// ★ 我的账本（二期）：多账本管理——新建 / 重命名 / 归档 / 删除 / 切换。
 ///
@@ -18,11 +19,9 @@ class AccountBooksPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('我的账本')),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showNameDialog(context),
-        icon: const Icon(Icons.add),
-        label: const Text('新建账本'),
+      appBar: AppBar(
+        title: const Text('我的账本'),
+        backgroundColor: Colors.transparent,
       ),
       body: Consumer<BooksController>(
         builder: (context, books, _) {
@@ -30,16 +29,18 @@ class AccountBooksPage extends StatelessWidget {
             return const Center(child: CircularProgressIndicator());
           }
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
             children: <Widget>[
-              Text(
-                '切换账本后，主页与「记一笔」都只针对当前账本；每笔账单保留它所属的账本。',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Theme.of(context).textTheme.bodySmall?.color,
-                ),
+              const SizedBox(height: 14),
+              _currentBookHero(context, books),
+              const SizedBox(height: 20),
+              SectionHeader(
+                title: '全部账本',
+                count: books.books.length,
+                actionLabel: '新建',
+                onAction: () => _showNameDialog(context),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               for (final book in books.books) _bookTile(context, books, book),
             ],
           );
@@ -48,89 +49,170 @@ class AccountBooksPage extends StatelessWidget {
     );
   }
 
-  Widget _bookTile(BuildContext context, BooksController books, AccountBook book) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isCurrent = book.id == books.currentBookId;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: cardColorOf(context),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        onTap: isCurrent
-            ? null
-            : () => _switchTo(context, books, book),
-        leading: Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            color: iconBackgroundOf(context),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(
-            isCurrent ? Icons.account_balance_wallet : Icons.bookmark_border,
-            color: isCurrent ? AppTheme.primary : AppTheme.iconForeground(isDark),
-          ),
-        ),
-        title: Row(
-          children: <Widget>[
-            Flexible(
-              child: Text(
-                book.name,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
+  /// 当前账本 Hero 卡：切换账本后主页与记一笔都跟随它。
+  Widget _currentBookHero(BuildContext context, BooksController books) {
+    AccountBook? current;
+    for (final b in books.books) {
+      if (b.id == books.currentBookId) {
+        current = b;
+        break;
+      }
+    }
+    return HeroCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Text(
+                  '当前账本',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
                 ),
               ),
-            ),
-            if (isCurrent) ...<Widget>[
-              const SizedBox(width: 8),
-              _badge(context, '使用中', AppTheme.primary),
-            ] else if (book.isArchived) ...<Widget>[
-              const SizedBox(width: 8),
-              _badge(context, '已归档', Colors.grey),
+              const Spacer(),
+              Text(
+                '共 ${books.books.length} 个',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Colors.white.withValues(alpha: 0.72),
+                ),
+              ),
             ],
-          ],
-        ),
-        subtitle: Text(
-          isCurrent ? '当前账本 · 主页与记一笔都使用它' : '点击切换为当前账本',
-          style: const TextStyle(fontSize: 12),
-        ),
-        trailing: IconButton(
-          icon: const Icon(Icons.more_horiz, size: 20),
-          onPressed: () async {
-            final action = await showAppActionSheet(
-              context,
-              title: book.name,
-              actions: <AppMenuAction>[
-                const AppMenuAction(
-                  value: 'rename',
-                  label: '重命名',
-                  icon: Icons.edit_outlined,
+          ),
+          const SizedBox(height: 14),
+          Text(
+            current?.name ?? '未选择账本',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 24,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '主页与「记一笔」都只针对这个账本',
+            style: TextStyle(
+              fontSize: 12,
+              color: Colors.white.withValues(alpha: 0.78),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _bookTile(BuildContext context, BooksController books, AccountBook book) {
+    final isCurrent = book.id == books.currentBookId;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: cardColorOf(context),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: isCurrent ? null : () => _switchTo(context, books, book),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+            child: Row(
+              children: <Widget>[
+                IconTile(
+                  child: Icon(
+                    isCurrent
+                        ? Icons.account_balance_wallet
+                        : Icons.bookmark_border,
+                    size: 20,
+                    color: isCurrent
+                        ? AppTheme.primary
+                        : AppTheme.iconForeground(
+                            Theme.of(context).brightness == Brightness.dark,
+                          ),
+                  ),
                 ),
-                AppMenuAction(
-                  value: book.isArchived ? 'unarchive' : 'archive',
-                  label: book.isArchived ? '取消归档' : '归档',
-                  icon: book.isArchived
-                      ? Icons.unarchive_outlined
-                      : Icons.archive_outlined,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Flexible(
+                            child: Text(
+                              book.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          if (isCurrent) ...<Widget>[
+                            const SizedBox(width: 8),
+                            _badge(context, '使用中', AppTheme.primary),
+                          ] else if (book.isArchived) ...<Widget>[
+                            const SizedBox(width: 8),
+                            _badge(context, '已归档', Colors.grey),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        isCurrent ? '当前账本 · 主页与记一笔都使用它' : '点击切换为当前账本',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ],
+                  ),
                 ),
-                const AppMenuAction(
-                  value: 'delete',
-                  label: '删除',
-                  icon: Icons.delete_outline,
-                  danger: true,
+                IconButton(
+                  icon: const Icon(Icons.more_horiz, size: 20),
+                  onPressed: () async {
+                    final action = await showAppActionSheet(
+                      context,
+                      title: book.name,
+                      actions: <AppMenuAction>[
+                        const AppMenuAction(
+                          value: 'rename',
+                          label: '重命名',
+                          icon: Icons.edit_outlined,
+                        ),
+                        AppMenuAction(
+                          value: book.isArchived ? 'unarchive' : 'archive',
+                          label: book.isArchived ? '取消归档' : '归档',
+                          icon: book.isArchived
+                              ? Icons.unarchive_outlined
+                              : Icons.archive_outlined,
+                        ),
+                        const AppMenuAction(
+                          value: 'delete',
+                          label: '删除',
+                          icon: Icons.delete_outline,
+                          danger: true,
+                        ),
+                      ],
+                    );
+                    if (action != null && context.mounted) {
+                      _onMenu(context, books, book, action);
+                    }
+                  },
                 ),
               ],
-            );
-            if (action != null && context.mounted) {
-              _onMenu(context, books, book, action);
-            }
-          },
+            ),
+          ),
         ),
       ),
     );

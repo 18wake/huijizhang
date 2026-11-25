@@ -10,6 +10,7 @@ import '../common/ai_icon_picker.dart';
 import '../common/app_menu.dart';
 import '../common/wheel_date_picker.dart';
 import '../common/app_toast.dart';
+import '../common/hero_kit.dart';
 import '../home/widgets/net_asset_card.dart';
 
 /// 资产页：净资产总览（流动资产 / 总资产）+ 钱包（余额、图标、流水）+ 用户资产。
@@ -83,19 +84,36 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('资产')),
+      appBar: AppBar(
+        title: const Text(''),
+        backgroundColor: Colors.transparent,
+      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
               onRefresh: _reload,
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
                 children: <Widget>[
+                  Text(
+                    '资产',
+                    style: TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.5,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
                   NetAssetCard(
                       liquid: _liquidTotal, total: _liquidTotal + _assetTotal),
                   const SizedBox(height: 20),
-                  _sectionHeader(context, '钱包',
-                      onAdd: () => _editWallet(context, null)),
+                  SectionHeader(
+                    title: '钱包',
+                    count: _wallets.length,
+                    actionLabel: '新增',
+                    onAction: () => _editWallet(context, null),
+                  ),
                   const SizedBox(height: 8),
                   for (final w in _wallets) ...<Widget>[
                     _WalletCard(
@@ -106,17 +124,27 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
                     const SizedBox(height: 10),
                   ],
                   const SizedBox(height: 10),
-                  _sectionHeader(context, '资产',
-                      onAdd: () => _editAsset(context, null)),
+                  SectionHeader(
+                    title: '资产',
+                    count: _assets.length,
+                    actionLabel: '新增',
+                    onAction: () => _editAsset(context, null),
+                  ),
                   const SizedBox(height: 8),
                   if (_assets.isEmpty)
-                    Card(
-                      color: scheme.surfaceContainerLow,
-                      child: const Padding(
-                        padding: EdgeInsets.all(18),
-                        child: Text(
-                            '把有价值的东西记在这里（如金条、电脑、相机），\n填写名称、价值、购买日期即可。',
-                            style: TextStyle(fontSize: 13, height: 1.6)),
+                    Container(
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Text(
+                        '把有价值的东西记在这里（如金条、电脑、相机），\n填写名称、价值、购买日期即可。',
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.6,
+                          color: scheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
                   for (final a in _assets) ...<Widget>[
@@ -126,22 +154,6 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
                 ],
               ),
             ),
-    );
-  }
-
-  Widget _sectionHeader(BuildContext context, String title,
-      {VoidCallback? onAdd}) {
-    return Row(
-      children: <Widget>[
-        Text(title,
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-        const Spacer(),
-        IconButton(
-          onPressed: onAdd,
-          icon: const Icon(Icons.add_circle_outline, size: 22),
-          tooltip: '新增',
-        ),
-      ],
     );
   }
 

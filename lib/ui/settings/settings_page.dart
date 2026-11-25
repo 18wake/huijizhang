@@ -13,7 +13,6 @@ import 'auto_record_switch_preference.dart';
 import 'silent_record_preference.dart';
 import 'screenshot_ai_entry.dart';
 import '../../core/constants/categories.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/db/database_helper.dart';
 import '../../data/models/transaction.dart';
@@ -29,12 +28,13 @@ import '../../state/home_controller.dart';
 import '../../state/settings_controller.dart';
 import '../common/app_toast.dart';
 import '../common/app_dialog.dart';
+import '../common/hero_kit.dart';
 import 'about_page.dart';
 
-/// 设置：大标题 + 品牌头部卡 + 彩色图标分组列表。
+/// 设置：大标题 + 渐变品牌 Hero 卡 + 彩色图标分组列表。
 ///
 /// 设计语言与全 app 同族（IconTile / MiuixCard / 16 圆角），
-/// 但不照搬渐变 Hero——设置页用「彩色小方块图标 + 分组卡」的现代系统设置语言，
+/// 顶部用与预算页一致的渐变 Hero，其余分组保持「彩色小方块图标 + 分组卡」，
 /// 保持信息密度与可扫读性。
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -84,20 +84,50 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const SizedBox(height: 12),
-          _Row(
-            iconWidget: ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: Image.asset(
-                'assets/icons/app_icon.png',
-                width: 32,
-                height: 32,
-              ),
-            ),
-            tint: AppTheme.primary,
-            title: '汇记账',
-            subtitle: '版本 ${SettingsController.appVersion} · 开源与致谢',
+          HeroCard(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => const AboutPage()),
+            ),
+            child: Row(
+              children: <Widget>[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Image.asset(
+                    'assets/icons/app_icon.png',
+                    width: 46,
+                    height: 46,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      const Text(
+                        '汇记账',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '版本 ${SettingsController.appVersion} · 开源与致谢',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.white.withValues(alpha: 0.78),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right,
+                  color: Colors.white.withValues(alpha: 0.7),
+                ),
+              ],
             ),
           ),
           _gap(),
@@ -1089,7 +1119,6 @@ class _Row extends StatelessWidget {
     this.onTap,
     this.titleColor,
     this.icon,
-    this.iconWidget,
   });
 
   final Color tint;
@@ -1099,13 +1128,11 @@ class _Row extends StatelessWidget {
   final VoidCallback? onTap;
   final Color? titleColor;
   final IconData? icon;
-  final Widget? iconWidget;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final leading = iconWidget ??
-        Container(
+    final leading = Container(
           width: 32,
           height: 32,
           decoration: BoxDecoration(

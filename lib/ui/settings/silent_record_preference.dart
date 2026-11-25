@@ -5,8 +5,9 @@ import '../../data/services/auto_record_service.dart';
 
 /// 设置 → 自动记账 → 「静默记账（关闭确认弹窗）」。
 ///
-/// 开启后常规支付直接入账、不弹确认弹窗；**疑似重复 / 金额不确定 /
-/// 分类没把握** 三类仍由原生侧弹窗让用户确认。
+/// 开启后常规支付直接入账、不弹确认弹窗；**疑似重复（短时间同金额）仍会弹窗**，
+/// 因为那可能是真实的两笔支付，猜错就是丢账。
+/// 分类与钱包按已识别的结果预选；想改可进 App 手动编辑该笔账单。
 /// 依赖「无障碍自动记账」总开关，总开关关闭时本项置灰不可开启。
 class SilentRecordPreference extends StatefulWidget {
   const SilentRecordPreference({super.key, this.masterEnabled = true});
@@ -55,7 +56,7 @@ class _SilentRecordPreferenceState extends State<SilentRecordPreference> {
           ),
           title: '静默记账（关闭确认弹窗）',
           summary: widget.masterEnabled
-              ? '开启后直接入账不弹窗；重复记账或识别没把握时仍会弹窗确认'
+              ? '开启后直接入账不弹窗；疑似重复（短时间内同金额）仍会弹窗确认'
               : '需先开启「无障碍自动记账」',
           value: active,
           onChanged: (value) async {

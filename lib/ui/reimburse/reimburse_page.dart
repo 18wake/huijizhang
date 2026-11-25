@@ -65,27 +65,40 @@ class _ReimbursePageState extends State<ReimbursePage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('报销管理'),
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(52),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: AnimatedSegmentedControl(
-              labels: <String>[
-                '全部 ${_all.length}',
-                '待报销 ${pending.length}',
-                '已报销 ${done.length}',
-              ],
-              index: _tab,
-              onChanged: (i) => setState(() => _tab = i),
-            ),
-          ),
-        ),
+        title: const Text(''),
+        backgroundColor: Colors.transparent,
       ),
       body: Column(
         children: <Widget>[
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Text(
+                  '报销管理',
+                  style: TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.5,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                AnimatedSegmentedControl(
+                  labels: <String>[
+                    '全部 ${_all.length}',
+                    '待报销 ${pending.length}',
+                    '已报销 ${done.length}',
+                  ],
+                  index: _tab,
+                  onChanged: (i) => setState(() => _tab = i),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
             child: Row(
               children: <Widget>[
                 Expanded(

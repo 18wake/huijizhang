@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:flutter/services.dart';
 
 import '../../data/services/hitokoto_service.dart';
 import '../../state/books_controller.dart';
 import '../books/account_books_page.dart';
-import '../common/feature_placeholder.dart';
 import '../common/hero_kit.dart';
 import '../periodic/periodic_bills_page.dart';
 import '../reimburse/reimburse_page.dart';
@@ -16,6 +16,8 @@ import '../settings/settings_page.dart';
 /// 与设置页同一套「彩色小方块图标」语言；头部用渐变 Hero 卡
 /// 呼应首页收支/预算，菜单区保持高信息密度。
 class AppDrawer extends StatelessWidget {
+  static const MethodChannel _channel =
+      MethodChannel('com.huijizhang.huiwanji/auto_record');
   const AppDrawer({super.key});
 
   @override
@@ -142,11 +144,9 @@ class AppDrawer extends StatelessWidget {
                     icon: Icons.chat_bubble_outline_rounded,
                     tint: const Color(0xFFEC4899),
                     title: '意见反馈',
-                    onTap: () => _open(
-                      context,
-                      '意见反馈',
-                      '当前版本不收集任何反馈数据。'
-                          '可将想法记录在本地便签，或通过应用商店评价反馈。',
+                    onTap: () => _channel.invokeMethod<void>(
+                      'openUrl',
+                      'https://github.com/18wake/huijizhang/issues/new',
                     ),
                   ),
                   _MenuTile(
@@ -182,18 +182,6 @@ class AppDrawer extends StatelessWidget {
     );
   }
 
-  void _open(BuildContext context, String title, String description) {
-    final navigator = Navigator.of(context);
-    navigator.pop();
-    navigator.push(
-      MaterialPageRoute<void>(
-        builder: (_) => FeaturePlaceholderPage(
-          title: title,
-          description: description,
-        ),
-      ),
-    );
-  }
 }
 
 /// 菜单项：彩色小方块图标 + 标题（+ 右侧值 / 箭头）。

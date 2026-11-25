@@ -167,6 +167,12 @@ private const val KEY_DIAG_DATE = "diag_log_date"
             "已缴", "到账", "已存", "已转", "交易提醒",
         )
 
+        // 收款方向词（用于疑似重复的作用域，避免付款/收款同额互相误判）
+        private val PAY_DONE_INCOME_KEYWORDS = listOf(
+            "收款成功", "成功收款", "已收款", "收入", "到账", "存入", "转入",
+            "入账", "退款", "红包", "收益", "利息", "结息", "退回", "返现", "打款", "汇入",
+        )
+
         /** 自动记账总开关（与 Flutter shared_preferences 同一存储文件）。 */
         internal fun isAutoRecordEnabled(context: Context): Boolean {
             return try {
@@ -368,8 +374,18 @@ private const val KEY_DIAG_DATE = "diag_log_date"
             return prefs.getInt(KEY_CAPTURED, 0)
         }
 
-        /** 记录本次金额，返回是否为「5 分钟内同金额」的疑似重复（仅影响弹窗提示与默认值）。 */
-        internal fun markRecentAndGetDuplicate(context: Context, amount: Double): Boolean {
+        /**
+         * 记录本次金额，返回是否为「5 分钟内同金额」的疑似重复
+         * （仅影响弹窗提示与默认值）。
+         *
+         * [scope] 用来隔离不同 App / 不同方向：否则微信付款 10 元后，
+         * 支付宝收款 10 元会被误判成重复，超时后默认跳过造成漏账。
+         */
+        internal fun markRecentAndGetDuplicate(
+            context: Context,
+            amount: Double,
+            scope: String = "",
+        ): Boolean {
             if (amount <= 0.0) return false
             return synchronized(LOCK) {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -380,12 +396,17 @@ private const val KEY_DIAG_DATE = "diag_log_date"
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
                     if (now - o.optLong("t", 0L) > DUP_WINDOW_MS) continue
-                    if (Math.abs(o.optDouble("a", -1.0) - amount) < 0.005) dup = true
+                    if (o.optString("s", "") == scope &&
+                        Math.abs(o.optDouble("a", -1.0) - amount) < 0.005
+                    ) {
+                        dup = true
+                    }
                     kept.put(o)
                 }
                 kept.put(JSONObject().apply {
                     put("a", amount)
                     put("t", now)
+                    put("s", scope)
                 })
                 prefs.edit().putString(KEY_RECENT, kept.toString()).apply()
                 dup
@@ -748,6 +769,8 @@ private const val KEY_DIAG_DATE = "diag_log_date"
                 AutoRecordAccessibilityService.isAccessibilityConnected(appContext)
             var myUid: String? = null
             var isDuplicate = false
+            // 预选分类先算：既用于弹窗，也用于疑似重复的分类作用域
+            val initialCategory = AutoRecordOverlay.guessCategory(body)
             if (a11yActive) {
                 val d = arbitrateDualChannel("notif", amountNum)
                 when (d.verdict) {
@@ -773,11 +796,14 @@ private const val KEY_DIAG_DATE = "diag_log_date"
                 // 通知先标记会让同笔支付的无障碍弹窗被误标「重复」而默认跳过
             } else {
                 // 通知独走模式（无障碍未启用/未连接）：沿用原疑似重复判定
-                isDuplicate = markRecentAndGetDuplicate(appContext, amountNum)
+                // 作用域含包名与分类：不同 App / 不同类别的同额不算重复
+                isDuplicate = markRecentAndGetDuplicate(
+                    appContext,
+                    amountNum,
+                    "$pkg|${initialCategory ?: "unclassified"}",
+                )
             }
 
-            // 问题①：预选识别分类，弹窗高亮展示「目前选的是什么」
-            val initialCategory = AutoRecordOverlay.guessCategory(body)
             AutoRecordOverlay.show(
                 appContext, amountText, "【通知】$title", isDuplicate, initialCategory,
             ) { action, category, shown, wallet ->
@@ -797,9 +823,7 @@ private const val KEY_DIAG_DATE = "diag_log_date"
                     decided.put("shown", shown)
                     decided.put(
                         "silent",
-                        AutoRecordOverlay.shouldSilence(
-                            appContext, amountText, isDuplicate, initialCategory
-                        ),
+                        AutoRecordOverlay.shouldSilence(appContext, amountText, isDuplicate),
                     )
                     log(appContext, "【通知】入账：¥$amountNum（通知通道捕获）")
                     enqueue(appContext, decided)

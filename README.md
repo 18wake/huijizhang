@@ -1,6 +1,13 @@
 # 汇记账（HuiJiZhang）
 
-> 个人记账 App。
+> 一款完全离线、纯本机运行的个人记账 App（Android / Flutter）。
+> 核心特色：微信 / 支付宝双通道自动记账——在本机读取支付完成页或支付通知，识别后弹窗确认并入账。
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/18wake/huijizhang)](https://github.com/18wake/huijizhang/releases)
+[![Platform](https://img.shields.io/badge/Platform-Android%207.0%2B-green)](https://github.com/18wake/huijizhang/releases)
+[![Flutter](https://img.shields.io/badge/Flutter-3.35%2B-02569B)](https://flutter.dev)
+[![SQLite](https://img.shields.io/badge/Storage-本地%20SQLite-orange)](docs/DATA_MODEL.md)
 
 ---
 
@@ -15,32 +22,61 @@
 | 快速记账弹窗 | [lib/ui/quick_entry/quick_entry_sheet.dart](lib/ui/quick_entry/quick_entry_sheet.dart) | 数字键盘 + 分类网格，弹窗内完成记账，不跳页面 |
 | 抽屉 / 设置 | [lib/ui/drawer/](lib/ui/drawer)、[lib/ui/settings/settings_page.dart](lib/ui/settings/settings_page.dart) | 钱迹风格侧边栏、暗黑模式、密码锁、CSV 备份、清空数据 |
 
-## 二、快速开始
+## 🔒 隐私与数据安全
 
-本仓库提供的是 **完整的 `lib/` 源码 + 资源 + 文档**，用 Flutter 官方脚手架生成平台壳后即可运行：
+- **账目只存在本机**：SQLite 单文件 + SharedPreferences，无账号、无云端、无统计 SDK、无遥测；
+- **自动记账在本机完成**：无障碍读到的页面文本、通知内容只在本地解析，诊断日志仅写入应用私有目录；
+- **联网范围清晰**：账本数据保存在本地。联网仅用于可选的一言、更新日志，以及用户主动启用 AI 后访问自行配置的兼容接口；应用声明网络权限以支持这些功能；
+- **AI 增强完全可选**：默认关闭；启用后由你自己填 OpenAI 兼容接口，仅把识别没把握的页面文本发给该端点，失败自动回退本地规则；
+- 开源可审计：全部代码在仓库里，以上承诺都能对着源码验证。
+
+## 🧰 功能总览
+
+- **自动记账**：双通道捕获、支付页截图入账、三道去重、静默模式、页面语义闸门（待支付 / 广告 / 历史账单页不误触）
+- **记账基础**：快速记账弹窗（数字键盘 + 分类网格）、自定义分类与 AI 图标、报销标记、分期、周期账单
+- **资产管理**：多账本、钱包（余额 / 配色 / 图标）、预算（总预算 + 分类预算）、储蓄计划、总资产卡
+- **报表与浏览**：月历视图、搜索、按日分组流水、日 / 月小计
+- **数据安全**：CSV 导入导出、备份到本地 `/huiji` 目录、4 位密码锁（后台 60 秒重锁）
+- **体验**：HyperOS / MIUI 风格 UI（flutter_miuix）、暗黑模式、双图标包、桌面快捷方式
+
+## 💬 意见反馈
+
+欢迎通过 [GitHub Issues](https://github.com/18wake/huijizhang/issues/new) 提交问题报告或功能建议。提交前可搜索现有 Issue，帮助减少重复反馈。请勿在公开 Issue 中填写账单截图、个人信息、API 密钥等敏感内容。
+
+## 📥 下载安装
+
+前往 [**Releases**](https://github.com/18wake/huijizhang/releases) 下载最新 `app-arm64-v8a-release.apk`
+（arm64 单包，约 25 MB，Android 7.0+），覆盖安装即可升级，数据不受影响。
+
+版本号规则：`v{主}.{次}.{当日迭代}.{月日}`，如 `v9.0.4.1110` = 11 月 10 日第 4 版。
+更新内容见 [CHANGELOG.md](CHANGELOG.md)（App 内「关于页」也可查看）。
+
+### 首次启动权限引导
+
+App 首次启动会进入「开始页」，逐项引导开启以下权限——**每一项的作用都在页面上写明，可随时在系统设置中关闭**：
+
+| 权限 | 用途 | 不开的后果 |
+| --- | --- | --- |
+| 无障碍 | 读取支付完成页文本（主通道） | 自动记账不可用 |
+| 通知读取 | 读取支付类通知（兜底通道） | 支付页被屏蔽时可能漏记 |
+| 悬浮窗 | 支付确认弹窗 | 只能静默入账，无法确认分类 |
+| 电池无限制 / 自启动 | 服务保活 | 后台被杀后漏记 |
+| 存储 | 备份导出 / 恢复 | 无法使用文件备份 |
+
+## 🛠 从源码构建
+
+环境要求为 Flutter 3.35+、JDK 17 和 Android SDK。仓库已包含 Android 工程，无需重新生成平台壳。
 
 ```bash
-# 1. 生成 Android / iOS 平台壳（在仓库同级目录执行）
-flutter create qianji_local --platforms android,ios --org com.huijizhang
-
-# 2. 用本仓库内容覆盖 pubspec.yaml / lib / assets / docs
-# 3. 拉取依赖
 flutter pub get
-
-# 4. 运行（真机或模拟器）
 flutter run
+flutter build apk --release --target-platform android-arm64
 ```
 
-- 依赖：`provider`、`sqflite`、`path`、`path_provider`、`shared_preferences`。
-  **注意 `pubspec.yaml` 里没有任何网络库（http / dio / web_socket）**，这是刻意的。
-- 数据库文件：`getApplicationDocumentsDirectory()/qianji_local.db`，随 App 卸载而删除。
-- 建表语句唯一来源：`assets/db/schema.sql`，App 首次启动时由 `DatabaseHelper` 执行。
+构建仅生成 `arm64-v8a` 安装包，产物位于 `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`。
+项目不再构建 `armeabi-v7a`、`x86_64` 或通用 APK。代码检查使用 `flutter analyze`，测试使用 `flutter test`。
 
-> 提示：`flutter run` 调试模式依赖 IDE 与设备的调试通道，Android `AndroidManifest.xml` 中
-> 调试期保留 `INTERNET` 权限即可；**发布包请移除该权限**（见 ARCHITECTURE.md「隐私与安全」），
-> 以保证 App 在系统层也无法联网。
-
-## 三、功能总览
+## 项目结构与技术栈
 
 **核心（本次已实现 UI 与业务逻辑）**
 
@@ -110,7 +146,7 @@ flutter run
 - ✅ 包名与版本：Android `com.huijizhang.huiwanji`（versionName 7.0.1019，versionCode 701019），
   iOS `com.huijizhang.huiwanji`，应用名「汇记账」
 
-## 四、目录结构
+## 目录结构
 
 ```
 qianji_local/
@@ -153,7 +189,7 @@ qianji_local/
         └── common/                     # 占位页等通用组件
 ```
 
-## 五、如何运行与测试
+## 运行与测试
 
 ### 5.1 环境准备（Windows）
 
@@ -176,7 +212,7 @@ flutter doctor
 本仓库已含 `android/`、`ios/` 平台壳（Android 包名 `com.huijizhang.huiwanji`，versionName 7.0.1019 / versionCode 701019；iOS Bundle ID `com.huijizhang.huiwanji`），直接运行：
 
 ```powershell
-cd <本仓库>\qianji_local
+cd <本仓库>
 flutter pub get
 
 # 连接真机或启动模拟器后
@@ -188,11 +224,10 @@ flutter run
 **打包安装到手机（release，无需签名配置）**：
 
 ```powershell
-flutter build apk --release                # 通用包（含 arm64/arm32/x86_64，约 50MB）
-flutter build apk --release --split-per-abi  # 按 CPU 分包（每包约 14~18MB，装对应即可）
+flutter build apk --release --target-platform android-arm64  # 仅构建 arm64-v8a
 ```
 
-产物在 `build\app\outputs\flutter-apk\`（`--split-per-abi` 时）或 `build\app\outputs\apk\release\`（通用包）；
+产物为 `build\\app\\outputs\\flutter-apk\\app-arm64-v8a-release.apk`；
 首次安装需在手机上允许「安装未知来源应用」。
 
 ### 5.3 自动化测试（不需要设备）
@@ -247,13 +282,13 @@ flutter test        # 63 个测试：13 逻辑 + 16 数据库集成（真实 SQL
 
 ---
 
-## 六、开源与发版
+## 开源与发版
 
 **仓库**：[github.com/18wake/huijizhang](https://github.com/18wake/huijizhang) · 开源协议 MIT（[LICENSE](LICENSE)）·
 更新记录见 [CHANGELOG.md](CHANGELOG.md)；安装包发布在
 [Releases](https://github.com/18wake/huijizhang/releases)（只发布 arm64 单包）。
 
-### 6.1 一键发版（推荐）
+### 一键发版
 
 **只构建 arm64 单包**（不再产出 armeabi-v7a / x86_64 与通用 fat 包）：
 

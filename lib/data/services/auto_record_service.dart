@@ -10,6 +10,7 @@ import '../repositories/transaction_repository.dart';
 import '../repositories/wallet_repository.dart';
 import 'ai_match_service.dart';
 import 'notification_parser.dart';
+import 'record_rules.dart';
 
 /// Kotlin 侧暂存的一条原始通知。
 class RawNotificationItem {
@@ -26,6 +27,15 @@ class RawNotificationItem {
     this.silent = false,
     this.pageType,
     this.screenshotPath,
+    this.ruleAmount,
+    this.ruleType,
+    this.ruleRemark,
+    this.ruleMerchant,
+    this.ruleOutAsset,
+    this.ruleInAsset,
+    this.ruleFee,
+    this.ruleTime,
+    this.ruleSuccessPage,
   });
 
   final String id;
@@ -56,6 +66,33 @@ class RawNotificationItem {
 
   /// 无障碍侧截图支付完成页的本地文件路径（可空）。
   final String? screenshotPath;
+  /// 规则引擎结果（无障碍通道）：优先于整页文本解析，避免金额/方向被误判。
+  /// 规则抠出的金额。
+  final double? ruleAmount;
+
+  /// 方向：0 支出 / 1 收入 / 2 转账。
+  final int? ruleType;
+
+  /// 规则识别的备注。
+  final String? ruleRemark;
+
+  /// 规则识别的商户名。
+  final String? ruleMerchant;
+
+  /// 转出资产（付款方式）。
+  final String? ruleOutAsset;
+
+  /// 转入资产（到账账户）。
+  final String? ruleInAsset;
+
+  /// 手续费/优惠（负数表示优惠抵扣）。
+  final double? ruleFee;
+
+  /// 页面时间（毫秒）。
+  final int? ruleTime;
+
+  /// 页面是否明确为交易完成页。
+  final bool? ruleSuccessPage;
 
   factory RawNotificationItem.fromMap(Map<String, dynamic> m) {
     final millis = m['time'];
@@ -74,6 +111,15 @@ class RawNotificationItem {
       silent: m['silent'] as bool? ?? false,
       pageType: m['pageType'] as String?,
       screenshotPath: m['screenshotPath'] as String?,
+      ruleAmount: (m['ruleAmount'] as num?)?.toDouble(),
+      ruleType: (m['ruleType'] as num?)?.toInt(),
+      ruleRemark: m['ruleRemark'] as String?,
+      ruleMerchant: m['ruleMerchant'] as String?,
+      ruleOutAsset: m['ruleOutAsset'] as String?,
+      ruleInAsset: m['ruleInAsset'] as String?,
+      ruleFee: (m['ruleFee'] as num?)?.toDouble(),
+      ruleTime: (m['ruleTime'] as num?)?.toInt(),
+      ruleSuccessPage: m['ruleSuccessPage'] as bool?,
     );
   }
 }
@@ -484,13 +530,35 @@ class AutoRecordService {
         processedIds.add(item.id);
         continue;
       }
-      final candidate = NotificationParser.parse(
+      // 无障碍通道带了规则引擎结果：金额/方向/备注都以规则为准，
+      // 避免「整页第一个 ¥ 数字」这类误判；分类与钱包仍按本地规则推断。
+      var candidate = NotificationParser.parse(
         packageName: item.packageName,
         title: item.title,
         body: item.text,
         time: item.time,
         pageType: item.pageType,
       );
+      final ruleAmount = item.ruleAmount;
+      if (ruleAmount != null && ruleAmount > 0) {
+        final ruleType = item.ruleType?.clamp(0, 2) ?? TxType.expense;
+        final base = candidate ?? _candidateFromRule(item, ruleAmount, ruleType);
+        candidate = _withRuleResult(
+          base,
+          amount: ruleAmount,
+          type: ruleType,
+          remark: item.ruleRemark,
+          merchant: item.ruleMerchant,
+          outAsset: item.ruleOutAsset,
+          inAsset: item.ruleInAsset,
+          fee: item.ruleFee,
+          time: item.ruleTime == null
+              ? null
+              : DateTime.fromMillisecondsSinceEpoch(item.ruleTime!),
+        );
+        await logEvent('规则引擎命中（${item.pageType}）：'
+            '¥${ruleAmount.toStringAsFixed(2)} 方向=$ruleType');
+      }
       if (candidate == null) {
         // 非支付样通知静默忽略（问题1），支付样但解析失败才留痕调规则。
         if (_looksLikePayment(item)) {
@@ -645,6 +713,82 @@ class AutoRecordService {
   ];
 
   /// 用户选择分类覆盖：全类目表（支出/收入/转账）按 key 找分类，方向随分类。
+  /// 用无障碍规则引擎的结果覆盖文本解析结果。
+  ///
+  /// 金额与方向以规则为准（规则是按「标签 → 相邻节点」抠的），
+  /// 备注/商户/资产只在该字段原本为空时才补，不覆盖用户或 AI 已有结论。
+  static AutoRecordCandidate _withRuleResult(
+    AutoRecordCandidate base, {
+    required double amount,
+    required int type,
+    String? remark,
+    String? merchant,
+    String? outAsset,
+    String? inAsset,
+    double? fee,
+    DateTime? time,
+  }) {
+    final cleanRemark =
+        (remark != null && remark.isNotEmpty) ? remark : base.cleanRemark;
+    final merchantText = (merchant != null && merchant.isNotEmpty)
+        ? merchant
+        : (base.merchant.isNotEmpty ? base.merchant : cleanRemark);
+    final assetHint = base.assetHint.isNotEmpty
+        ? base.assetHint
+        : (outAsset ?? '').isNotEmpty
+            ? outAsset!
+            : (inAsset ?? '');
+    // 手续费/优惠：负数优惠折算成 discountAmount，正数手续费不入账
+    final discount = (fee != null && fee < 0) ? -fee : base.discountAmount;
+    return base.copyWith(
+      amount: amount,
+      type: type,
+      merchant: merchantText,
+      cleanRemark: cleanRemark,
+      assetHint: assetHint,
+      discountAmount: discount,
+      time: time ?? base.time,
+      needsConfirm: false,
+    );
+  }
+
+  /// 结构化规则的独立候选：整页文本解析失败时，不再丢弃已抽出的账单。
+  static AutoRecordCandidate _candidateFromRule(
+    RawNotificationItem item,
+    double amount,
+    int type,
+  ) {
+    final source =
+        NotificationParser.sourceLabels[item.packageName] ?? item.title;
+    final time = item.ruleTime == null
+        ? item.time
+        : DateTime.fromMillisecondsSinceEpoch(item.ruleTime!);
+    final minute = time.millisecondsSinceEpoch ~/ 60000;
+    final remark = item.ruleRemark ?? '';
+    return AutoRecordCandidate(
+      amount: amount,
+      type: type,
+      categoryKey: _defaultRuleCategory(type),
+      merchant: item.ruleMerchant ?? '',
+      source: source,
+      time: time,
+      raw: '${item.title}\n${item.text}',
+      needsConfirm: false,
+      pageKind: PageKind.success,
+      status: TxStatus.success,
+      discountAmount:
+          (item.ruleFee != null && item.ruleFee! < 0) ? -item.ruleFee! : null,
+      assetHint: (item.ruleOutAsset ?? item.ruleInAsset ?? ''),
+      cleanRemark: remark,
+      billMark: '$type|${amount.toStringAsFixed(2)}|$source|$minute',
+    );
+  }
+
+  static String _defaultRuleCategory(int type) {
+    if (type == TxType.income) return 'other_income';
+    if (type == TxType.transfer) return 'transfer';
+    return 'other_expense';
+  }
   static AutoRecordCandidate _withCategory(
     AutoRecordCandidate c,
     String categoryKey,
@@ -669,7 +813,7 @@ class AutoRecordService {
     return c;
   }
 
-  /// 5 分钟内是否已有同金额同方向账单。
+  /// 5 分钟内是否已有同金额、同方向、同分类账单。
   static Future<bool> _isDuplicate(
     TransactionRepository transactions,
     AutoRecordCandidate candidate,
@@ -681,10 +825,14 @@ class AutoRecordService {
       to: to,
       type: candidate.type,
     );
-    return rows.any((t) => (t.amount - candidate.amount).abs() < 0.005);
+    // 分类也必须一致：餐饮 30 元和购物 30 元是两笔真实消费
+    return rows.any((t) =>
+        (t.amount - candidate.amount).abs() < 0.005 &&
+        t.type == candidate.type &&
+        t.categoryIcon == candidate.categoryKey);
   }
 
-  /// 第二道去重：不带时间的同金额拦截（同金额 + 同方向 + 同备注，
+    /// 第二道去重：不带时间的同金额拦截（同金额 + 同方向 + 同分类 + 同备注，
   /// 窗口放宽到 2 小时）。要求备注一致，避免误杀不同商户的同额消费。
   static Future<bool> _isDuplicateNoTime(
     TransactionRepository transactions,
@@ -699,6 +847,8 @@ class AutoRecordService {
     );
     return rows.any((t) =>
         (t.amount - candidate.amount).abs() < 0.005 &&
+        t.type == candidate.type &&
+        t.categoryIcon == candidate.categoryKey &&
         (t.note ?? '') == candidate.note);
   }
 

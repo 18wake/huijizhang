@@ -43,7 +43,7 @@
 |---|---|
 | Flutter / JDK / Android SDK | `D:\flutter` / `D:\jdk17` / `D:\android-sdk` |
 | 国内镜像（**pub get 必带**） | `PUB_HOSTED_URL=https://pub.flutter-io.cn`、`FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn` |
-| 构建 | `flutter build apk --release --split-per-abi`（R8/资源收缩**已关闭**，为保护无障碍/通知系统回调，勿开） |
+| 构建 | **仅构建 `arm64-v8a`**：`flutter build apk --release --target-platform android-arm64`（禁止产出 `armeabi-v7a`、`x86_64` 和通用包；R8/资源收缩**已关闭**，为保护无障碍/通知系统回调，勿开） |
 | 桌面 APK | arm64 包复制到桌面：`汇记账_v{显示版本}_手机版.apk` + `app-arm64-v8a-release.apk` |
 | GitHub 直连 | 时通时断；失败可重试或走 `scripts/release.js` 的 API 备用通道 |
 
@@ -68,7 +68,7 @@ $env:PUB_CACHE='C:\Users\langwei\AppData\Local\Pub\Cache'
 - pubspec 三段 `9.0.0` 保持不变，只有 `+versionCode` 变
 
 **迭代打包流程**（用户说「打包」时）：
-① CHANGELOG 写条目 → ② `node scripts\version_bump.js` → ③ `flutter build apk --release --split-per-abi`
+① CHANGELOG 写条目 → ② `node scripts\version_bump.js` → ③ `flutter build apk --release --target-platform android-arm64`
 → ④ arm64 拷桌面 `汇记账_v{显示版本}_手机版.apk`，删上一版桌面包。
 
 **发版流程**（用户明确要求时才做）：在上面之后加 ⑤ `node scripts\release.js`

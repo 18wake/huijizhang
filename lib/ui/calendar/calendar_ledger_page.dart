@@ -121,6 +121,8 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
           SafeArea(
             child: Column(
               children: <Widget>[
+                _monthHeroCard(isDark),
+                const SizedBox(height: 12),
                 _calendarCard(isDark),
                 const SizedBox(height: 12),
                 Expanded(child: _statsCard(isDark)),
@@ -202,6 +204,76 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
   }
 
   // ------------------------------------------------------------- 日历卡片
+  /// 月度概览 Hero 卡：与预算页同一套渐变设计语言。
+  Widget _monthHeroCard(bool isDark) {
+    final net = _monthIncome - _monthExpense;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      child: HeroCard(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    DateFormat('yyyy年M月').format(_focusedDay),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                GestureDetector(
+                  onTap: _pickMonth,
+                  child: Text(
+                    '切换月份',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.white.withValues(alpha: 0.8),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text(
+              '结余 ${net < 0 ? '-' : ''}¥${net.abs().toStringAsFixed(2)}',
+              style: const TextStyle(
+                fontSize: 24,
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                DotLabel(
+                  label: '收入 ¥${_monthIncome.toStringAsFixed(2)}',
+                  color: const Color(0xFFFFD5D3),
+                ),
+                const SizedBox(width: 14),
+                DotLabel(
+                  label: '支出 ¥${_monthExpense.toStringAsFixed(2)}',
+                  color: const Color(0xFFC8F7E4),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _calendarCard(bool isDark) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),

@@ -10,6 +10,7 @@ import '../../data/models/transaction.dart';
 import '../../data/repositories/transaction_repository.dart';
 import '../../state/home_controller.dart';
 import '../home/widgets/bill_list.dart';
+import '../common/hero_kit.dart';
 
 /// ★ 搜索账单（二期）：关键词 + 类型 + 时间范围组合检索，结果按日分组。
 class SearchPage extends StatefulWidget {
@@ -101,36 +102,62 @@ class _SearchPageState extends State<SearchPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: TextField(
-          controller: _keyword,
-          autofocus: true,
-          textInputAction: TextInputAction.search,
-          onChanged: _onKeywordChanged,
-          onSubmitted: (_) => _search(),
-          decoration: InputDecoration(
-            hintText: '搜索备注 / 分类名',
-            border: InputBorder.none,
-            suffixIcon: _keyword.text.isEmpty
-                ? null
-                : IconButton(
-                    icon: const Icon(Icons.clear, size: 20),
-                    onPressed: () {
-                      _keyword.clear();
-                      _search();
-                    },
-                  ),
-          ),
-        ),
+        title: const Text('搜索账单'),
+        backgroundColor: Colors.transparent,
       ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: _filterRow(
-              _typeLabels,
-              _type == null ? 0 : _type! + 1,
-              (index) {
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                const SizedBox(height: 12),
+                Container(
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? Colors.white.withValues(alpha: 0.06)
+                        : Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: TextField(
+                    controller: _keyword,
+                    autofocus: true,
+                    textInputAction: TextInputAction.search,
+                    onChanged: _onKeywordChanged,
+                    onSubmitted: (_) => _search(),
+                    decoration: InputDecoration(
+                      hintText: '搜索备注 / 分类名',
+                      border: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 14,
+                      ),
+                      prefixIcon: const Icon(Icons.search, size: 20),
+                      suffixIcon: _keyword.text.isEmpty
+                          ? null
+                          : IconButton(
+                              icon: const Icon(Icons.clear, size: 20),
+                              onPressed: () {
+                                _keyword.clear();
+                                _search();
+                              },
+                            ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+            child: AnimatedSegmentedControl(
+              labels: _typeLabels,
+              index: _type == null ? 0 : _type! + 1,
+              height: 42,
+              onChanged: (index) {
                 setState(() => _type = index == 0 ? null : index - 1);
                 _search();
               },
@@ -139,23 +166,32 @@ class _SearchPageState extends State<SearchPage> {
           const SizedBox(height: 8),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: _filterRow(
-              _rangeLabels,
-              _range,
-              (index) {
+            child: AnimatedSegmentedControl(
+              labels: _rangeLabels,
+              index: _range,
+              height: 40,
+              onChanged: (index) {
                 setState(() => _range = index);
                 _search();
               },
             ),
           ),
-          const SizedBox(height: 10),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text(
-              '共 ${_results.length} 笔 · 支出 ${Fmt.money(expense)} · 收入 ${Fmt.money(income)}',
-              style: TextStyle(
-                fontSize: 12,
-                color: AppTheme.iconForeground(isDark),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+            child: HeroCard(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              radius: 18,
+              colors: isDark
+                  ? const [Color(0xFF273957), Color(0xFF354A68)]
+                  : const [Color(0xFFEAF1FF), Color(0xFFF5F8FF)],
+              child: Row(
+                children: [
+                  Expanded(child: _summaryMetric(context, '找到账单', '${_results.length} 笔', isDark)),
+                  _summaryDivider(isDark),
+                  Expanded(child: _summaryMetric(context, '支出', Fmt.money(expense), isDark)),
+                  _summaryDivider(isDark),
+                  Expanded(child: _summaryMetric(context, '收入', Fmt.money(income), isDark)),
+                ],
               ),
             ),
           ),
@@ -178,35 +214,21 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
-  Widget _filterRow(
-    List<String> labels,
-    int selected,
-    ValueChanged<int> onSelected,
-  ) {
-    return SizedBox(
-      height: 34,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: labels.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          final isSelected = index == selected;
-          return ChoiceChip(
-            label: Text(labels[index]),
-            selected: isSelected,
-            onSelected: (_) => onSelected(index),
-            labelStyle: TextStyle(
-              fontSize: 13,
-              color: isSelected ? Colors.white : null,
-            ),
-            selectedColor: AppTheme.primary,
-            visualDensity: VisualDensity.compact,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          );
-        },
-      ),
-    );
-  }
+  Widget _summaryMetric(BuildContext context, String label, String value, bool isDark) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label, style: TextStyle(fontSize: 11, color: AppTheme.iconForeground(isDark))),
+        const SizedBox(height: 4),
+        Text(value, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700,
+                color: Theme.of(context).colorScheme.onSurface)),
+      ]);
+
+  Widget _summaryDivider(bool isDark) => Container(
+        width: 1,
+        height: 30,
+        margin: const EdgeInsets.symmetric(horizontal: 10),
+        color: AppTheme.iconForeground(isDark).withValues(alpha: 0.18),
+      );
 }
 
 class _EmptyHint extends StatelessWidget {
