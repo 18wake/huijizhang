@@ -1,7 +1,7 @@
 name: huijizhang
 description: "汇记账——个人记账 App。"
 publish_to: "none"
-version: 9.0.0+26112500
+version: 9.0.0+26113000
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
