@@ -15,6 +15,7 @@ class Transaction {
     required this.billTime,
     required this.accountBookId,
     this.wallet = '',
+    this.sourcePlatform = '',
     this.reimburseStatus = 0,
     this.isInstallment = false,
     this.periodicBillId,
@@ -37,6 +38,31 @@ class Transaction {
 
   /// 所属钱包（钱包名，空串 = 未指定）。内置「微信钱包」「支付宝钱包」。
   final String wallet;
+
+  /// 记录来自哪个平台，与付款钱包独立保存。
+  final String sourcePlatform;
+
+  /// 旧版自动记账把来源写入备注前缀；仅识别已知平台，不猜测付款钱包。
+  String get displaySourcePlatform {
+    if (sourcePlatform.isNotEmpty) return sourcePlatform;
+    final prefix = (note ?? '').split('·').first.trim();
+    return const <String>{
+      '微信支付',
+      '支付宝',
+      'QQ钱包',
+      '云闪付',
+      '美团',
+      '美团外卖',
+      '拼多多',
+      '京东',
+      '淘宝',
+      '抖音',
+      '饿了么',
+      '数字人民币'
+    }.contains(prefix)
+        ? prefix
+        : '';
+  }
 
   /// 0 不可报销 / 1 可报销 / 2 已报销
   final int reimburseStatus;
@@ -69,10 +95,10 @@ class Transaction {
         categoryIcon: map['category_icon'] as String,
         categoryName: map['category_name'] as String,
         note: map['note'] as String?,
-        billTime:
-            DateTime.fromMillisecondsSinceEpoch(map['bill_time'] as int),
+        billTime: DateTime.fromMillisecondsSinceEpoch(map['bill_time'] as int),
         accountBookId: map['account_book_id'] as int,
         wallet: map['wallet'] as String? ?? '',
+        sourcePlatform: map['source_platform'] as String? ?? '',
         reimburseStatus: map['reimburse_status'] as int? ?? 0,
         isInstallment: (map['is_installment'] as int? ?? 0) == 1,
         periodicBillId: map['periodic_bill_id'] as int?,
@@ -93,6 +119,7 @@ class Transaction {
         'bill_time': billTime.millisecondsSinceEpoch,
         'account_book_id': accountBookId,
         'wallet': wallet,
+        'source_platform': sourcePlatform,
         'reimburse_status': reimburseStatus,
         'is_installment': isInstallment ? 1 : 0,
         'periodic_bill_id': periodicBillId,
@@ -113,6 +140,7 @@ class Transaction {
     DateTime? billTime,
     int? accountBookId,
     String? wallet,
+    String? sourcePlatform,
     int? reimburseStatus,
     bool? isInstallment,
     int? periodicBillId,
@@ -130,6 +158,7 @@ class Transaction {
         billTime: billTime ?? this.billTime,
         accountBookId: accountBookId ?? this.accountBookId,
         wallet: wallet ?? this.wallet,
+        sourcePlatform: sourcePlatform ?? displaySourcePlatform,
         reimburseStatus: reimburseStatus ?? this.reimburseStatus,
         isInstallment: isInstallment ?? this.isInstallment,
         periodicBillId: periodicBillId ?? this.periodicBillId,
@@ -140,9 +169,8 @@ class Transaction {
         deletedAt: deletedAt ?? this.deletedAt,
       );
 
-  static DateTime? _toDate(Object? value) => value == null
-      ? null
-      : DateTime.fromMillisecondsSinceEpoch(value as int);
+  static DateTime? _toDate(Object? value) =>
+      value == null ? null : DateTime.fromMillisecondsSinceEpoch(value as int);
 
   @override
   String toString() =>

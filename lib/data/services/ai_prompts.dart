@@ -1,3 +1,5 @@
+import 'ai_page_rules.dart';
+
 /// AI 提示词通用模板（所有 AI 功能共用同一骨架）。
 ///
 /// 模板骨架 v1：
@@ -57,28 +59,39 @@ class AiPrompts {
     required String pageText,
     required String local,
     required double localConfidence,
+    String? pageType,
+    List<String> categories = const [],
+    List<String> wallets = const [],
   }) {
     return buildPrompt(
-      role: '你是记账 App 的账单智能匹配引擎，只在本地规则没把握时做保守修正。',
+      role: '你是汇记账的辅助账单解析器，使用本 App 的分类、钱包和保守记账策略。',
       task: '结合支付页面与本地初步解析结果，判断金额、收支方向、消费分类、商户是否需要修正，'
           '并给出你对本次判断的置信度。',
       input: '来源：$title\n'
           '无障碍页面文本：$pageText\n'
           '本地初步结果：$local\n'
-          '本地置信度：${localConfidence.toStringAsFixed(2)}',
+          '本地置信度：${localConfidence.toStringAsFixed(2)}\n'
+          '本地页面类型：${pageType ?? 'unknown'}\n'
+          '可选分类：${categories.join(', ')}\n可选账户：${wallets.join(', ')}\n'
+          '汇记账业务场景：\n${AiPageRules.context(title, pageText, pageType)}',
       output: '严格输出一个 JSON 对象（不要多余文字、不要 markdown 代码块），字段：'
-          '{"amount": 金额数字(正数,必填), '
+          '{"should_record": 是否为已完成且可记账交易的布尔值, '
+          '"status": "success|pending|failed|cancelled|unknown", '
+          '"amount": 金额数字(记账时为正数，不记账时可为null), '
           '"type": "expense|income|transfer"(必填), '
-          '"category": "restaurant|bus|shopping|game|home|daily|phone|medical|education|gift|pet|salary|bonus|invest|redpacket|parttime|other_expense|other_income"(必填), '
+          '"category": "可选分类中等号前的键"(必填), '
           '"merchant": "商户或对方名称(可空字符串)", '
-          '"wallet": "wechat|alipay|other|unknown", '
+          '"wallet": "可选账户原名或unknown", '
           '"confidence": 0到1之间的数字(必填), '
+          '"amount_evidence": "页面金额原文短句，未改金额可为空", '
+          '"type_evidence": "页面方向原文短句，未改方向可为空", '
           '"reason": "一句话解释判断依据"}',
       constraints: '本地结果已比较可信时不要改动，只修正明显有误的字段；'
           '金额必须是数字且大于 0，若无法确认金额请直接沿用本地金额并把 confidence 设为低于 0.5；'
           '严禁把金额改成与本地结果相差超过一半的数值；'
-          '分类必须来自给定枚举，无法确定时沿用本地分类；'
+          '分类优先使用可选分类中的键，无法确定时沿用本地分类；'
           'confidence 反映你对「本次整体判断」的把握，信息不足时必须低于 0.5；'
+          '${AiPageRules.guidance}'
           '只输出 JSON。',
     );
   }

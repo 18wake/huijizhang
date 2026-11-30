@@ -62,6 +62,7 @@ internal object OtherAppRules {
                 M.regex("确认收货后，自动付款¥(\\d+(?:\\.\\d{1,2})?)"),
                 M.text("知道了"),
             ),
+            produceBill = false,
             fields = listOf(
                 FieldSpec(
                     M.regex("确认收货后，自动付款¥(\\d+(?:\\.\\d{1,2})?)"),
@@ -81,6 +82,8 @@ internal object OtherAppRules {
                 M.anyOf(M.text("交易单号"), M.text("商户单号")),
             ),
             fields = listOf(
+                FieldSpec(M.regex("^[+-]?[¥￥]?\\d+\\.\\d{2}(?:元)?$"),
+                    Anchor.Current, Extractor.Amount(), AMOUNT),
                 remarkAfter("商品详情"),
                 timeAfter("支付时间"),
                 FieldSpec(M.text("支付方式"), Anchor.Next, Extractor.RawText, FIRST_ASSET),
@@ -100,10 +103,6 @@ internal object OtherAppRules {
                 M.anyOf(M.text("账单详情"), M.text("云闪付交易详情")),
                 M.text("交易成功"),
                 M.text("订单金额"),
-            ),
-            conditions = listOf(
-                // 云闪付首页：出现「客服按钮」说明还在详情容器而非完成页
-                PageCondition.ForbiddenAll(listOf(M.text("客服按钮", elementType = ElementType.ViewGroup))),
             ),
             fields = listOf(
                 amountAfter("订单金额"),

@@ -40,12 +40,24 @@ class AiConfig {
   /// 常见提供商预设：填名称自动补接口地址与推荐模型。
   static const Map<String, Map<String, String>> presets =
       <String, Map<String, String>>{
-    'deepseek': {'base': 'https://api.deepseek.com/v1', 'model': 'deepseek-chat'},
+    'deepseek': {
+      'base': 'https://api.deepseek.com/v1',
+      'model': 'deepseek-chat'
+    },
     'openai': {'base': 'https://api.openai.com/v1', 'model': 'gpt-4o-mini'},
-    'moonshot': {'base': 'https://api.moonshot.cn/v1', 'model': 'moonshot-v1-8k'},
+    'moonshot': {
+      'base': 'https://api.moonshot.cn/v1',
+      'model': 'moonshot-v1-8k'
+    },
     'kimi': {'base': 'https://api.moonshot.cn/v1', 'model': 'moonshot-v1-8k'},
-    'zhipu': {'base': 'https://open.bigmodel.cn/api/paas/v4', 'model': 'glm-4-flash'},
-    'glm': {'base': 'https://open.bigmodel.cn/api/paas/v4', 'model': 'glm-4-flash'},
+    'zhipu': {
+      'base': 'https://open.bigmodel.cn/api/paas/v4',
+      'model': 'glm-4-flash'
+    },
+    'glm': {
+      'base': 'https://open.bigmodel.cn/api/paas/v4',
+      'model': 'glm-4-flash'
+    },
     'qwen': {
       'base': 'https://dashscope.aliyuncs.com/compatible-mode/v1',
       'model': 'qwen-turbo'
@@ -54,8 +66,14 @@ class AiConfig {
       'base': 'https://dashscope.aliyuncs.com/compatible-mode/v1',
       'model': 'qwen-turbo'
     },
-    'doubao': {'base': 'https://ark.cn-beijing.volces.com/api/v3', 'model': 'doubao-lite-4k'},
-    '豆包': {'base': 'https://ark.cn-beijing.volces.com/api/v3', 'model': 'doubao-lite-4k'},
+    'doubao': {
+      'base': 'https://ark.cn-beijing.volces.com/api/v3',
+      'model': 'doubao-lite-4k'
+    },
+    '豆包': {
+      'base': 'https://ark.cn-beijing.volces.com/api/v3',
+      'model': 'doubao-lite-4k'
+    },
   };
 
   /// 按提供商名找预设（不区分大小写）。
@@ -162,8 +180,7 @@ class AiIconRegistry {
 
   /// 注册一段 SVG，返回图标名（`ai:<id>`）。
   static Future<String> add(String svg) async {
-    final id =
-        '$prefix${DateTime.now().microsecondsSinceEpoch.toString()}';
+    final id = '$prefix${DateTime.now().microsecondsSinceEpoch.toString()}';
     _icons[id] = svg;
     if (_icons.length > _maxIcons) {
       // 超量时按插入顺序丢最老的
@@ -295,6 +312,7 @@ class AiService {
     String prompt, {
     Duration timeout = const Duration(seconds: 15),
     int? maxTokens,
+    String? systemInstruction,
   }) async {
     final c = await config();
     if (!c.usable) return null;
@@ -304,13 +322,16 @@ class AiService {
       final base = c.baseUrl.endsWith('/')
           ? c.baseUrl.substring(0, c.baseUrl.length - 1)
           : c.baseUrl;
-      final req =
-          await client.postUrl(Uri.parse('$base/chat/completions')).timeout(timeout);
+      final req = await client
+          .postUrl(Uri.parse('$base/chat/completions'))
+          .timeout(timeout);
       req.headers.set('Content-Type', 'application/json');
       req.headers.set('Authorization', 'Bearer ${c.token}');
       final payload = <String, Object?>{
         'model': c.model,
         'messages': <Map<String, String>>[
+          if (systemInstruction != null)
+            <String, String>{'role': 'system', 'content': systemInstruction},
           <String, String>{'role': 'user', 'content': prompt},
         ],
         'temperature': 0.2,
@@ -323,8 +344,8 @@ class AiService {
       final json = jsonDecode(body) as Map<String, dynamic>;
       final choices = json['choices'] as List<dynamic>?;
       if (choices == null || choices.isEmpty) return null;
-      final message =
-          (choices.first as Map<String, dynamic>)['message'] as Map<String, dynamic>?;
+      final message = (choices.first as Map<String, dynamic>)['message']
+          as Map<String, dynamic>?;
       final content = message?['content'];
       return content is String && content.trim().isNotEmpty ? content : null;
     } catch (_) {
@@ -383,8 +404,8 @@ class AiService {
       final json = jsonDecode(body) as Map<String, dynamic>;
       final choices = json['choices'] as List<dynamic>?;
       if (choices == null || choices.isEmpty) return null;
-      final message =
-          (choices.first as Map<String, dynamic>)['message'] as Map<String, dynamic>?;
+      final message = (choices.first as Map<String, dynamic>)['message']
+          as Map<String, dynamic>?;
       final content = message?['content'];
       return content is String && content.trim().isNotEmpty ? content : null;
     } catch (_) {
@@ -402,15 +423,15 @@ class AiService {
     required AutoRecordCandidate fallback,
   }) async {
     if (!(await enabled)) return null;
-    final reply =
-        await chat(AiPrompts.notification(title: title, body: body));
+    final reply = await chat(AiPrompts.notification(title: title, body: body));
     if (reply == null) return null;
     try {
       var text = AiPrompts.stripFences(reply);
       final start = text.indexOf('{');
       final end = text.lastIndexOf('}');
       if (start < 0 || end <= start) return null;
-      final map = jsonDecode(text.substring(start, end + 1)) as Map<String, dynamic>;
+      final map =
+          jsonDecode(text.substring(start, end + 1)) as Map<String, dynamic>;
 
       final amount = (map['amount'] as num?)?.toDouble();
       if (amount == null || amount <= 0) return null;
@@ -516,9 +537,23 @@ class AiService {
 
   /// AI 可输出的分类 key 白名单（与悬浮窗 / 分类体系一致）。
   static const Set<String> _validCategoryKeys = <String>{
-    'restaurant', 'bus', 'shopping', 'game', 'home', 'daily',
-    'phone', 'medical', 'education', 'gift', 'pet',
-    'other_expense', 'salary', 'bonus', 'invest', 'redpacket',
-    'parttime', 'other_income',
+    'restaurant',
+    'bus',
+    'shopping',
+    'game',
+    'home',
+    'daily',
+    'phone',
+    'medical',
+    'education',
+    'gift',
+    'pet',
+    'other_expense',
+    'salary',
+    'bonus',
+    'invest',
+    'redpacket',
+    'parttime',
+    'other_income',
   };
 }

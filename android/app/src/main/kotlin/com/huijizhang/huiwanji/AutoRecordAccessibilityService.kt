@@ -489,11 +489,18 @@ class AutoRecordAccessibilityService : AccessibilityService() {
                 return
             }
 
+            // 一次采集快照供页面拦截和字段提取共用，避免重复遍历节点树。
+            val ruleNodes = if (primary != null && PageRuleRegistry.supports(pkg))
+                UiNode.flatten(primary) else emptyList()
+            val matchedPage = PageRuleRegistry.match(pkg, ruleNodes)
+            // 只识别、不入账的页面不能再落入文本启发式兜底。
+            if (matchedPage?.rule?.produceBill == false) return
+
             // ── 优先走结构化规则引擎 ──────────────────────────────────
             // 钱迹的做法：先用「页面特征」确认这是哪一页，再按「标签 → 相邻节点」抠字段。
             // 这条路比整页文本启发式准得多：金额不会被其他数字干扰、方向判得准、
             // 备注也不会把订单号当商户名。命中即接管，后面的三重闸门只作兜底。
-            val structured = extractWithRules(pkg, primary, now)
+            val structured = extractWithRules(pkg, primary, now, ruleNodes)
             if (structured != null) {
                 handleStructuredBill(pkg, structured, body, now, winId)
                 return
@@ -730,13 +737,13 @@ class AutoRecordAccessibilityService : AccessibilityService() {
         pkg: String,
         root: AccessibilityNodeInfo?,
         now: Long,
+        snapshot: List<UiNode>,
     ): BillResult? {
         if (root == null) return null
         if (!PageRuleRegistry.supports(pkg)) return null
         return try {
-            val nodes = UiNode.flatten(root)
-            if (nodes.isEmpty()) return null
-            PageRuleRegistry.extract(pkg, nodes, now)
+            if (snapshot.isEmpty()) return null
+            PageRuleRegistry.extract(pkg, snapshot, now)
         } catch (t: Throwable) {
             logThrottled("rule-error", "$TAG 规则引擎异常（$pkg）：${t.javaClass.simpleName}")
             null

@@ -6,7 +6,7 @@ import '../../../core/utils/formatters.dart';
 import '../../../data/models/transaction.dart';
 import '../../../state/custom_categories.dart';
 
-/// 单条账单：左=彩色分类图标，中=分类名称 + 备注，右=带符号金额。
+/// 单条账单：左=彩色分类图标，中=分类名称与时间 / 标签，右=带符号金额。
 class BillTile extends StatelessWidget {
   const BillTile({super.key, required this.tx, required this.onTap});
 
@@ -36,7 +36,7 @@ class BillTile extends StatelessWidget {
               size: 30,
             ),
             const SizedBox(width: 12),
-            // 中：分类名称 + 备注 + 时间 / 标签
+            // 中：分类名称 + 时间 / 标签；备注在详情中查看
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -54,25 +54,22 @@ class BillTile extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (tx.note != null && tx.note!.isNotEmpty) ...<Widget>[
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            tx.note!,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 13, color: secondaryText),
-                          ),
-                        ),
-                      ],
                     ],
                   ),
                   const SizedBox(height: 4),
-                  Row(
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: <Widget>[
                       Text(
                         Fmt.hm(tx.billTime),
                         style: TextStyle(fontSize: 12, color: secondaryText),
                       ),
+                      if (tx.displaySourcePlatform.isNotEmpty)
+                        Text('· ${tx.displaySourcePlatform}',
+                            style:
+                                TextStyle(fontSize: 12, color: secondaryText)),
                       ..._tags(isDark),
                     ],
                   ),

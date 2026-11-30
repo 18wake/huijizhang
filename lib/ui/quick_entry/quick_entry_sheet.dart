@@ -234,13 +234,13 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
           color: isDark ? Colors.white38 : const Color(0xFFB6BEC9),
         ),
         filled: true,
-        fillColor:
-            isDark ? const Color(0x0DFFFFFF) : const Color(0xFFF4F6F9),
+        fillColor: isDark ? const Color(0x0DFFFFFF) : const Color(0xFFF4F6F9),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide.none,
         ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       ),
     );
   }
@@ -292,13 +292,9 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
           color: selected
               // 选中 = 品牌蓝浅底（与分类格子同语言）
               ? scheme.primary.withValues(alpha: 0.12)
-              : (isDark
-                  ? const Color(0x14FFFFFF)
-                  : const Color(0xFFF0F2F6)),
+              : (isDark ? const Color(0x14FFFFFF) : const Color(0xFFF0F2F6)),
           border: Border.all(
-            color: selected
-                ? scheme.primary
-                : Colors.transparent,
+            color: selected ? scheme.primary : Colors.transparent,
             width: 1.6,
           ),
         ),
@@ -332,7 +328,8 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.add, size: 16,
+            Icon(Icons.add,
+                size: 16,
                 color: isDark ? Colors.white70 : const Color(0xFF6B7684)),
             const SizedBox(width: 4),
             Text(
@@ -499,7 +496,8 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
     final store = context.read<CustomCategories>();
     final isCustom = CustomCategories.isCustomKey(def.key);
     final hasOverride = !isCustom &&
-        CustomCategories.iconNameOfKey(def.key) != AppIcons.nameOfCategory(def.key);
+        CustomCategories.iconNameOfKey(def.key) !=
+            AppIcons.nameOfCategory(def.key);
     final actions = <AppMenuAction>[
       const AppMenuAction(
         value: 'icon',
@@ -586,7 +584,8 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
   }
 
   /// 长按分类格子：更换该分类的彩色图标（内置 / 自定义通用）。
-  Future<void> _changeCategoryIcon(BuildContext context, CategoryDef def) async {
+  Future<void> _changeCategoryIcon(
+      BuildContext context, CategoryDef def) async {
     final store = context.read<CustomCategories>();
     final icon = await showDialog<String>(
       context: context,
@@ -778,13 +777,14 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                                 borderRadius: BorderRadius.circular(10),
                                 border: Border.all(
                                   color: pickedIcon == entry.key
-                                      ? Theme.of(dialogContext).colorScheme.primary
+                                      ? Theme.of(dialogContext)
+                                          .colorScheme
+                                          .primary
                                       : Colors.transparent,
                                   width: 2,
                                 ),
-                                color: Theme.of(dialogContext)
-                                        .brightness ==
-                                    Brightness.dark
+                                color: Theme.of(dialogContext).brightness ==
+                                        Brightness.dark
                                     ? const Color(0x0DFFFFFF)
                                     : const Color(0xFFF4F6F9),
                               ),
@@ -825,7 +825,8 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
     if (!mounted) {
       return;
     }
-    setState(() => _category = CustomCategories.customDef(_type, '$name|$icon'));
+    setState(
+        () => _category = CustomCategories.customDef(_type, '$name|$icon'));
     nameController.dispose();
   }
 
@@ -859,9 +860,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
         margin: const EdgeInsets.all(4),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: isDark
-              ? const Color(0x0DFFFFFF)
-              : const Color(0xFFF4F6F9),
+          color: isDark ? const Color(0x0DFFFFFF) : const Color(0xFFF4F6F9),
           borderRadius: BorderRadius.circular(12),
         ),
         child: label == '⌫'
@@ -978,6 +977,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
 
     final tx = Transaction(
       id: editing?.id,
+      sourcePlatform: editing?.displaySourcePlatform ?? '手动记账',
       amount: amount,
       type: _type,
       categoryIcon: _category.key,

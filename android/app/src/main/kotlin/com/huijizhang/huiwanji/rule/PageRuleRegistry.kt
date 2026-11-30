@@ -21,7 +21,7 @@ internal object PageRuleRegistry {
         AppRules("com.xunmeng.pinduoduo", "PDD", OtherAppRules.pinduoduo),
         AppRules("com.unionpay", "UnionPay", OtherAppRules.unionPay),
         AppRules("com.jingdong.app.mall", "JingDong", OtherAppRules.jingDong),
-        AppRules("com.sankuai.meituan", "MeiTuan", OtherAppRules.meiTuan),
+        AppRules("com.sankuai.meituan", "MeiTuan", MeiTuanRules.rules + OtherAppRules.meiTuan),
         AppRules("com.ss.android.ugc.aweme", "DouYin", OtherAppRules.douYin),
         AppRules("com.taobao.taobao", "TaoBao", OtherAppRules.taoBao),
         AppRules("cn.gov.pbc.dcep", "DCEP", OtherAppRules.dcep),
@@ -35,6 +35,9 @@ internal object PageRuleRegistry {
     /** 支持的包名列表（诊断用）。 */
     val supportedPackages: Set<String> get() = byPackage.keys
 
+    /** 规则覆盖清单，供诊断和回归检查使用。 */
+    val pageTypes: Set<String> get() = apps.flatMap { it.rules }.map { it.pageType }.toSet()
+
     /**
      * 识别页面类型。按注册顺序逐条匹配，第一条全部 matcher 成立的即为命中。
      * @return 命中的页面类型；未命中返回 null
@@ -45,10 +48,11 @@ internal object PageRuleRegistry {
     /** 识别页面并返回规则本身。 */
     fun match(pkg: String, nodes: List<UiNode>): PageMatch? {
         val app = byPackage[pkg] ?: return null
+        val pageNodes = if (pkg == "com.sankuai.meituan") MeiTuanRules.normalize(nodes) else nodes
         if (nodes.isEmpty()) return null
         for (rule in app.rules) {
-            if (!rule.conditions.all { it.holds(nodes) }) continue
-            val allMatched = rule.matchers.all { matcher -> nodes.any { matcher.matches(it) } }
+            if (!rule.conditions.all { it.holds(pageNodes) }) continue
+            val allMatched = rule.matchers.all { matcher -> pageNodes.any { matcher.matches(it) } }
             if (allMatched) return PageMatch(rule.pageType, rule)
         }
         return null
@@ -64,6 +68,7 @@ internal object PageRuleRegistry {
         val match = match(pkg, nodes) ?: return null
         val rule = match.rule ?: return null
         if (!rule.produceBill) return null
-        return BillExtractor(app.source, nowMillis).extract(rule, nodes)
+        return BillExtractor(app.source, nowMillis).extract(rule,
+            if (pkg == "com.sankuai.meituan") MeiTuanRules.normalize(nodes) else nodes)
     }
 }

@@ -18,7 +18,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._();
 
   static const String dbName = 'qianji_local.db';
-  static const int dbVersion = 8;
+  static const int dbVersion = 9;
   static const String schemaAsset = 'assets/db/schema.sql';
 
   sq.Database? _database;
@@ -99,6 +99,11 @@ CREATE TABLE IF NOT EXISTS category_budgets (
           );
           await db.execute(
             'ALTER TABLE periodic_bills ADD COLUMN reminder_days INTEGER NOT NULL DEFAULT 1',
+          );
+        }
+        if (oldVersion < 9) {
+          await db.execute(
+            "ALTER TABLE transactions ADD COLUMN source_platform TEXT NOT NULL DEFAULT ''",
           );
         }
         // v4：钱包余额与自定义图标 + 用户资产表。

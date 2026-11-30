@@ -131,21 +131,13 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
                       subscriptions,
                       monthlySubscriptions,
                     ),
-                  ] else ...<Widget>[
-                    const SizedBox(height: 18),
-                    OutlinedButton.icon(
-                      onPressed: () =>
-                          _showEditor(context, asSubscription: true),
-                      icon: const Icon(Icons.add),
-                      label: const Text('添加订阅'),
-                    ),
                   ],
                   const SizedBox(height: 20),
                   SectionHeader(
                     title: '全部计划',
                     count: _plans.length,
                     actionLabel: '新建',
-                    onAction: () => _showEditor(context),
+                    onAction: () => _showCreateMenu(context),
                   ),
                   const SizedBox(height: 10),
                   if (_plans.isEmpty)
@@ -230,15 +222,6 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
           Text(
             '年化约 ${Fmt.money(monthlyTotal * 12)} · 最近扣款 ${Fmt.ymd(next.nextRunDate)}（${next.name}）',
             style: const TextStyle(color: Colors.white70, fontSize: 12),
-          ),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: () => _showEditor(context, asSubscription: true),
-              icon: const Icon(Icons.add, color: Colors.white, size: 18),
-              label: const Text('添加订阅', style: TextStyle(color: Colors.white)),
-            ),
           ),
         ],
       ),
@@ -534,14 +517,47 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
     }
   }
 
+  Future<void> _showCreateMenu(BuildContext context) async {
+    final kind = await showAppActionSheet(
+      context,
+      title: '新建',
+      actions: const [
+        AppMenuAction(
+            value: 'subscription',
+            label: '订阅 / 固定支出',
+            subtitle: '管理续费日期，扣款前提醒',
+            icon: Icons.autorenew_rounded),
+        AppMenuAction(
+            value: 'periodic',
+            label: '周期账单',
+            subtitle: '到期自动记账，如房租、工资',
+            icon: Icons.event_repeat),
+        AppMenuAction(
+            value: 'installment',
+            label: '分期付款',
+            subtitle: '按期记账，还完自动结束',
+            icon: Icons.payments_outlined),
+      ],
+    );
+    if (kind == null || !context.mounted) return;
+    await _showEditor(context,
+        asSubscription: kind == 'subscription',
+        asInstallment: kind == 'installment');
+  }
+
   Future<void> _showEditor(BuildContext context,
-      {PeriodicBill? editing, bool asSubscription = false}) {
+      {PeriodicBill? editing,
+      bool asSubscription = false,
+      bool asInstallment = false}) {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
       builder: (_) => _PlanEditor(
         editing: editing,
         initialSubscription: asSubscription,
+        initialInstallment: asInstallment,
         onSaved: () async {
           await _load();
         },
@@ -570,11 +586,13 @@ class _PlanEditor extends StatefulWidget {
   const _PlanEditor({
     this.editing,
     this.initialSubscription = false,
+    this.initialInstallment = false,
     required this.onSaved,
   });
 
   final PeriodicBill? editing;
   final bool initialSubscription;
+  final bool initialInstallment;
   final Future<void> Function() onSaved;
 
   @override
@@ -624,6 +642,7 @@ class _PlanEditorState extends State<_PlanEditor> {
       _start = DateTime.now();
       _nextRun = _start;
       _isSubscription = widget.initialSubscription;
+      _isInstallment = widget.initialInstallment;
     }
     final list = AppCategories.of(_type);
     final key = editing?.categoryIcon;
@@ -647,222 +666,215 @@ class _PlanEditorState extends State<_PlanEditor> {
     super.dispose();
   }
 
+  Widget _field(String label, Widget child) => Padding(
+        padding: const EdgeInsets.only(bottom: 18),
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(label,
+              style:
+                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          child,
+        ]),
+      );
+
+  InputDecoration _decoration([String? hint]) => InputDecoration(
+        hintText: hint,
+        counterText: '',
+        isDense: false,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+      );
+
   @override
   Widget build(BuildContext context) {
+    final kind = _isSubscription
+        ? '订阅'
+        : _isInstallment
+            ? '分期付款'
+            : '周期账单';
     return Padding(
-      padding: EdgeInsets.only(
-        left: 20,
-        right: 20,
-        top: 16,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
-      ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Text(
-              _editing == null ? '新建计划' : '编辑计划',
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _name,
-              maxLength: 20,
-              decoration: const InputDecoration(
-                hintText: '名称，如「房租」「花呗分期」',
-                counterText: '',
-              ),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: TextField(
-                    controller: _amount,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(hintText: '每期金额'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: DropdownButtonFormField<int>(
-                    initialValue: _type == TxType.income ? 1 : 0,
-                    // 下拉永远有值，标签必须常驻浮动位（不能当占位 hint 用）
-                    decoration: const InputDecoration(
-                      labelText: '类型',
-                      floatingLabelBehavior: FloatingLabelBehavior.always,
-                    ),
-                    items: const <DropdownMenuItem<int>>[
-                      DropdownMenuItem(value: 0, child: Text('支出')),
-                      DropdownMenuItem(value: 1, child: Text('收入')),
-                    ],
-                    onChanged: (value) {
-                      if (value == null) {
-                        return;
-                      }
-                      setState(() {
-                        _type = value;
-                        final list = AppCategories.of(_type);
-                        _category = list.first;
-                      });
-                    },
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            DropdownButtonFormField<CategoryDef>(
-              initialValue: _category,
-              decoration: const InputDecoration(
-                labelText: '分类',
-                floatingLabelBehavior: FloatingLabelBehavior.always,
-              ),
-              items: [
-                for (final cat in AppCategories.of(_type))
-                  DropdownMenuItem(
-                    value: cat,
-                    child: Row(
-                      children: <Widget>[
-                        Icon(cat.icon, size: 18),
-                        const SizedBox(width: 8),
-                        Text(cat.name),
-                      ],
-                    ),
-                  ),
-              ],
-              onChanged: (value) {
-                if (value != null) {
-                  setState(() => _category = value);
-                }
-              },
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _freq,
-                    decoration: const InputDecoration(
-                      labelText: '周期',
-                      floatingLabelBehavior: FloatingLabelBehavior.always,
-                    ),
-                    items: const <DropdownMenuItem<String>>[
-                      DropdownMenuItem(value: 'daily', child: Text('每天')),
-                      DropdownMenuItem(value: 'weekly', child: Text('每周')),
-                      DropdownMenuItem(value: 'monthly', child: Text('每月')),
-                      DropdownMenuItem(value: 'yearly', child: Text('每年')),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) {
-                        setState(() => _freq = value);
-                      }
-                    },
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    controller: _interval,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      hintText: '间隔，每 1 期执行一次',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(_isSubscription ? '下次扣款日期' : '开始日期'),
-              subtitle: Text(Fmt.ymd(_isSubscription ? _nextRun : _start)),
-              trailing: const Icon(Icons.calendar_today_outlined, size: 18),
-              onTap: () async {
-                await showWheelDatePicker(
-                  context: context,
-                  initial: _isSubscription ? _nextRun : _start,
-                  onPicked: (date) => setState(() {
-                    if (_isSubscription) {
-                      _nextRun = date;
-                    } else {
-                      _start = date;
-                      _nextRun = date;
-                    }
-                  }),
-                );
-              },
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('分期付款'),
-              subtitle: const Text('开启后按期数还完自动结束'),
-              value: _isInstallment,
-              onChanged: (value) => setState(() => _isInstallment = value),
-            ),
-            if (!_isInstallment && _type == TxType.expense)
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('订阅 / 固定支出'),
-                subtitle: const Text('纳入订阅总览和月均支出估算'),
-                value: _isSubscription,
-                onChanged: (value) => setState(() => _isSubscription = value),
-              ),
-            if (_isSubscription) ...<Widget>[
-              TextFormField(
-                initialValue: _paymentPlatform,
-                decoration: const InputDecoration(
-                  labelText: '扣款平台（可自定义）',
-                  hintText: '例如：微信支付、支付宝、银行卡',
-                  floatingLabelBehavior: FloatingLabelBehavior.always,
-                ),
-                onChanged: (value) => _paymentPlatform = value.trim(),
-              ),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<int>(
-                initialValue: _reminderDays,
-                decoration: const InputDecoration(
-                  labelText: '提前提醒',
-                  floatingLabelBehavior: FloatingLabelBehavior.always,
-                ),
-                items: const <DropdownMenuItem<int>>[
-                  DropdownMenuItem(value: 0, child: Text('扣款当天')),
-                  DropdownMenuItem(value: 1, child: Text('提前 1 天')),
-                  DropdownMenuItem(value: 3, child: Text('提前 3 天')),
-                  DropdownMenuItem(value: 7, child: Text('提前 7 天')),
-                ],
-                onChanged: (value) {
-                  if (value != null) setState(() => _reminderDays = value);
-                },
-              ),
-            ],
-            if (_isInstallment)
-              TextField(
-                controller: _periods,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(hintText: '总期数'),
-              ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _note,
-              maxLength: 30,
-              decoration: const InputDecoration(
-                hintText: '备注（可选）',
-                counterText: '',
-              ),
-            ),
-            const SizedBox(height: 18),
-            FilledButton(
-              onPressed: _save,
-              child: Text(_isSubscription ? '保存订阅' : '保存计划'),
-            ),
-          ],
-        ),
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * .82,
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 12, 12),
+            child: Row(children: [
+              Expanded(
+                  child: Text('${_editing == null ? '新建' : '编辑'}$kind',
+                      style: const TextStyle(
+                          fontSize: 21, fontWeight: FontWeight.w600))),
+              IconButton(
+                  tooltip: '关闭',
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close)),
+            ]),
+          ),
+          Expanded(
+              child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _field(
+                      '名称',
+                      TextField(
+                          controller: _name,
+                          maxLength: 20,
+                          decoration: _decoration(
+                              _isSubscription ? '例如：音乐会员、云存储' : '例如：房租、花呗分期'))),
+                  _field(
+                      '每期金额（元）',
+                      TextField(
+                          controller: _amount,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          decoration: _decoration('0.00'))),
+                  if (!_isSubscription)
+                    _field(
+                        '收支类型',
+                        DropdownButtonFormField<int>(
+                          initialValue: _type == TxType.income ? 1 : 0,
+                          isExpanded: true,
+                          decoration: _decoration(),
+                          items: const [
+                            DropdownMenuItem(value: 0, child: Text('支出')),
+                            DropdownMenuItem(value: 1, child: Text('收入'))
+                          ],
+                          onChanged: (value) {
+                            if (value != null) {
+                              setState(() {
+                                _type = value;
+                                _category = AppCategories.of(value).first;
+                              });
+                            }
+                          },
+                        )),
+                  _field(
+                      '分类',
+                      DropdownButtonFormField<String>(
+                        key: ValueKey(_type),
+                        initialValue: _category.key,
+                        isExpanded: true,
+                        decoration: _decoration(),
+                        items: [
+                          for (final cat in AppCategories.of(_type))
+                            DropdownMenuItem(
+                                value: cat.key, child: Text(cat.name))
+                        ],
+                        onChanged: (value) {
+                          if (value != null) {
+                            setState(() {
+                              _category = AppCategories.of(_type)
+                                  .firstWhere((cat) => cat.key == value);
+                            });
+                          }
+                        },
+                      )),
+                  _field(
+                      '扣款 / 记账周期',
+                      DropdownButtonFormField<String>(
+                        initialValue: _freq,
+                        isExpanded: true,
+                        decoration: _decoration(),
+                        items: const [
+                          DropdownMenuItem(value: 'daily', child: Text('每天')),
+                          DropdownMenuItem(value: 'weekly', child: Text('每周')),
+                          DropdownMenuItem(value: 'monthly', child: Text('每月')),
+                          DropdownMenuItem(value: 'yearly', child: Text('每年'))
+                        ],
+                        onChanged: (value) {
+                          if (value != null) setState(() => _freq = value);
+                        },
+                      )),
+                  _field(
+                      '周期间隔',
+                      TextField(
+                          controller: _interval,
+                          keyboardType: TextInputType.number,
+                          decoration: _decoration('例如：填 2 表示每两个周期一次'))),
+                  _field(
+                      _isSubscription ? '下次扣款日期' : '开始日期',
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.all(16),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12))),
+                        onPressed: () => showWheelDatePicker(
+                            context: context,
+                            initial: _isSubscription ? _nextRun : _start,
+                            onPicked: (date) => setState(() {
+                                  _nextRun = date;
+                                  if (!_isSubscription) _start = date;
+                                })),
+                        child: Row(children: [
+                          Expanded(
+                              child: Text(Fmt.ymd(
+                                  _isSubscription ? _nextRun : _start))),
+                          const Icon(Icons.calendar_today_outlined, size: 18)
+                        ]),
+                      )),
+                  if (_isSubscription) ...[
+                    _field(
+                        '扣款平台',
+                        TextFormField(
+                            initialValue: _paymentPlatform,
+                            decoration: _decoration('例如：微信支付、支付宝、银行卡'),
+                            onChanged: (value) =>
+                                _paymentPlatform = value.trim())),
+                    _field(
+                        '扣款提醒',
+                        DropdownButtonFormField<int>(
+                          initialValue: _reminderDays,
+                          isExpanded: true,
+                          decoration: _decoration(),
+                          items: const [
+                            DropdownMenuItem(value: 0, child: Text('扣款当天')),
+                            DropdownMenuItem(value: 1, child: Text('提前 1 天')),
+                            DropdownMenuItem(value: 3, child: Text('提前 3 天')),
+                            DropdownMenuItem(value: 7, child: Text('提前 7 天'))
+                          ],
+                          onChanged: (value) {
+                            if (value != null) {
+                              setState(() => _reminderDays = value);
+                            }
+                          },
+                        )),
+                    const Padding(
+                        padding: EdgeInsets.only(bottom: 18),
+                        child: Text('提醒安排在所选日期上午 9 点左右。实际扣款后，可在订阅菜单中确认并记账。',
+                            style: TextStyle(fontSize: 12, height: 1.5))),
+                  ],
+                  if (_isInstallment)
+                    _field(
+                        '总期数',
+                        TextField(
+                            controller: _periods,
+                            keyboardType: TextInputType.number,
+                            decoration: _decoration('例如：12'))),
+                  _field(
+                      '备注（选填）',
+                      TextField(
+                          controller: _note,
+                          maxLength: 30,
+                          decoration: _decoration('补充说明'))),
+                ]),
+          )),
+          SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+                child: FilledButton(
+                    style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 16)),
+                    onPressed: _save,
+                    child: Text('保存$kind')),
+              )),
+        ]),
       ),
     );
   }

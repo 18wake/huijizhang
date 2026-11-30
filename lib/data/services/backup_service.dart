@@ -16,9 +16,10 @@ class BackupService {
   /// 导出账单为 `qianji_YYYYMMDD.csv`，返回生成的文件。
   static Future<File> exportTransactions(List<Transaction> rows) async {
     final dir = await getApplicationDocumentsDirectory();
-    final file = File(p.join(dir.path, 'qianji_${Fmt.ymd(DateTime.now())}.csv'));
+    final file =
+        File(p.join(dir.path, 'qianji_${Fmt.ymd(DateTime.now())}.csv'));
     final buffer = StringBuffer()
-      ..writeln('ID,金额,类型,分类图标,分类,备注,时间,账本ID,报销状态,是否分期,期次');
+      ..writeln('ID,金额,类型,分类图标,分类,备注,时间,账本ID,报销状态,是否分期,期次,来源平台');
     for (final tx in rows) {
       buffer.writeln(<String>[
         _csv(tx.id),
@@ -32,6 +33,7 @@ class BackupService {
         _csv(_reimburse(tx.reimburseStatus)),
         _csv(tx.isInstallment ? '是' : '否'),
         _csv(tx.installmentNo),
+        _csv(tx.displaySourcePlatform),
       ].join(','));
     }
     await file.writeAsString(buffer.toString(), flush: true);
@@ -64,7 +66,7 @@ class BackupService {
   /// 导出目标无关：写 /huiji、系统保存选择器（exportBackupFile 通道）共用。
   static String buildBackupCsv(List<Transaction> rows) {
     final buffer = StringBuffer()
-      ..writeln('ID,金额,类型,分类图标,分类,备注,时间,账本ID,报销状态,是否分期,期次,钱包');
+      ..writeln('ID,金额,类型,分类图标,分类,备注,时间,账本ID,报销状态,是否分期,期次,钱包,来源平台');
     for (final tx in rows) {
       buffer.writeln(<String>[
         _csv(tx.id),
@@ -79,6 +81,7 @@ class BackupService {
         _csv(tx.isInstallment ? '是' : '否'),
         _csv(tx.installmentNo),
         _csv(tx.wallet),
+        _csv(tx.displaySourcePlatform),
       ].join(','));
     }
     return buffer.toString();
@@ -104,8 +107,7 @@ class BackupService {
     final files = await dir
         .list()
         .where((e) =>
-            e is File &&
-            exts.any((x) => e.path.toLowerCase().endsWith(x)))
+            e is File && exts.any((x) => e.path.toLowerCase().endsWith(x)))
         .cast<File>()
         .toList();
     files.sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
@@ -134,6 +136,7 @@ class BackupService {
     final iInst = col('是否分期');
     final iNo = col('期次');
     final iWallet = col('钱包');
+    final iSource = col('来源平台');
     final rows = <Transaction>[];
     for (var i = 1; i < lines.length; i++) {
       final cells = _splitRow(lines[i]);
@@ -154,8 +157,8 @@ class BackupService {
         billTime: time,
         accountBookId: int.tryParse(at(iBook)) ?? 1,
         wallet: iWallet >= 0 ? at(iWallet) : '',
-        reimburseStatus:
-            at(iReim) == '可报销' ? 1 : (at(iReim) == '已报销' ? 2 : 0),
+        sourcePlatform: at(iSource),
+        reimburseStatus: at(iReim) == '可报销' ? 1 : (at(iReim) == '已报销' ? 2 : 0),
         isInstallment: at(iInst) == '是',
         installmentNo: at(iNo).isEmpty ? null : at(iNo),
       ));
@@ -193,6 +196,7 @@ class BackupService {
     out.add(buf.toString());
     return out;
   }
+
   static String _reimburse(int status) {
     switch (status) {
       case 1:
