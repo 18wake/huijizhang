@@ -47,6 +47,11 @@ internal object WeChatRules {
         FieldSpec(M.anyOf(labels.map { M.text(it) }), Anchor.Next, Extractor.CleanRemark(), REMARK)
 
     val rules: List<PageRule> get() = listOf(
+        PageRule("WechatPayPassword",
+            matchers = listOf(Matcher.Predicate("微信支付密码键盘") {
+                it.viewId.startsWith("com.tencent.mm:id/tenpay_keyboard_") ||
+                    it.label == "密码框,共六位数字"
+            }), fields = emptyList(), produceBill = false),
         billDetail(),
         transferDetailReceived(),
         transferDetailWaiting(),
@@ -254,13 +259,10 @@ internal object WeChatRules {
         ),
         fields = listOf(
             FieldSpec(M.text("的红包", MatchType.ENDS_WITH), Anchor.Current, Extractor.RawText, REMARK),
-            FieldSpec(
-                M.anyOf(
-                    M.regex("红包金额(\\d+\\.\\d{2})元，等待对方领取"),
-                    M.regex("^(\\d+)个红包共([0-9]+(\\.[0-9]{2}))元$"),
-                ),
-                Anchor.Current, Extractor.Amount(), AMOUNT,
-            ),
+            FieldSpec(M.regex("红包金额(\\d+\\.\\d{2})元，等待对方领取"), Anchor.Current,
+                Extractor.AmountByRegex(Regex("红包金额(\\d+\\.\\d{2})元")), AMOUNT),
+            FieldSpec(M.regex("^\\d+个红包共[0-9]+\\.[0-9]{2}元$"), Anchor.Current,
+                Extractor.AmountByRegex(Regex("红包共([0-9]+\\.[0-9]{2})元")), AMOUNT),
         ),
         postProcess = { it[BILL_TYPE] = BillType.EXPENSE },
     )

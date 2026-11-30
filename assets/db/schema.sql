@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS transactions (
     periodic_bill_id  INTEGER,
     installment_no    TEXT,
     image_path        TEXT,
+    source_platform   TEXT NOT NULL DEFAULT '',
     created_at        INTEGER NOT NULL,
     updated_at        INTEGER NOT NULL,
     deleted_at        INTEGER,

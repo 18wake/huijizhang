@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/categories.dart';
 import 'ai_prompts.dart';
+import 'ai_page_rules.dart';
 import 'ai_service.dart';
 import 'notification_parser.dart';
 import 'record_rules.dart';
@@ -17,6 +18,7 @@ class AiMatchOutcome {
     required this.localConfidence,
     required this.reason,
     this.aiConfidence,
+    this.shouldRecord = true,
   });
 
   /// 最终采用的候选（未采纳 AI 时就是本地结果）。
@@ -24,6 +26,8 @@ class AiMatchOutcome {
 
   /// 是否真的采纳了大模型结果。
   final bool applied;
+
+  final bool shouldRecord;
 
   /// local / ai / rejected / failed / disabled。
   final String stage;
@@ -76,8 +80,7 @@ class AiMatchService {
   }
 
   /// 本地置信度：金额证据 0.35 + 方向 0.25 + 页面 0.20 + 分类 0.20。
-  static double localConfidence(
-      AutoRecordCandidate c, RecordInsight insight) {
+  static double localConfidence(AutoRecordCandidate c, RecordInsight insight) {
     var value = 0.0;
     var bestAmountScore = 0;
     for (final candidate in insight.candidates) {
@@ -98,7 +101,11 @@ class AiMatchService {
       value += 0.10;
     }
     const fallbackKeys = <String>{
-      'other_expense', 'other_income', 'transfer', 'withdraw', 'repay',
+      'other_expense',
+      'other_income',
+      'transfer',
+      'withdraw',
+      'repay',
     };
     if (!fallbackKeys.contains(c.categoryKey)) value += 0.20;
     return double.parse(value.clamp(0.0, 1.0).toStringAsFixed(2));
@@ -114,7 +121,8 @@ class AiMatchService {
   };
 
   static String _localSummary(AutoRecordCandidate c) => '金额=${c.amount}, '
-      '方向=${c.type}, 分类=${c.categoryKey}, 商户=${c.merchant}';
+      '方向=${c.type}, 分类=${c.categoryKey}, 商户=${c.merchant}, '
+      '账户线索=${c.assetHint}, 卡尾号=${c.tailDigits}, 备注=${c.cleanRemark}';
 
   /// 执行一次智能匹配，永不抛异常、永不阻塞记账失败路径。
   static Future<AiMatchOutcome> run({
@@ -123,9 +131,12 @@ class AiMatchService {
     required String pageText,
     String? pageType,
     bool userChoseCategory = false,
+    List<String> walletNames = const [],
+    Future<List<String>> Function()? loadWalletNames,
     void Function(String)? log,
   }) async {
-    final insight = RecordRules.analyze('$title\n$pageText', pageType: pageType);
+    final insight =
+        RecordRules.analyze('$title\n$pageText', pageType: pageType);
     final local = localConfidence(fallback, insight);
 
     String? skipReason;
@@ -149,15 +160,42 @@ class AiMatchService {
       );
     }
 
+    var availableWallets = walletNames;
+    if (loadWalletNames != null) {
+      try {
+        availableWallets = await loadWalletNames();
+      } catch (_) {}
+    }
+    final validCategories = {
+      ..._validCategoryKeys,
+      for (final group in NotificationParser.customCategoryNames.values)
+        for (final entry in group) entry.$1
+    };
     final reply = await AiService.chat(
       AiPrompts.smartMatch(
         title: title,
-        pageText: pageText,
+        pageText:
+            pageText.length > 4096 ? pageText.substring(0, 4096) : pageText,
         local: _localSummary(fallback),
         localConfidence: local,
+        pageType: pageType,
+        categories: [
+          for (final type in const [
+            TxType.expense,
+            TxType.income,
+            TxType.transfer
+          ])
+            for (final category in AppCategories.of(type))
+              '${category.key}=${category.name}（${type == TxType.expense ? '支出' : type == TxType.income ? '收入' : '转账'}）',
+          for (final group in NotificationParser.customCategoryNames.entries)
+            for (final entry in group.value)
+              '${entry.$1}=${entry.$2}（${group.key == TxType.expense ? '支出' : group.key == TxType.income ? '收入' : '转账'}）',
+        ],
+        wallets: availableWallets,
       ),
       timeout: const Duration(seconds: 12),
-      maxTokens: 320,
+      maxTokens: 500,
+      systemInstruction: AiPageRules.systemInstruction,
     );
     if (reply == null) {
       log?.call('AI 智能匹配：模型无响应，回退本地（置信度 $local）');
@@ -180,12 +218,35 @@ class AiMatchService {
 
       final amount = (map['amount'] as num?)?.toDouble();
       final confidence = (map['confidence'] as num?)?.toDouble() ?? 0;
-      if (amount == null || amount <= 0) {
+      if (!confidence.isFinite || confidence < 0 || confidence > 1) {
         throw const FormatException('bad amount');
       }
       if (confidence < minAiConfidence) {
         return _reject(fallback, local, confidence,
             '置信度 ${confidence.toStringAsFixed(2)} 低于阈值', log);
+      }
+      final status = map['status'];
+      if (status != null &&
+          !const ['success', 'pending', 'failed', 'cancelled', 'unknown']
+              .contains(status)) {
+        throw const FormatException('bad status');
+      }
+      if (map['should_record'] == false ||
+          const ['pending', 'failed', 'cancelled'].contains(status)) {
+        return AiMatchOutcome(
+            candidate: fallback,
+            applied: false,
+            stage: 'blocked',
+            localConfidence: local,
+            aiConfidence: confidence,
+            shouldRecord: false,
+            reason: '页面未证实交易完成');
+      }
+      if (map.containsKey('should_record') && map['should_record'] is! bool) {
+        throw const FormatException('bad decision');
+      }
+      if (amount == null || !amount.isFinite || amount <= 0) {
+        throw const FormatException('bad amount');
       }
       final drift = (amount - fallback.amount).abs() / fallback.amount;
       if (drift > maxAmountDrift) {
@@ -194,18 +255,48 @@ class AiMatchService {
       }
 
       final typeText = '${map['type'] ?? ''}'.toLowerCase();
-      final type = typeText.contains('income')
+      if (!const ['expense', 'income', 'transfer'].contains(typeText)) {
+        throw const FormatException('bad type');
+      }
+      final type = typeText == 'income'
           ? TxType.income
-          : typeText.contains('transfer')
+          : typeText == 'transfer'
               ? TxType.transfer
               : TxType.expense;
 
+      if ((amount - fallback.amount).abs() > 0.005 &&
+          !_amountEvidence(pageText, map['amount_evidence'], amount)) {
+        return _reject(fallback, local, confidence, '金额修正缺少页面原文证据', log);
+      }
+      if (type != fallback.type &&
+          !_typeEvidence(pageText, map['type_evidence'], type)) {
+        return _reject(fallback, local, confidence, '方向修正缺少页面原文证据', log);
+      }
+      final typedCategories = <String>{
+        for (final category in AppCategories.of(type)) category.key,
+        for (final entry in NotificationParser.customCategoryNames[type] ??
+            <(String, String)>[])
+          entry.$1,
+      };
       var category = '${map['category'] ?? ''}'.trim();
-      if (!_validCategoryKeys.contains(category)) {
-        category = fallback.categoryKey;
+      if (!validCategories.contains(category) ||
+          !typedCategories.contains(category)) {
+        category = typedCategories.contains(fallback.categoryKey)
+            ? fallback.categoryKey
+            : type == TxType.income
+                ? 'other_income'
+                : type == TxType.transfer
+                    ? 'transfer'
+                    : 'other_expense';
       }
       final merchantText = '${map['merchant'] ?? ''}'.trim();
-      final wallet = '${map['wallet'] ?? ''}'.trim().toLowerCase();
+      final walletText = '${map['wallet'] ?? ''}'.trim();
+      final wallet = availableWallets.contains(walletText)
+          ? walletText
+          : const ['wechat', 'alipay', 'other', 'unknown']
+                  .contains(walletText.toLowerCase())
+              ? walletText.toLowerCase()
+              : '';
       final reason = '${map['reason'] ?? ''}'.trim();
 
       final refined = fallback.copyWith(
@@ -236,6 +327,39 @@ class AiMatchService {
         reason: '结果格式非法',
       );
     }
+  }
+
+  static bool _quoteEvidence(String page, Object? quote) =>
+      quote is String &&
+      quote.trim().isNotEmpty &&
+      quote.length <= 120 &&
+      page.contains(quote.trim());
+
+  static bool _amountEvidence(String page, Object? quote, double amount) {
+    if (!_quoteEvidence(page, quote)) return false;
+    final text = quote as String;
+    // 只在支付金额语境中接受修正，余额和优惠数字不能单独证明成交金额。
+    if (!RegExp(r'实付|实际支付|支付金额|支付成功|收款金额|到账金额|退款金额|扣款|转账金额').hasMatch(text)) {
+      return false;
+    }
+    return RegExp(
+            r'(?:实付(?:金额|款)?|实际支付|支付金额|支付成功|收款金额|到账金额|退款金额|扣款|转账金额)[：:\s]*[¥￥]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)')
+        .allMatches(text)
+        .any((match) =>
+            ((double.tryParse(match.group(1)!.replaceAll(',', '')) ?? -1) -
+                    amount)
+                .abs() <
+            0.005);
+  }
+
+  static bool _typeEvidence(String page, Object? quote, int type) {
+    if (!_quoteEvidence(page, quote)) return false;
+    final pattern = type == TxType.income
+        ? r'收款成功|已收款|收入|收到|到账|退款'
+        : type == TxType.transfer
+            ? r'提现|充值|本人账户|还款|转入余额|转出余额'
+            : r'支付成功|付款成功|支出|转给|已扣款|扣款成功';
+    return RegExp(pattern).hasMatch(quote as String);
   }
 
   static AiMatchOutcome _reject(

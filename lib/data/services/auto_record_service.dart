@@ -66,6 +66,7 @@ class RawNotificationItem {
 
   /// 无障碍侧截图支付完成页的本地文件路径（可空）。
   final String? screenshotPath;
+
   /// 规则引擎结果（无障碍通道）：优先于整页文本解析，避免金额/方向被误判。
   /// 规则抠出的金额。
   final double? ruleAmount;
@@ -361,7 +362,8 @@ class AutoRecordService {
   /// 无障碍服务是否已在系统设置中开启。
   static Future<bool> isAccessibilityEnabled() async {
     try {
-      return await _channel.invokeMethod<bool>('isAccessibilityEnabled') ?? false;
+      return await _channel.invokeMethod<bool>('isAccessibilityEnabled') ??
+          false;
     } on PlatformException {
       return false;
     } on MissingPluginException {
@@ -372,7 +374,8 @@ class AutoRecordService {
   /// 无障碍服务是否处于已连接健康状态（onServiceConnected 置 true）。
   static Future<bool> isAccessibilityConnected() async {
     try {
-      return await _channel.invokeMethod<bool>('isAccessibilityConnected') ?? false;
+      return await _channel.invokeMethod<bool>('isAccessibilityConnected') ??
+          false;
     } on PlatformException {
       return false;
     } on MissingPluginException {
@@ -485,7 +488,8 @@ class AutoRecordService {
     final items = await drainPending();
     if (items.isEmpty) return 0;
     await logEvent('开始入账：暂存 ${items.length} 条');
-    final count = await recordItems(items, transactions: transactions, books: books);
+    final count =
+        await recordItems(items, transactions: transactions, books: books);
     await logEvent('入账完成：成功 $count / ${items.length} 条');
     return count;
   }
@@ -542,7 +546,8 @@ class AutoRecordService {
       final ruleAmount = item.ruleAmount;
       if (ruleAmount != null && ruleAmount > 0) {
         final ruleType = item.ruleType?.clamp(0, 2) ?? TxType.expense;
-        final base = candidate ?? _candidateFromRule(item, ruleAmount, ruleType);
+        final base =
+            candidate ?? _candidateFromRule(item, ruleAmount, ruleType);
         candidate = _withRuleResult(
           base,
           amount: ruleAmount,
@@ -584,7 +589,16 @@ class AutoRecordService {
           pageText: item.text,
           pageType: item.pageType,
           userChoseCategory: item.category != null,
+          loadWalletNames: () async => (await WalletRepository.instance.list())
+              .map((wallet) => wallet.name)
+              .toList(),
         );
+        if (!outcome.shouldRecord) {
+          await _logSkip(item, outcome.reason);
+          await logEvent('AI 页面校验：跳过（${outcome.reason}）');
+          processedIds.add(item.id);
+          continue;
+        }
         if (outcome.applied) {
           final refined = outcome.candidate;
           aiRefined = refined.amount != resolved.amount ||
@@ -623,10 +637,10 @@ class AutoRecordService {
         }
       }
       // 备注清洗结果：仅在解析不到商户时补充，避免污染既有「来源·商户」格式。
-      final noteOverride = resolved.merchant.isEmpty &&
-              resolved.cleanRemark.isNotEmpty
-          ? '${resolved.note}·${_shortRemark(resolved.cleanRemark)}'
-          : null;
+      final noteOverride =
+          resolved.merchant.isEmpty && resolved.cleanRemark.isNotEmpty
+              ? '${resolved.note}·${_shortRemark(resolved.cleanRemark)}'
+              : null;
       final rowId = await transactions.insert(_toTransaction(
         resolved,
         targetBook,
@@ -634,6 +648,7 @@ class AutoRecordService {
         aiRefined: aiRefined,
         imagePath: item.screenshotPath,
         noteOverride: noteOverride,
+        sourcePlatform: NotificationParser.sourceLabels[item.packageName] ?? '',
       ));
       if (wallet.isNotEmpty) {
         // 悬浮窗「+ 新建」的钱包在这里落库，保证资产页可见。
@@ -697,8 +712,7 @@ class AutoRecordService {
   /// 非支付样通知判断（与 Kotlin 粗筛同口径：金额 + 支付关键词）。
   static bool _looksLikePayment(RawNotificationItem item) {
     final body = '${item.title}\n${item.text}';
-    return _moneyPattern.hasMatch(body) ||
-        _payKeywords.any(body.contains);
+    return _moneyPattern.hasMatch(body) || _payKeywords.any(body.contains);
   }
 
   static final RegExp _moneyPattern = RegExp(
@@ -706,10 +720,35 @@ class AutoRecordService {
   );
 
   static const List<String> _payKeywords = [
-    '支付', '付款', '收款', '转账', '收入', '支出', '到账', '消费',
-    '退款', '红包', '充值', '缴费', '提现', '扣款', '扣费', '代扣',
-    '代付', '代缴', '免密支付', '还款', '结息', '入账', '存入',
-    '转入', '转出', '打款', '汇入', '退回', '返现',
+    '支付',
+    '付款',
+    '收款',
+    '转账',
+    '收入',
+    '支出',
+    '到账',
+    '消费',
+    '退款',
+    '红包',
+    '充值',
+    '缴费',
+    '提现',
+    '扣款',
+    '扣费',
+    '代扣',
+    '代付',
+    '代缴',
+    '免密支付',
+    '还款',
+    '结息',
+    '入账',
+    '存入',
+    '转入',
+    '转出',
+    '打款',
+    '汇入',
+    '退回',
+    '返现',
   ];
 
   /// 用户选择分类覆盖：全类目表（支出/收入/转账）按 key 找分类，方向随分类。
@@ -789,6 +828,7 @@ class AutoRecordService {
     if (type == TxType.transfer) return 'transfer';
     return 'other_expense';
   }
+
   static AutoRecordCandidate _withCategory(
     AutoRecordCandidate c,
     String categoryKey,
@@ -832,7 +872,7 @@ class AutoRecordService {
         t.categoryIcon == candidate.categoryKey);
   }
 
-    /// 第二道去重：不带时间的同金额拦截（同金额 + 同方向 + 同分类 + 同备注，
+  /// 第二道去重：不带时间的同金额拦截（同金额 + 同方向 + 同分类 + 同备注，
   /// 窗口放宽到 2 小时）。要求备注一致，避免误杀不同商户的同额消费。
   static Future<bool> _isDuplicateNoTime(
     TransactionRepository transactions,
@@ -867,12 +907,19 @@ class AutoRecordService {
     }
     if (c.tailDigits.isNotEmpty) {
       try {
-        final byTail =
-            await WalletRepository.matchByTailDigits(c.tailDigits);
+        final byTail = await WalletRepository.matchByTailDigits(c.tailDigits);
         if (byTail.isNotEmpty) return byTail;
       } catch (_) {
         // 无数据库（测试环境）时静默跳过尾号匹配
       }
+    }
+    if (c.aiWalletHint != null && c.aiWalletHint!.isNotEmpty) {
+      try {
+        final wallets = await WalletRepository.instance.list();
+        if (wallets.any((wallet) => wallet.name == c.aiWalletHint)) {
+          return c.aiWalletHint!;
+        }
+      } catch (_) {}
     }
     return c.aiWalletHint == 'wechat'
         ? '微信钱包'
@@ -948,7 +995,8 @@ class AutoRecordService {
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(pendingClassifyKey);
-      final list = raw == null ? <dynamic>[] : (jsonDecode(raw) as List<dynamic>);
+      final list =
+          raw == null ? <dynamic>[] : (jsonDecode(raw) as List<dynamic>);
       list.add({
         'id': id,
         'amountText': amountText,
@@ -968,9 +1016,7 @@ class AutoRecordService {
       final raw = prefs.getString(pendingClassifyKey);
       if (raw == null) return const [];
       final list = jsonDecode(raw) as List<dynamic>;
-      return list
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .toList();
+      return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
     } catch (_) {
       return const [];
     }
@@ -1047,7 +1093,8 @@ class AutoRecordService {
         'time': item.time.millisecondsSinceEpoch,
         'reason': reason,
       });
-      final trimmed = list.length > maxSkipLog ? list.sublist(0, maxSkipLog) : list;
+      final trimmed =
+          list.length > maxSkipLog ? list.sublist(0, maxSkipLog) : list;
       await prefs.setString(skipLogKey, jsonEncode(trimmed));
     } catch (_) {
       // 日志失败不影响主流程
@@ -1093,6 +1140,7 @@ class AutoRecordService {
     bool aiRefined = false,
     String? imagePath,
     String? noteOverride,
+    String sourcePlatform = '',
   }) {
     final defs = AppCategories.of(c.type);
     CategoryDef? def;
@@ -1113,6 +1161,7 @@ class AutoRecordService {
       categoryIcon: (def ?? defs.first).key,
       categoryName: (def ?? defs.first).name,
       note: aiRefined ? '$baseNote · AI 精析' : baseNote,
+      sourcePlatform: sourcePlatform,
       billTime: c.time,
       accountBookId: accountBookId,
       wallet: wallet,

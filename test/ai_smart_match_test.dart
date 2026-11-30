@@ -16,6 +16,7 @@ void main() {
   late HttpServer server;
   String reply = '';
   int requests = 0;
+  Map<String, dynamic>? lastPayload;
 
   AutoRecordCandidate parse(String body, {String? pageType}) =>
       NotificationParser.parse(
@@ -46,7 +47,8 @@ void main() {
     await AiMatchService.setEnabled(true);
     server.listen((req) async {
       requests++;
-      await utf8.decoder.bind(req).join();
+      lastPayload = jsonDecode(await utf8.decoder.bind(req).join())
+          as Map<String, dynamic>;
       req.response.statusCode = 200;
       req.response.headers.contentType = ContentType.json;
       req.response.write(jsonEncode(<String, Object>{
@@ -85,11 +87,9 @@ void main() {
 
   group('② 本地置信度与跳过决策', () {
     test('高置信支付成功页 → 本地置信度 1.0', () {
-      final c = parse('你已成功付款¥30.00，收款方星巴克咖啡',
+      final c = parse('你已成功付款¥30.00，收款方星巴克咖啡', pageType: 'WeChatPaySuccess');
+      final insight = RecordRules.analyze('微信支付\n你已成功付款¥30.00，收款方星巴克咖啡',
           pageType: 'WeChatPaySuccess');
-      final insight =
-          RecordRules.analyze('微信支付\n你已成功付款¥30.00，收款方星巴克咖啡',
-              pageType: 'WeChatPaySuccess');
       expect(AiMatchService.localConfidence(c, insight), 1.0);
     });
 
@@ -101,8 +101,7 @@ void main() {
 
     test('本地高置信 → 跳过 AI，不发请求', () async {
       await configureAi();
-      final c = parse('你已成功付款¥30.00，收款方星巴克咖啡',
-          pageType: 'WeChatPaySuccess');
+      final c = parse('你已成功付款¥30.00，收款方星巴克咖啡', pageType: 'WeChatPaySuccess');
       final outcome = await AiMatchService.run(
         fallback: c,
         title: '微信支付',
@@ -163,6 +162,118 @@ void main() {
           title: '微信支付',
           pageText: '账单金额更新30.00元，请及时查看',
         );
+
+    test('模型判定未支付时阻止入账', () async {
+      reply = '{"amount":30,"type":"expense","category":"shopping",'
+          '"confidence":0.95,"should_record":false,"status":"pending"}';
+      final outcome = await runLow();
+      expect(outcome.shouldRecord, isFalse);
+      expect(outcome.stage, 'blocked');
+    });
+
+    test('置信度超出范围不能采纳', () async {
+      reply = '{"amount":30,"type":"expense","category":"shopping",'
+          '"confidence":12}';
+      expect((await runLow()).applied, isFalse);
+    });
+
+    test('类型不可通过包含字符串绕过校验', () async {
+      reply = '{"amount":30,"type":"fake_income","category":"shopping",'
+          '"confidence":0.95}';
+      expect((await runLow()).applied, isFalse);
+    });
+
+    test('页面特征与分类账户进入提示词', () {
+      final prompt = AiPrompts.smartMatch(
+          title: '美团',
+          pageText: '费用申诉 车辆报修 骑行12分30秒',
+          local: '金额=3.5',
+          localConfidence: 0.4,
+          pageType: 'MeiTuanBikeOrderDetail',
+          categories: ['bus'],
+          wallets: ['交通卡']);
+      expect(prompt, contains('MeiTuanBikeOrderDetail'));
+      expect(prompt, contains('交通卡'));
+      expect(prompt, contains('should_record'));
+      expect(prompt, contains('汇记账业务场景'));
+    });
+
+    test('未完成交易不需要先猜一个金额', () async {
+      reply = '{"should_record":false,"status":"pending","confidence":0.95}';
+      final outcome = await runLow();
+      expect(outcome.shouldRecord, isFalse);
+    });
+
+    test('专用系统指令通过独立消息发送', () async {
+      reply = '{"amount":30,"type":"expense","category":"shopping",'
+          '"confidence":0.95}';
+      await runLow();
+      final messages = lastPayload!['messages'] as List<dynamic>;
+      expect(messages.first['role'], 'system');
+      expect(messages.first['content'], contains('汇记账'));
+      expect(messages.last['role'], 'user');
+    });
+
+    test('只允许选择实际提供的自定义钱包', () async {
+      reply = '{"amount":30,"type":"expense","category":"shopping",'
+          '"wallet":"生活费卡","confidence":0.95}';
+      final outcome = await AiMatchService.run(
+          fallback: parse('账单金额更新30.00元，请及时查看'),
+          title: '支付',
+          pageText: '账单金额更新30.00元，请及时查看',
+          walletNames: ['生活费卡']);
+      expect(outcome.candidate.aiWalletHint, '生活费卡');
+    });
+
+    test('金额修正没有原文依据时拒绝', () async {
+      reply = '{"amount":29,"type":"expense","category":"shopping",'
+          '"confidence":0.95}';
+      final outcome = await runLow();
+      expect(outcome.applied, isFalse);
+      expect(outcome.reason, contains('原文证据'));
+    });
+
+    test('金额修正有实付证据才采纳', () async {
+      reply = '{"amount":29,"type":"expense","category":"shopping",'
+          '"amount_evidence":"实付29.00元","confidence":0.95}';
+      final outcome = await AiMatchService.run(
+          fallback: parse('账单金额更新30.00元，请及时查看'),
+          title: '微信支付',
+          pageText: '账单金额更新30.00元，请及时查看，实付29.00元');
+      expect(outcome.applied, isTrue);
+      expect(outcome.candidate.amount, 29);
+    });
+
+    test('引用中只有优惠金额不能改成交价', () async {
+      reply = '{"amount":25,"type":"expense","category":"shopping",'
+          '"amount_evidence":"优惠25元，实付30元","confidence":0.95}';
+      final outcome = await AiMatchService.run(
+          fallback: parse('账单金额更新30.00元，请及时查看'),
+          title: '支付',
+          pageText: '优惠25元，实付30元');
+      expect(outcome.applied, isFalse);
+    });
+
+    test('方向修正必须引用对应资金动作', () async {
+      reply = '{"amount":30,"type":"income","category":"salary",'
+          '"type_evidence":"支付成功","confidence":0.95}';
+      final outcome = await AiMatchService.run(
+          fallback: parse('账单金额更新30.00元，请及时查看'), title: '支付', pageText: '支付成功');
+      expect(outcome.applied, isFalse);
+    });
+
+    test('自定义分类与方向一致时可采纳', () async {
+      NotificationParser.customCategoryNames[0] = [('custom_coffee', '咖啡')];
+      reply = '{"amount":30,"type":"expense","category":"custom_coffee",'
+          '"confidence":0.95}';
+      expect((await runLow()).candidate.categoryKey, 'custom_coffee');
+    });
+
+    test('收入分类不能用于支出', () async {
+      reply = '{"amount":30,"type":"expense","category":"salary",'
+          '"confidence":0.95}';
+      expect((await runLow()).candidate.categoryKey, 'other_expense');
+    });
 
     test('高置信度且金额合理 → 采纳，保留全部扩展字段', () async {
       reply = '{"amount":30.00,"type":"expense","category":"restaurant",'
