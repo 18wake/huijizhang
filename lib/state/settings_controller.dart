@@ -26,19 +26,23 @@ class SettingsController extends ChangeNotifier {
 
   /// App 显示版本（v{主}.{次}.{当日迭代}.{月日}）。
   /// 从安装包读取，避免版本展示与实际安装版本不一致。
-  static String appVersion = 'v9.0.0.1125';
+  static String appVersion = '未知';
 
   static Future<void> initAppVersion() async {
+    appVersion = '未知';
     try {
       final info = await PackageInfo.fromPlatform();
       if (info.version.isNotEmpty) appVersion = 'v${info.version}';
     } catch (_) {
-      // 读取失败时保留回退版本，不阻塞启动。
+      // 读取失败时明确显示未知，不展示过期的固定版本。
     }
   }
 
-  static Future<SettingsController> load() async =>
-      SettingsController(await SharedPreferences.getInstance());
+  static Future<SettingsController> load() async {
+    // 在首帧前读取安装包元数据，设置页、关于页与开源页使用同一实际版本。
+    await initAppVersion();
+    return SettingsController(await SharedPreferences.getInstance());
+  }
 
   ThemeMode get themeMode {
     switch (_prefs.getString(_keyThemeMode)) {
@@ -81,10 +85,9 @@ class SettingsController extends ChangeNotifier {
   }
 
   /// 图标包：彩色经典（fluent）/ 简约浅蓝（material）。默认彩色经典。
-  IconPack get iconPack =>
-      _prefs.getString(_keyIconPack) == 'material'
-          ? IconPack.material
-          : IconPack.fluent;
+  IconPack get iconPack => _prefs.getString(_keyIconPack) == 'material'
+      ? IconPack.material
+      : IconPack.fluent;
 
   set iconPack(IconPack value) {
     _prefs.setString(
