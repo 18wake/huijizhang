@@ -568,11 +568,28 @@ class _SettingsPageState extends State<SettingsPage> {
         content: SizedBox(
           width: double.maxFinite,
           height: 360,
-          child: SingleChildScrollView(
-            child: SelectableText(
-              text.isEmpty ? '暂无日志' : text,
-              style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
-            ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                '日志按时间记录自动记账过程。重点看「命中」确认识别到支付，'
+                '「过滤」说明未弹窗的原因，「入账」表示已保存。'
+                '遇到问题时复制日志并附上发生时间。',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(dialogContext).colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: SingleChildScrollView(
+                  child: SelectableText(
+                    text.isEmpty ? '暂无日志' : text,
+                    style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         actions: <Widget>[

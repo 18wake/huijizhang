@@ -8,6 +8,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/models/periodic_bill.dart';
 import '../../data/repositories/periodic_bill_repository.dart';
+import '../../data/services/subscription_reminder_service.dart';
 import '../../state/books_controller.dart';
 import '../../state/custom_categories.dart';
 import '../../state/home_controller.dart';
@@ -38,6 +39,13 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
 
   Future<void> _load() async {
     final plans = await _repository.all();
+    try {
+      await SubscriptionReminderService.sync(plans, requestPermission: true);
+    } catch (_) {
+      if (mounted) {
+        AppToast.show(context, '系统提醒暂不可用，请检查通知权限');
+      }
+    }
     if (!mounted) {
       return;
     }
@@ -78,6 +86,12 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
         .where((p) => p.status == 1 && !p.nextRunDate.isAfter(now))
         .length;
     final done = _plans.where((p) => p.status == 0).length;
+    final subscriptions =
+        _plans.where((p) => p.status == 1 && p.isSubscription).toList();
+    final monthlySubscriptions = subscriptions.fold<double>(
+      0,
+      (sum, plan) => sum + _monthlyEquivalent(plan),
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -110,6 +124,22 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
                   ),
                   const SizedBox(height: 14),
                   _overviewHero(context, active: active, due: due, done: done),
+                  if (subscriptions.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 18),
+                    _subscriptionOverview(
+                      context,
+                      subscriptions,
+                      monthlySubscriptions,
+                    ),
+                  ] else ...<Widget>[
+                    const SizedBox(height: 18),
+                    OutlinedButton.icon(
+                      onPressed: () =>
+                          _showEditor(context, asSubscription: true),
+                      icon: const Icon(Icons.add),
+                      label: const Text('添加订阅'),
+                    ),
+                  ],
                   const SizedBox(height: 20),
                   SectionHeader(
                     title: '全部计划',
@@ -141,6 +171,77 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
                 ],
               ),
             ),
+    );
+  }
+
+  double _monthlyEquivalent(PeriodicBill plan) {
+    final interval = plan.intervalCount;
+    switch (plan.frequency) {
+      case 'daily':
+        return plan.amount * 365 / (12 * interval);
+      case 'weekly':
+        return plan.amount * 52 / (12 * interval);
+      case 'yearly':
+        return plan.amount / (12 * interval);
+      case 'monthly':
+      default:
+        return plan.amount / interval;
+    }
+  }
+
+  Widget _subscriptionOverview(
+    BuildContext context,
+    List<PeriodicBill> subscriptions,
+    double monthlyTotal,
+  ) {
+    final next = subscriptions
+        .reduce((a, b) => a.nextRunDate.isBefore(b.nextRunDate) ? a : b);
+    return HeroCard(
+      colors: const [Color(0xFF266B62), Color(0xFF4AA88E)],
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              const Icon(Icons.autorenew_rounded,
+                  color: Colors.white, size: 19),
+              const SizedBox(width: 8),
+              const Text(
+                '订阅与固定支出',
+                style:
+                    TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+              ),
+              const Spacer(),
+              Text('${subscriptions.length} 项',
+                  style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            ],
+          ),
+          const SizedBox(height: 15),
+          Text(
+            '月均约 ${Fmt.money(monthlyTotal)}',
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            '年化约 ${Fmt.money(monthlyTotal * 12)} · 最近扣款 ${Fmt.ymd(next.nextRunDate)}（${next.name}）',
+            style: const TextStyle(color: Colors.white70, fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: () => _showEditor(context, asSubscription: true),
+              icon: const Icon(Icons.add, color: Colors.white, size: 18),
+              label: const Text('添加订阅', style: TextStyle(color: Colors.white)),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -269,6 +370,10 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
                           const SizedBox(width: 6),
                           _badge(context, '分期 ${plan.periodLabel}'),
                         ],
+                        if (plan.isSubscription) ...<Widget>[
+                          const SizedBox(width: 6),
+                          _badge(context, '订阅'),
+                        ],
                       ],
                     ),
                     const SizedBox(height: 3),
@@ -282,6 +387,17 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
                         color: AppTheme.iconForeground(isDark),
                       ),
                     ),
+                    if (plan.isSubscription) ...<Widget>[
+                      const SizedBox(height: 3),
+                      Text(
+                        '${plan.paymentPlatform.isEmpty ? '未指定扣款平台' : plan.paymentPlatform} · '
+                        '${plan.reminderDays == 0 ? '扣款当天提醒' : '提前 ${plan.reminderDays} 天提醒'}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppTheme.iconForeground(isDark),
+                        ),
+                      ),
+                    ],
                     if (plan.isInstallment &&
                         plan.totalPeriods != null &&
                         plan.totalPeriods! > 0) ...<Widget>[
@@ -337,10 +453,10 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
       context,
       title: plan.name,
       actions: <AppMenuAction>[
-        const AppMenuAction(
+        AppMenuAction(
           value: 'generate',
-          label: '立即生成本期账单',
-          subtitle: '不等到期，马上入账一期',
+          label: plan.isSubscription ? '确认已扣款并记账' : '立即生成本期账单',
+          subtitle: plan.isSubscription ? '确认平台已扣款后记入流水' : '不等到期，马上入账一期',
           icon: Icons.add_circle_outline,
         ),
         const AppMenuAction(
@@ -374,7 +490,9 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
         if (context.mounted) {
           AppToast.show(
             context,
-            result.count > 0 ? '已生成 1 笔账单' : '该计划已结束，无法继续生成',
+            result.count > 0
+                ? (plan.isSubscription ? '已记录本期订阅扣款' : '已生成 1 笔账单')
+                : '该计划已结束，无法继续生成',
           );
         }
       case 'edit':
@@ -416,12 +534,14 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
     }
   }
 
-  Future<void> _showEditor(BuildContext context, {PeriodicBill? editing}) {
+  Future<void> _showEditor(BuildContext context,
+      {PeriodicBill? editing, bool asSubscription = false}) {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (_) => _PlanEditor(
         editing: editing,
+        initialSubscription: asSubscription,
         onSaved: () async {
           await _load();
         },
@@ -447,9 +567,14 @@ String freqLabel(String frequency, int interval) {
 
 /// 新建 / 编辑计划的表单弹窗。
 class _PlanEditor extends StatefulWidget {
-  const _PlanEditor({this.editing, required this.onSaved});
+  const _PlanEditor({
+    this.editing,
+    this.initialSubscription = false,
+    required this.onSaved,
+  });
 
   final PeriodicBill? editing;
+  final bool initialSubscription;
   final Future<void> Function() onSaved;
 
   @override
@@ -468,6 +593,10 @@ class _PlanEditorState extends State<_PlanEditor> {
   late DateTime _start;
   late CategoryDef _category;
   bool _isInstallment = false;
+  bool _isSubscription = false;
+  String _paymentPlatform = '';
+  int _reminderDays = 1;
+  late DateTime _nextRun;
 
   PeriodicBill? get _editing => widget.editing;
 
@@ -483,12 +612,18 @@ class _PlanEditorState extends State<_PlanEditor> {
       _freq = editing.frequency;
       _interval.text = '${editing.intervalCount}';
       _start = editing.startDate;
+      _nextRun = editing.nextRunDate;
       _isInstallment = editing.isInstallment;
+      _isSubscription = editing.isSubscription;
+      _paymentPlatform = editing.paymentPlatform;
+      _reminderDays = editing.reminderDays;
       if (editing.totalPeriods != null) {
         _periods.text = '${editing.totalPeriods}';
       }
     } else {
       _start = DateTime.now();
+      _nextRun = _start;
+      _isSubscription = widget.initialSubscription;
     }
     final list = AppCategories.of(_type);
     final key = editing?.categoryIcon;
@@ -645,14 +780,21 @@ class _PlanEditorState extends State<_PlanEditor> {
             const SizedBox(height: 10),
             ListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('开始日期'),
-              subtitle: Text(Fmt.ymd(_start)),
+              title: Text(_isSubscription ? '下次扣款日期' : '开始日期'),
+              subtitle: Text(Fmt.ymd(_isSubscription ? _nextRun : _start)),
               trailing: const Icon(Icons.calendar_today_outlined, size: 18),
               onTap: () async {
                 await showWheelDatePicker(
                   context: context,
-                  initial: _start,
-                  onPicked: (date) => setState(() => _start = date),
+                  initial: _isSubscription ? _nextRun : _start,
+                  onPicked: (date) => setState(() {
+                    if (_isSubscription) {
+                      _nextRun = date;
+                    } else {
+                      _start = date;
+                      _nextRun = date;
+                    }
+                  }),
                 );
               },
             ),
@@ -663,6 +805,42 @@ class _PlanEditorState extends State<_PlanEditor> {
               value: _isInstallment,
               onChanged: (value) => setState(() => _isInstallment = value),
             ),
+            if (!_isInstallment && _type == TxType.expense)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('订阅 / 固定支出'),
+                subtitle: const Text('纳入订阅总览和月均支出估算'),
+                value: _isSubscription,
+                onChanged: (value) => setState(() => _isSubscription = value),
+              ),
+            if (_isSubscription) ...<Widget>[
+              TextFormField(
+                initialValue: _paymentPlatform,
+                decoration: const InputDecoration(
+                  labelText: '扣款平台（可自定义）',
+                  hintText: '例如：微信支付、支付宝、银行卡',
+                  floatingLabelBehavior: FloatingLabelBehavior.always,
+                ),
+                onChanged: (value) => _paymentPlatform = value.trim(),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<int>(
+                initialValue: _reminderDays,
+                decoration: const InputDecoration(
+                  labelText: '提前提醒',
+                  floatingLabelBehavior: FloatingLabelBehavior.always,
+                ),
+                items: const <DropdownMenuItem<int>>[
+                  DropdownMenuItem(value: 0, child: Text('扣款当天')),
+                  DropdownMenuItem(value: 1, child: Text('提前 1 天')),
+                  DropdownMenuItem(value: 3, child: Text('提前 3 天')),
+                  DropdownMenuItem(value: 7, child: Text('提前 7 天')),
+                ],
+                onChanged: (value) {
+                  if (value != null) setState(() => _reminderDays = value);
+                },
+              ),
+            ],
             if (_isInstallment)
               TextField(
                 controller: _periods,
@@ -681,7 +859,7 @@ class _PlanEditorState extends State<_PlanEditor> {
             const SizedBox(height: 18),
             FilledButton(
               onPressed: _save,
-              child: const Text('保存计划'),
+              child: Text(_isSubscription ? '保存订阅' : '保存计划'),
             ),
           ],
         ),
@@ -703,6 +881,8 @@ class _PlanEditorState extends State<_PlanEditor> {
       return;
     }
     final editing = _editing;
+    final isSubscription =
+        _isSubscription && !_isInstallment && _type == TxType.expense;
     final bill = PeriodicBill(
       id: editing?.id,
       name: name,
@@ -719,9 +899,12 @@ class _PlanEditorState extends State<_PlanEditor> {
       startDate: _start,
       endDate: editing?.endDate,
       // 新计划从开始日开始执行；已存在的计划保持已顺延的下次日期
-      nextRunDate: editing?.nextRunDate ?? _start,
-      autoPost: true,
+      nextRunDate: isSubscription ? _nextRun : editing?.nextRunDate ?? _start,
+      autoPost: !isSubscription,
       isInstallment: _isInstallment,
+      isSubscription: isSubscription,
+      paymentPlatform: isSubscription ? _paymentPlatform : '',
+      reminderDays: isSubscription ? _reminderDays : 1,
       totalPeriods: _isInstallment ? periods : null,
       paidPeriods: editing?.paidPeriods ?? 0,
       status: editing?.status ?? 1,

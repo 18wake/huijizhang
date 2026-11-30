@@ -627,6 +627,10 @@ class AutoRecordAccessibilityService : AccessibilityService() {
             // 1.5s 窗口去抖挡不住隔几秒的再触发。这里按「包名+金额+页面类型」
             // 只挡住同一页面实例；页面跳转后同额交易会正常进入疑似重复流程。
             // （双通道接管路径绕过：该笔此前由通知弹窗持有并已让位）
+            if (!suppressOther && captureDeduper.shouldSuppressRecentAmount(pkg, amountNum, now)) {
+                logThrottled("dup-amount-15s", "$TAG 过滤：15 秒内重复金额（$pkg ¥$amountNum）")
+                return
+            }
             if (!suppressOther && captureDeduper.shouldSuppress(pkg, amountNum, pageType, now)) {
                 logThrottled(
                     "dup-page",
@@ -802,6 +806,10 @@ class AutoRecordAccessibilityService : AccessibilityService() {
         // 页面跳转后的同额交易进入疑似重复判定，由用户确认而不是直接丢弃。
         val pageSignature = bill.pageType + "|" +
             if (bill.timeText.isNotBlank()) bill.timeText else amountNum.toString()
+        if (!suppressOther && captureDeduper.shouldSuppressRecentAmount(pkg, amountNum, now)) {
+            logThrottled("dup-amount-15s", "$TAG 过滤：15 秒内重复金额（$pkg ¥$amountNum）")
+            return
+        }
         if (!suppressOther &&
             captureDeduper.shouldSuppress(pkg, amountNum, pageSignature, now)
         ) {

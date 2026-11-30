@@ -40,7 +40,8 @@ class PeriodicBillRepository {
 
   Future<PeriodicBill?> byId(int id) async {
     final rows = await _db.query(table,
-        where: 'id = ? AND deleted_at IS NULL', whereArgs: <Object?>[id],
+        where: 'id = ? AND deleted_at IS NULL',
+        whereArgs: <Object?>[id],
         limit: 1);
     return rows.isEmpty ? null : PeriodicBill.fromMap(rows.first);
   }
@@ -92,7 +93,8 @@ class PeriodicBillRepository {
     final moment = now ?? DateTime.now();
     final rows = await _db.query(
       table,
-      where: 'deleted_at IS NULL AND status = 1 AND next_run_date <= ?',
+      where:
+          'deleted_at IS NULL AND status = 1 AND is_subscription = 0 AND next_run_date <= ?',
       whereArgs: <Object?>[moment.millisecondsSinceEpoch],
       orderBy: 'next_run_date ASC, id ASC',
     );
@@ -152,24 +154,28 @@ class PeriodicBillRepository {
           current.paidPeriods >= current.totalPeriods!) {
         break;
       }
-      if (current.endDate != null && current.nextRunDate.isAfter(current.endDate!)) {
+      if (current.endDate != null &&
+          current.nextRunDate.isAfter(current.endDate!)) {
         break;
       }
       final paid = current.paidPeriods + 1;
-      due.add(Transaction(
-        amount: current.amount,
-        type: current.type,
-        categoryIcon: current.categoryIcon,
-        categoryName: current.categoryName,
-        note: current.note,
-        billTime: billTimeOverride ?? current.nextRunDate,
-        accountBookId: current.accountBookId,
-        isInstallment: current.isInstallment,
-        periodicBillId: id,
-        installmentNo: current.isInstallment && current.totalPeriods != null
-            ? '$paid/${current.totalPeriods}'
-            : null,
-      ));
+      // 订阅需以实际扣款为准：到期扫描只顺延日期，手动确认时才入账。
+      if (!current.isSubscription || force) {
+        due.add(Transaction(
+          amount: current.amount,
+          type: current.type,
+          categoryIcon: current.categoryIcon,
+          categoryName: current.categoryName,
+          note: current.note,
+          billTime: billTimeOverride ?? current.nextRunDate,
+          accountBookId: current.accountBookId,
+          isInstallment: current.isInstallment,
+          periodicBillId: id,
+          installmentNo: current.isInstallment && current.totalPeriods != null
+              ? '$paid/${current.totalPeriods}'
+              : null,
+        ));
+      }
       final nextRun = current.computeNextRunDate();
       final done = _isFinished(current, nextRun, paid);
       current = _advance(current, nextRun, paid, done ? 0 : 1);
@@ -178,7 +184,7 @@ class PeriodicBillRepository {
       }
     }
 
-    if (due.isEmpty) {
+    if (due.isEmpty && current.nextRunDate == bill.nextRunDate) {
       return (count: 0, finished: false);
     }
     final finished = current.status == 0;
@@ -241,6 +247,9 @@ class PeriodicBillRepository {
         nextRunDate: nextRun,
         autoPost: bill.autoPost,
         isInstallment: bill.isInstallment,
+        isSubscription: bill.isSubscription,
+        paymentPlatform: bill.paymentPlatform,
+        reminderDays: bill.reminderDays,
         totalPeriods: bill.totalPeriods,
         paidPeriods: paidPeriods,
         status: status,

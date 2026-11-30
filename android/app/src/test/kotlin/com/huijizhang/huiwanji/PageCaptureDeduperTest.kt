@@ -61,4 +61,19 @@ class PageCaptureDeduperTest {
         assertFalse(d.shouldSuppress("com.tencent.mm", 5.0, "WeChatPaySuccess", 1_000L))
         assertFalse(d.shouldSuppress("com.tencent.mm", 5.0, "WeChatPaySuccess", 20_000L))
     }
+
+    @Test
+    fun `页面返回后15秒内同金额忽略，超时后重新处理`() {
+        val d = PageCaptureDeduper()
+        assertFalse(d.shouldSuppressRecentAmount("com.tencent.mm", 15.0, 1_000L))
+        assertTrue(d.shouldSuppressRecentAmount("com.tencent.mm", 15.0, 15_999L))
+        assertFalse(d.shouldSuppressRecentAmount("com.tencent.mm", 15.0, 16_001L))
+    }
+
+    @Test
+    fun `短时同金额去重按支付应用隔离`() {
+        val d = PageCaptureDeduper()
+        assertFalse(d.shouldSuppressRecentAmount("com.tencent.mm", 15.0, 1_000L))
+        assertFalse(d.shouldSuppressRecentAmount("com.eg.android.AlipayGphone", 15.0, 2_000L))
+    }
 }

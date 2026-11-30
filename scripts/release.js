@@ -129,8 +129,17 @@ function copyToDesktop(versionName) {
   const apkDir = path.join(ROOT, 'build', 'app', 'outputs', 'flutter-apk');
   if (!fs.existsSync(apkDir)) throw new Error('找不到构建产物目录：' + apkDir);
   const apks = fs.readdirSync(apkDir).filter((f) => f.endsWith('.apk'));
-  const arm64 = apks.find((f) => f.includes('arm64'));
+  const arm64 = apks.find((f) => f === 'app-arm64-v8a-release.apk') ||
+    apks.find((f) => f === 'app-release.apk');
   if (!arm64) throw new Error('构建产物中没有 arm64 安装包');
+  const arm64Path = path.join(apkDir, arm64);
+  const entries = execFileSync('jar', ['tf', arm64Path], { encoding: 'utf8' });
+  if (!entries.split(/\r?\n/).some((entry) => entry.startsWith('lib/arm64-v8a/'))) {
+    throw new Error(arm64 + ' 内没有 arm64-v8a 原生库，拒绝发布');
+  }
+  if (/lib\/(armeabi-v7a|x86_64)\//.test(entries)) {
+    throw new Error(arm64 + ' 同时包含其他 ABI，请使用 arm64-only 构建产物');
+  }
   if (!fs.existsSync(DESKTOP)) throw new Error('桌面目录不存在：' + DESKTOP);
 
   // 清掉旧版（同名自动替换 + 历史版本号包一并清掉）
@@ -145,10 +154,11 @@ function copyToDesktop(versionName) {
   log('桌面安装包已替换：' + named);
   fs.copyFileSync(path.join(apkDir, arm64), path.join(DESKTOP, 'app-arm64-v8a-release.apk'));
   // 只发布 release 安装包（debug 包绝不上传）
-  return apks
-    // 只发三架构分包（排除 flutter build apk 产生的通用 app-release.apk）
-    .filter((f) => /^app-(armeabi-v7a|arm64-v8a|x86_64)-release\.apk$/.test(f))
-    .map((f) => path.join(apkDir, f));
+  const standardPath = path.join(apkDir, 'app-arm64-v8a-release.apk');
+  if (arm64 !== 'app-arm64-v8a-release.apk') {
+    fs.copyFileSync(arm64Path, standardPath);
+  }
+  return [standardPath];
 }
 
 // ───────────────────────── 2. git 提交推送 ─────────────────────────

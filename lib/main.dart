@@ -12,6 +12,7 @@ import 'data/services/ai_service.dart';
 import 'data/services/auto_record_service.dart';
 import 'data/services/backup_service.dart';
 import 'data/services/hitokoto_service.dart';
+import 'data/services/subscription_reminder_service.dart';
 import 'state/custom_categories.dart';
 import 'state/settings_controller.dart';
 
@@ -25,7 +26,13 @@ Future<void> main() async {
   final db = await DatabaseHelper.instance.database;
 
   // 周期账单到期校验（本地定时校验 next_run_date，批量落库）
-  await PeriodicBillRepository(db).generateDue();
+  final periodicBills = PeriodicBillRepository(db);
+  await periodicBills.generateDue();
+  try {
+    await SubscriptionReminderService.sync(await periodicBills.all());
+  } catch (error) {
+    debugPrint('订阅提醒初始化失败：$error');
+  }
 
   // 通知自动记账：把暂存的支付通知解析入账（含上次退出后收到的通知）
   AutoRecordService.ensureCaptureHandler();

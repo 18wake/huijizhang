@@ -14,6 +14,20 @@ internal class PageCaptureDeduper(
     private val lastPageMarker = HashMap<String, String>()
     private val lastWindowId = HashMap<String, Int>()
     private val pageEpoch = HashMap<String, Int>()
+    private val recentAmounts = HashMap<String, Long>()
+
+    /** 忽略支付页返回/重绘后短时间内再次暴露的同额账单。 */
+    fun shouldSuppressRecentAmount(pkg: String, amount: Double, now: Long): Boolean {
+        val key = "$pkg|" + String.format(java.util.Locale.US, "%.2f", amount)
+        val last = recentAmounts[key]
+        if (last != null && now - last in 0..RECENT_AMOUNT_WINDOW_MS) return true
+        recentAmounts[key] = now
+        if (recentAmounts.size > MAX_ENTRIES) {
+            val cutoff = now - CLEANUP_WINDOW_MS
+            recentAmounts.entries.removeIf { it.value < cutoff }
+        }
+        return false
+    }
 
     /**
      * 记录页面跳转（调用方应只在窗口状态切换时调用）。
@@ -63,6 +77,7 @@ internal class PageCaptureDeduper(
     companion object {
         /** 只覆盖支付完成页停留期间的重复采样，不拦截稍后的真实新交易。 */
         const val DEFAULT_WINDOW_MS = 5_000L
+        const val RECENT_AMOUNT_WINDOW_MS = 15_000L
 
         private const val MAX_ENTRIES = 200
         private const val CLEANUP_WINDOW_MS = 10 * 60_000L

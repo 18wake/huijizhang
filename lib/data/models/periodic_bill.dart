@@ -20,6 +20,9 @@ class PeriodicBill {
     required this.nextRunDate,
     this.autoPost = true,
     this.isInstallment = false,
+    this.isSubscription = false,
+    this.paymentPlatform = '',
+    this.reminderDays = 1,
     this.totalPeriods,
     this.paidPeriods = 0,
     this.status = 1,
@@ -58,6 +61,9 @@ class PeriodicBill {
   /// true 到期自动生成账单；false 仅本地提醒
   final bool autoPost;
   final bool isInstallment;
+  final bool isSubscription;
+  final String paymentPlatform;
+  final int reminderDays;
   final int? totalPeriods;
   final int paidPeriods;
 
@@ -72,15 +78,20 @@ class PeriodicBill {
       totalPeriods == null ? '' : '$paidPeriods/$totalPeriods';
 
   /// 由当前 [nextRunDate] 顺延得到下一次执行日期（自然月做末日收敛，如 1/31 → 2/28）。
-  DateTime computeNextRunDate() {
-    final base = nextRunDate;
+  DateTime computeNextRunDate() => nextRunDateAfter(nextRunDate);
+
+  /// 由给定日期顺延，用于提前生成多期订阅提醒。
+  DateTime nextRunDateAfter(DateTime base) {
     switch (frequency) {
       case 'daily':
         return base.add(Duration(days: intervalCount));
       case 'weekly':
         return base.add(Duration(days: 7 * intervalCount));
       case 'yearly':
-        return DateTime(base.year + intervalCount, base.month, base.day);
+        final year = base.year + intervalCount;
+        final maxDay = DateTime(year, base.month + 1, 0).day;
+        return DateTime(
+            year, base.month, base.day > maxDay ? maxDay : base.day);
       case 'monthly':
       default:
         final targetMonth = base.month + intervalCount;
@@ -110,6 +121,9 @@ class PeriodicBill {
         nextRunDate: _toDate(map['next_run_date'])!,
         autoPost: (map['auto_post'] as int? ?? 1) == 1,
         isInstallment: (map['is_installment'] as int? ?? 0) == 1,
+        isSubscription: (map['is_subscription'] as int? ?? 0) == 1,
+        paymentPlatform: map['payment_platform'] as String? ?? '',
+        reminderDays: map['reminder_days'] as int? ?? 1,
         totalPeriods: map['total_periods'] as int?,
         paidPeriods: map['paid_periods'] as int? ?? 0,
         status: map['status'] as int? ?? 1,
@@ -135,6 +149,9 @@ class PeriodicBill {
         'next_run_date': nextRunDate.millisecondsSinceEpoch,
         'auto_post': autoPost ? 1 : 0,
         'is_installment': isInstallment ? 1 : 0,
+        'is_subscription': isSubscription ? 1 : 0,
+        'payment_platform': paymentPlatform,
+        'reminder_days': reminderDays,
         'total_periods': totalPeriods,
         'paid_periods': paidPeriods,
         'status': status,
@@ -143,7 +160,6 @@ class PeriodicBill {
         'deleted_at': deletedAt?.millisecondsSinceEpoch,
       };
 
-  static DateTime? _toDate(Object? value) => value == null
-      ? null
-      : DateTime.fromMillisecondsSinceEpoch(value as int);
+  static DateTime? _toDate(Object? value) =>
+      value == null ? null : DateTime.fromMillisecondsSinceEpoch(value as int);
 }

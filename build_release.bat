@@ -3,9 +3,9 @@ chcp 65001 >nul
 setlocal
 REM ============================================================
 REM  HuiJiZhang one-click release:
-REM    1) build APKs (release, split per ABI)
-REM    2) copy fresh APK to Desktop (replace old one)
-REM    3) git commit/push + GitHub Release with all APKs
+REM    1) build arm64 APK (release)
+REM    2) copy arm64 APK to Desktop (replace old one)
+REM    3) git commit/push + GitHub Release with arm64 APK only
 REM  NOTE: keep this file pure ASCII - cmd.exe mis-parses UTF-8
 REM        batch files containing non-ASCII bytes.
 REM ============================================================
@@ -30,8 +30,8 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo [1/3] Building APKs (release, split per ABI)...
-call "D:\flutter\bin\flutter.bat" build apk --release --split-per-abi
+echo [1/3] Building arm64 APK...
+call "D:\flutter\bin\flutter.bat" build apk --release --target-platform android-arm64 --split-per-abi
 if errorlevel 1 (
   echo.
   echo Build FAILED - release steps skipped.

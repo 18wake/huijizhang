@@ -18,7 +18,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._();
 
   static const String dbName = 'qianji_local.db';
-  static const int dbVersion = 6;
+  static const int dbVersion = 8;
   static const String schemaAsset = 'assets/db/schema.sql';
 
   sq.Database? _database;
@@ -56,7 +56,8 @@ class DatabaseHelper {
         }
         // v5：账单图片（无障碍自动记账截图支付完成页）。
         if (oldVersion < 5) {
-          await db.execute('ALTER TABLE transactions ADD COLUMN image_path TEXT');
+          await db
+              .execute('ALTER TABLE transactions ADD COLUMN image_path TEXT');
         }
         // v6：预算（总预算月/年 + 分类细分预算）。
         if (oldVersion < 6) {
@@ -87,10 +88,25 @@ CREATE TABLE IF NOT EXISTS category_budgets (
           await db.execute(
               'CREATE UNIQUE INDEX IF NOT EXISTS idx_cat_budget_unique ON category_budgets (budget_id, category_key)');
         }
+        if (oldVersion < 7) {
+          await db.execute(
+            'ALTER TABLE periodic_bills ADD COLUMN is_subscription INTEGER NOT NULL DEFAULT 0',
+          );
+        }
+        if (oldVersion < 8) {
+          await db.execute(
+            "ALTER TABLE periodic_bills ADD COLUMN payment_platform TEXT NOT NULL DEFAULT ''",
+          );
+          await db.execute(
+            'ALTER TABLE periodic_bills ADD COLUMN reminder_days INTEGER NOT NULL DEFAULT 1',
+          );
+        }
         // v4：钱包余额与自定义图标 + 用户资产表。
         if (oldVersion < 4) {
-          await db.execute('ALTER TABLE wallets ADD COLUMN icon TEXT NOT NULL DEFAULT \'\'');
-          await db.execute('ALTER TABLE wallets ADD COLUMN balance REAL NOT NULL DEFAULT 0');
+          await db.execute(
+              'ALTER TABLE wallets ADD COLUMN icon TEXT NOT NULL DEFAULT \'\'');
+          await db.execute(
+              'ALTER TABLE wallets ADD COLUMN balance REAL NOT NULL DEFAULT 0');
           await db.execute(
               "UPDATE wallets SET icon = 'brand-wechat' WHERE kind = 'wechat' AND icon = ''");
           await db.execute(
@@ -123,12 +139,15 @@ CREATE TABLE IF NOT EXISTS wallets (
             <Object?>['微信钱包', 'wechat', 0],
             <Object?>['支付宝钱包', 'alipay', 1],
           ]) {
-            await db.insert('wallets', <String, Object?>{
-              'name': row[0],
-              'kind': row[1],
-              'sort_order': row[2],
-              'created_at': now,
-            }, conflictAlgorithm: sq.ConflictAlgorithm.ignore);
+            await db.insert(
+                'wallets',
+                <String, Object?>{
+                  'name': row[0],
+                  'kind': row[1],
+                  'sort_order': row[2],
+                  'created_at': now,
+                },
+                conflictAlgorithm: sq.ConflictAlgorithm.ignore);
           }
         }
       },
