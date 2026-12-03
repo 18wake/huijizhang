@@ -1,153 +1,125 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 
 import '../../../core/utils/formatters.dart';
 import '../../../state/home_controller.dart';
-import '../../common/hero_kit.dart';
 
-/// 月度汇总头：品牌渐变 Hero 卡（本月总支出 / 总收入 + 结余）。
-///
-/// 设计语言与预算页一致：渐变蓝卡 + 白色大字 + 彩点标识收支；
-/// 支出绿点 / 收入红点沿用产品色，数字统一白色保证对比度。
-/// [compact] 供首页堆叠切换使用（更紧内边距与字号）；
-/// [padding] 在弹层里可归零，由父级控制留白。
 class MonthSummaryHeader extends StatelessWidget {
-  const MonthSummaryHeader({
-    super.key,
-    required this.controller,
-    this.compact = false,
-    this.padding = const EdgeInsets.fromLTRB(20, 6, 20, 14),
-  });
-
+  const MonthSummaryHeader(
+      {super.key,
+      required this.controller,
+      this.padding = const EdgeInsets.symmetric(horizontal: 16)});
   final HomeController controller;
-  final bool compact;
   final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
-    final balance = controller.monthBalance;
+    final month = controller.month;
+    final days = DateTime(month.year, month.month + 1, 0).day;
+    final spend = List<double>.filled(days, 0);
+    for (final day in controller.sections) {
+      if (day.day.year == month.year && day.day.month == month.month) {
+        spend[day.day.day - 1] = day.expense;
+      }
+    }
     return Padding(
-      padding: padding,
-      child: HeroCard(
-        padding: compact
-            ? const EdgeInsets.fromLTRB(16, 12, 16, 12)
-            : const EdgeInsets.fromLTRB(18, 16, 18, 14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                const Text(
-                  '本月收支',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: Colors.white70,
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  '${controller.monthCount} 笔',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.white.withValues(alpha: 0.66),
-                  ),
-                ),
-              ],
-            ),
-            SizedBox(height: compact ? 8 : 12),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: _Metric(
-                    dot: const Color(0xFF5CD8A5),
-                    label: '本月总支出',
-                    value: Fmt.money(controller.monthExpense),
-                    valueSize: compact ? 20 : 24,
-                  ),
-                ),
-                Container(
-                  width: 1,
-                  height: compact ? 32 : 36,
-                  margin: const EdgeInsets.symmetric(horizontal: 16),
-                  color: Colors.white.withValues(alpha: 0.16),
-                ),
-                Expanded(
-                  child: _Metric(
-                    dot: const Color(0xFFFF8178),
-                    label: '本月总收入',
-                    value: Fmt.money(controller.monthIncome),
-                    valueSize: compact ? 20 : 24,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Container(height: 1, color: Colors.white.withValues(alpha: 0.16)),
-            const SizedBox(height: 8),
-            Row(
-              children: <Widget>[
-                const DotLabel(
-                  label: '本月结余',
-                  color: Color(0xFF5CD8A5),
-                  textColor: Colors.white70,
-                ),
-                const Spacer(),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    Fmt.money(balance),
-                    style: TextStyle(
-                      fontSize: compact ? 14 : 16,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
+        padding: padding,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+          decoration: BoxDecoration(
+              color: const Color(0xFF20372D),
+              borderRadius: BorderRadius.circular(22)),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Row(children: [
+              Icon(Icons.north_east_rounded,
+                  size: 16, color: Color(0xFFD5EF94)),
+              SizedBox(width: 5),
+              Text('本月支出',
+                  style: TextStyle(color: Color(0xFFE3ECE2), fontSize: 14)),
+            ]),
+            const SizedBox(height: 5),
+            FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(Fmt.money(controller.monthExpense),
+                    style: const TextStyle(
+                        fontFeatures: [FontFeature.tabularFigures()],
+                        fontSize: 38,
+                        height: 1.15,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -1.5,
+                        color: Colors.white))),
+            const SizedBox(height: 13),
+            Semantics(
+                label: '当月每日支出分布',
+                image: true,
+                child: SizedBox(
+                    width: double.infinity,
+                    height: 26,
+                    child: CustomPaint(painter: _DailyBars(spend)))),
+            const SizedBox(height: 4),
+            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              const Text('1日', style: _axis),
+              Text('$days日', style: _axis)
+            ]),
+            const Divider(color: Color(0xFF4B6054), height: 18),
+            Row(children: [
+              Expanded(child: _Metric('收入', Fmt.money(controller.monthIncome))),
+              const SizedBox(width: 16),
+              Expanded(
+                  child: _Metric('结余', Fmt.money(controller.monthBalance))),
+            ]),
+          ]),
+        ));
   }
+
+  static const _axis = TextStyle(color: Color(0xFFC1CEC1), fontSize: 10);
 }
 
-/// Hero 卡上的收支指标：彩点标签 + 白色大字金额。
 class _Metric extends StatelessWidget {
-  const _Metric({
-    required this.dot,
-    required this.label,
-    required this.value,
-    this.valueSize = 24,
-  });
+  const _Metric(this.label, this.value);
+  final String label, value;
+  @override
+  Widget build(BuildContext context) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label,
+            style: const TextStyle(color: Color(0xFFD1DBD0), fontSize: 12)),
+        FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(value,
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: [FontFeature.tabularFigures()]))),
+      ]);
+}
 
-  final Color dot;
-  final String label;
-  final String value;
-  final double valueSize;
+class _DailyBars extends CustomPainter {
+  const _DailyBars(this.days);
+  final List<double> days;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final peak = days.fold<double>(0, math.max);
+    final step = size.width / days.length;
+    final paint = Paint();
+    for (var i = 0; i < days.length; i++) {
+      final height =
+          days[i] == 0 ? 1.5 : math.max(3.0, size.height * days[i] / peak);
+      paint.color =
+          days[i] == 0 ? const Color(0xFF698172) : const Color(0xFFCEE997);
+      canvas.drawRRect(
+          RRect.fromRectAndRadius(
+              Rect.fromLTWH(i * step, size.height - height, step * .72, height),
+              const Radius.circular(2)),
+          paint);
+    }
+  }
 
   @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        DotLabel(label: label, color: dot, textColor: Colors.white70),
-        const SizedBox(height: 6),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(
-            value,
-            style: TextStyle(
-              fontSize: valueSize,
-              height: 1.1,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.4,
-              color: Colors.white,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
+  bool shouldRepaint(_DailyBars oldDelegate) =>
+      !listEquals(oldDelegate.days, days);
 }

@@ -124,8 +124,7 @@ void main() {
     });
 
     test('OCR 无效行过滤与尾部导航截断', () {
-      final remark = RecordRules.cleanRemark(
-          '星巴克咖啡\n每日必减\n预计送达\n首页\n我的');
+      final remark = RecordRules.cleanRemark('星巴克咖啡\n每日必减\n预计送达\n首页\n我的');
       expect(remark, '星巴克咖啡');
     });
 
@@ -141,20 +140,20 @@ void main() {
 
   group('⑤ 自定义分类参与匹配', () {
     test('用户自建分类名命中', () {
-      NotificationParser.customCategoryNames[TxType.expense] = <(String, String)>[
+      NotificationParser.customCategoryNames[TxType.expense] =
+          <(String, String)>[
         ('custom:0:打车', '打车'),
       ];
-      expect(parse('付款成功30.00元，滴滴打车')!.categoryKey,
-          'custom:0:打车');
+      expect(parse('付款成功30.00元，滴滴打车')!.categoryKey, 'custom:0:打车');
     });
 
     test('长名优先于短名', () {
-      NotificationParser.customCategoryNames[TxType.expense] = <(String, String)>[
+      NotificationParser.customCategoryNames[TxType.expense] =
+          <(String, String)>[
         ('custom:0:打车', '打车'),
         ('custom:0:打车高速费', '打车高速费'),
       ];
-      expect(parse('付款成功30.00元，打车高速费')!.categoryKey,
-          'custom:0:打车高速费');
+      expect(parse('付款成功30.00元，打车高速费')!.categoryKey, 'custom:0:打车高速费');
     });
   });
 
@@ -185,8 +184,8 @@ void main() {
       sqfliteFfiInit();
       db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
       await db.execute('PRAGMA foreign_keys = ON');
-      await DatabaseHelper.instance.executeScript(
-          db, File('assets/db/schema.sql').readAsStringSync());
+      await DatabaseHelper.instance
+          .executeScript(db, File('assets/db/schema.sql').readAsStringSync());
       txRepo = TransactionRepository(db);
       bookRepo = AccountBookRepository(db);
     });
@@ -216,10 +215,7 @@ void main() {
       );
       expect(first, 1);
       final second = await AutoRecordService.recordItems(
-        [
-          item('n2', '支付成功30.00元，收款方星巴克',
-              t.add(const Duration(minutes: 10)))
-        ],
+        [item('n2', '支付成功30.00元，收款方星巴克', t.add(const Duration(minutes: 10)))],
         transactions: txRepo,
         books: bookRepo,
       );

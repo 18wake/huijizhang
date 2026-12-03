@@ -48,7 +48,9 @@ class TransactionRepository {
     final kw = keyword?.trim();
     if (kw != null && kw.isNotEmpty) {
       where.add('(note LIKE ? OR category_name LIKE ?)');
-      args..add('%$kw%')..add('%$kw%');
+      args
+        ..add('%$kw%')
+        ..add('%$kw%');
     }
     if (from != null) {
       where.add('bill_time >= ?');
@@ -83,7 +85,8 @@ class TransactionRepository {
 
   Future<Transaction?> byId(int id) async {
     final rows = await _db.query(table,
-        where: 'id = ? AND deleted_at IS NULL', whereArgs: <Object?>[id],
+        where: 'id = ? AND deleted_at IS NULL',
+        whereArgs: <Object?>[id],
         limit: 1);
     return rows.isEmpty ? null : Transaction.fromMap(rows.first);
   }
@@ -95,6 +98,41 @@ class TransactionRepository {
       tx.toMap()..remove('id'),
       conflictAlgorithm: sq.ConflictAlgorithm.replace,
     );
+  }
+
+  /// 包含软删除记录：已入账后用户删除，也不能由迟到渠道重新创建。
+  Future<Transaction?> byCaptureId(String id) async {
+    final rows = await _db.query(table,
+        where: 'capture_id = ?', whereArgs: [id], limit: 1);
+    return rows.isEmpty ? null : Transaction.fromMap(rows.first);
+  }
+
+  /// 原子幂等插入。重复回执/重放不能替换用户已修改的账单。
+  Future<({int id, bool inserted})> insertCaptured(Transaction tx) async {
+    final capture = tx.captureId;
+    if (capture == null || capture.isEmpty) {
+      return (id: await insert(tx), inserted: true);
+    }
+    return _db.transaction((db) async {
+      final rows = await db.query(table,
+          columns: ['id'],
+          where: 'capture_id = ?',
+          whereArgs: [capture],
+          limit: 1);
+      if (rows.isNotEmpty) {
+        return (id: rows.first['id'] as int, inserted: false);
+      }
+      final id = await db.insert(table, tx.toMap()..remove('id'),
+          conflictAlgorithm: sq.ConflictAlgorithm.ignore);
+      if (id > 0) return (id: id, inserted: true);
+      final existing = await db.query(table,
+          columns: ['id'],
+          where: 'capture_id = ?',
+          whereArgs: [capture],
+          limit: 1);
+      if (existing.isEmpty) throw StateError('自动记账写入未完成');
+      return (id: existing.first['id'] as int, inserted: false);
+    });
   }
 
   /// 批量新增（周期账单生成 / CSV 恢复）：整体在一个事务里，

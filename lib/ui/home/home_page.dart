@@ -1,14 +1,13 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_miuix/miuix.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/constants/app_icons.dart';
-import '../../core/theme/app_theme.dart';
+import '../search/search_page.dart';
 import '../../data/repositories/transaction_repository.dart';
 import '../../state/home_controller.dart';
 import '../common/app_toast.dart';
 import '../common/pending_classify_panel.dart';
+import '../common/pending_capture_review.dart';
+import '../../data/repositories/account_book_repository.dart';
 import '../drawer/app_drawer.dart';
 import '../assets/assets_page.dart';
 import '../quick_entry/quick_entry_sheet.dart';
@@ -28,8 +27,16 @@ class HomePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = context.watch<HomeController>();
     // 绑定全局 toast 容器：自动修复等无 BuildContext 场景用 AppToast.showRoot
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!context.mounted) return;
       AppToast.bindRoot(Overlay.of(context, rootOverlay: true));
+      await showPendingCaptureReview(
+        context,
+        transactions: context.read<TransactionRepository>(),
+        books: context.read<AccountBookRepository>(),
+        onChanged: controller.refresh,
+      );
+      if (!context.mounted) return;
       // 问题④兜底：后台入账时弹窗没展示过的记录，进 App 补选分类
       showPendingClassifyPanel(
         context,
@@ -39,62 +46,95 @@ class HomePage extends StatelessWidget {
     });
     return Scaffold(
       drawer: const AppDrawer(),
+      backgroundColor: Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFF161A18)
+          : const Color(0xFFF7F7F2),
       body: SafeArea(
-        child: Stack(
-          children: <Widget>[
-            Column(
-              children: <Widget>[
-                HomeTopBar(controller: controller),
-                SummaryStack(controller: controller),
-                Expanded(child: _BillArea(controller: controller)),
-              ],
-            ),
-            // 底部按钮行：侧边栏 | 记一笔 | 资产（三钮一行、与加号平齐）
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 22,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: <Widget>[
-                  // Builder 必须包一层：外层 build context 在 Scaffold 之上，
-                  // Scaffold.of 找不到祖先会抛异常（表现为点了没反应）。
-                  Builder(
-                    builder: (inner) => _RoundActionButton(
-                      icon: ValueListenableBuilder<IconPack>(
-                        valueListenable: AppIcons.packNotifier,
-                        builder: (context, pack, _) => pack == IconPack.material
-                            ? SvgPicture.asset(
-                                'assets/icons/material/drawer-menu.svg',
-                                width: 26,
-                                height: 26,
-                                colorFilter: const ColorFilter.mode(
-                                  AppIcons.materialTint,
-                                  BlendMode.srcIn,
-                                ),
-                              )
-                            : const Icon(Icons.menu,
-                                size: 26, color: Color(0xFF3C4043)),
-                      ),
-                      tooltip: '侧边栏',
-                      onTap: () => Scaffold.of(inner).openDrawer(),
-                    ),
-                  ),
-                  const SizedBox(width: 30),
-                  const _QuickEntryFab(),
-                  const SizedBox(width: 30),
-                  const _RoundActionButton(
-                    icon: CategoryIcon(name: 'money-bag', size: 28),
-                    tooltip: '资产',
-                    openAssets: true,
-                  ),
-                ],
-              ),
-            ),
+        bottom: false,
+        child: NestedScrollView(
+          headerSliverBuilder: (context, _) => [
+            SliverToBoxAdapter(child: HomeTopBar(controller: controller)),
+            SliverToBoxAdapter(child: SummaryStack(controller: controller)),
+            SliverToBoxAdapter(
+                child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 10, 0),
+              child: Row(children: [
+                const Expanded(
+                    child: Text('账单流水',
+                        style: TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.6))),
+                if (!controller.isLoading && controller.errorMessage == null)
+                  Text('${controller.monthCount} 笔',
+                      style: Theme.of(context).textTheme.bodySmall),
+                IconButton(
+                    tooltip: '搜索账单',
+                    icon: const Icon(Icons.search_rounded),
+                    onPressed: () => Navigator.push(context,
+                        MaterialPageRoute(builder: (_) => const SearchPage()))),
+              ]),
+            )),
           ],
+          body: _BillArea(controller: controller),
         ),
       ),
+      bottomNavigationBar: const _HomeActions(),
+    );
+  }
+}
+
+class _HomeActions extends StatelessWidget {
+  const _HomeActions();
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+          color: dark ? const Color(0xFF1C211E) : const Color(0xFFFDFDF9),
+          border: Border(
+              top: BorderSide(
+                  color:
+                      Theme.of(context).dividerColor.withValues(alpha: .18)))),
+      child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            child: Row(children: [
+              Expanded(
+                  child: TextButton.icon(
+                      onPressed: () => Scaffold.of(context).openDrawer(),
+                      icon: const Icon(Icons.menu_book_rounded, size: 19),
+                      label: const Text('账本'),
+                      style: TextButton.styleFrom(
+                          foregroundColor:
+                              Theme.of(context).colorScheme.onSurface))),
+              Expanded(
+                  flex: 2,
+                  child: FilledButton.icon(
+                      onPressed: () => showQuickEntrySheet(context),
+                      style: FilledButton.styleFrom(
+                          textStyle: Theme.of(context).textTheme.titleSmall,
+                          backgroundColor: const Color(0xFF243A2E),
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(0, 48)),
+                      icon: const Icon(Icons.add, color: Color(0xFFDAF783)),
+                      label: const Text('记一笔'))),
+              Expanded(
+                  child: TextButton.icon(
+                      onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => const AssetsPage())),
+                      icon: const Icon(Icons.account_balance_wallet_outlined,
+                          size: 19),
+                      label: const Text('资产'),
+                      style: TextButton.styleFrom(
+                          foregroundColor:
+                              Theme.of(context).colorScheme.onSurface))),
+            ]),
+          )),
     );
   }
 }
@@ -125,7 +165,7 @@ class _BillArea extends StatelessWidget {
     if (controller.isEmpty) {
       return const EmptyBillsView();
     }
-    return BillList(sections: controller.sections);
+    return BillList(sections: controller.sections, bottomPadding: 20);
   }
 }
 
@@ -172,65 +212,6 @@ class _ErrorView extends StatelessWidget {
           child: FilledButton(onPressed: onRetry, child: const Text('重新加载')),
         ),
       ],
-    );
-  }
-}
-
-/// 底部正中央大号蓝色圆形「+」按钮，带柔和阴影，用于快速记账。
-class _QuickEntryFab extends StatelessWidget {
-  const _QuickEntryFab();
-
-  @override
-  Widget build(BuildContext context) {
-    return MiuixFloatingActionButton(
-      onPressed: () => showQuickEntrySheet(context),
-      containerColor: AppTheme.primary,
-      minWidth: 66,
-      minHeight: 66,
-      child: const Icon(Icons.add, size: 32, color: Colors.white),
-    );
-  }
-}
-
-/// 白色圆形侧按钮（侧边栏 / 资产）：抠图图标配纯白圆底，与中央加号平齐。
-class _RoundActionButton extends StatelessWidget {
-  const _RoundActionButton({
-    required this.icon,
-    this.tooltip,
-    this.onTap,
-    this.openAssets = false,
-  });
-
-  final Widget icon;
-  final String? tooltip;
-
-  /// 自定义点击（如打开侧边栏）。
-  final VoidCallback? onTap;
-
-  /// true = 点击进入资产页。
-  final bool openAssets;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.white,
-      shape: const CircleBorder(),
-      elevation: 2,
-      shadowColor: Colors.black.withValues(alpha: 0.18),
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onTap ??
-            (openAssets
-                ? () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const AssetsPage()),
-                    )
-                : null),
-        child: SizedBox(
-          width: 54,
-          height: 54,
-          child: Center(child: icon),
-        ),
-      ),
     );
   }
 }

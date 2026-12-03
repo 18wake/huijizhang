@@ -11,9 +11,14 @@ import 'day_group_header.dart';
 /// 每天一张圆角卡片：分组标题（含当日收支小计）+ 当日账单条目，
 /// 点击条目进入详情（编辑 / 删除 / 报销打标）。
 class BillList extends StatelessWidget {
-  const BillList({super.key, required this.sections, this.onChanged});
+  const BillList(
+      {super.key,
+      required this.sections,
+      this.onChanged,
+      this.bottomPadding = 130});
 
   final List<DaySection> sections;
+  final double bottomPadding;
 
   /// 详情弹窗关闭（编辑 / 删除 / 报销打标）后的刷新回调。
   /// 主页由 HomeController 驱动刷新，可不传；搜索 / 报销等独立页面传入自己的重载。
@@ -23,7 +28,7 @@ class BillList extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 130),
+      padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPadding),
       itemCount: sections.length,
       itemBuilder: (context, index) {
         final section = sections[index];
@@ -33,6 +38,9 @@ class BillList extends StatelessWidget {
             DayGroupHeader(section: section),
             MiuixCard(
               cornerRadius: 16,
+              colors: MiuixCardColors(
+                  color: cardColorOf(context),
+                  contentColor: Theme.of(context).colorScheme.onSurface),
               child: Column(
                 children: <Widget>[
                   for (var i = 0; i < section.items.length; i++) ...<Widget>[

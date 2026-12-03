@@ -978,6 +978,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
     final tx = Transaction(
       id: editing?.id,
       sourcePlatform: editing?.displaySourcePlatform ?? '手动记账',
+      captureId: editing?.captureId,
       amount: amount,
       type: _type,
       categoryIcon: _category.key,

@@ -56,6 +56,8 @@ object AutoRecordOverlay {
     /** 单条弹窗请求的独立状态（并发互不污染）。 */
     private class RequestState {
         lateinit var appContext: Context
+        var captureId: String? = null
+        var walletTouched = false
         var amountText: String = ""
         var subtitle: String = ""
         var decided = false
@@ -64,6 +66,7 @@ object AutoRecordOverlay {
         var windowManager: WindowManager? = null
         var callback: Callback? = null
         var isDuplicate = false
+        var requiresReview = false
 
         /** 当前高亮的分类（预选识别分类或用户点选；null = 未选）。 */
         var selectedCategory: String? = null
@@ -209,19 +212,22 @@ object AutoRecordOverlay {
         subtitle: String,
         isDuplicate: Boolean,
         initialCategory: String? = null,
+        captureId: String? = null,
+        canPresent: (() -> Boolean)? = null,
         callback: Callback,
     ) {
         mainHandler.post {
+            val requiresReview = canPresent != null && !runCatching(canPresent).getOrDefault(false)
             // 静默记账：直接按默认决策入账，不展示弹窗。
             // 疑似重复不会走到这里（由 shouldSilence 放行到弹窗），
             // 因为「同金额」既可能是重复采样，也可能是真实的两笔。
-            if (shouldSilence(context, amountText, isDuplicate)) {
+            if (!requiresReview && shouldSilence(context, amountText, isDuplicate)) {
                 try {
                     NotificationListener.log(
                         context,
                         "静默记账：跳过确认弹窗直接入账 $amountText（duplicate=$isDuplicate）",
                     )
-                    callback.onDecide(null, null, false, guessWallet(subtitle))
+                    callback.onDecide(null, null, false, null)
                 } catch (t: Throwable) {
                     NotificationListener.log(
                         context, "静默记账回调异常：" + t.javaClass.simpleName
@@ -229,6 +235,7 @@ object AutoRecordOverlay {
                 }
                 return@post
             }
+            if (captureId != null && (currentRequest?.captureId == captureId || waiting.any { it.captureId == captureId })) return@post
             var pendingRequest: RequestState? = null
             try {
                 // 权限检查只作诊断：MIUI/HyperOS 的 canDrawOverlays 会误报 false
@@ -247,19 +254,21 @@ object AutoRecordOverlay {
                 }
                 val request = RequestState().also {
                     pendingRequest = it
+                    it.captureId = captureId
                     it.appContext = context.applicationContext
                     it.amountText = amountText
                     it.subtitle = subtitle
                     it.callback = callback
-                    it.isDuplicate = isDuplicate
+                    it.isDuplicate = isDuplicate || requiresReview
+                    it.requiresReview = requiresReview
                     it.selectedCategory = initialCategory
                     it.selectedWallet = guessWallet(subtitle)
                 }
                 if (currentRequest != null) {
                     // 已有弹窗正在展示：排队，不再顶掉当前弹窗（0.5.2 修复「弹窗突然消失」）
-                    while (waiting.size >= MAX_PENDING) {
+                    while (captureId == null && waiting.size >= MAX_PENDING) {
                         val dropped = waiting.removeFirst()
-                        settle(dropped, if (dropped.isDuplicate) "skip" else null, null, "队列溢出丢弃")
+                        settle(dropped, if (dropped.captureId != null) "failed" else if (dropped.isDuplicate) "skip" else null, null, "队列溢出丢弃")
                     }
                     waiting.addLast(request)
                     NotificationListener.log(
@@ -277,10 +286,10 @@ object AutoRecordOverlay {
                     val failed = pendingRequest
                     if (failed != null) {
                         if (!failed.decided) {
-                            settle(failed, if (failed.isDuplicate) "skip" else null, null, "展示异常")
+                            settle(failed, if (failed.requiresReview || (failed.isDuplicate && failed.captureId != null)) "review" else if (failed.isDuplicate) "skip" else null, null, "展示异常")
                         }
                     } else {
-                        callback.onDecide(if (isDuplicate) "skip" else null, null, false, guessWallet(subtitle))
+                        callback.onDecide(if (requiresReview || (isDuplicate && captureId != null)) "review" else if (isDuplicate) "skip" else null, null, false, guessWallet(subtitle))
                     }
                 } catch (_: Throwable) {
                 }
@@ -290,6 +299,7 @@ object AutoRecordOverlay {
 
     /** 展示一条弹窗（必须在主线程）。 */
     private fun present(request: RequestState) {
+        if (request.decided) return
         currentRequest = request
         val wm =
             request.appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -299,13 +309,14 @@ object AutoRecordOverlay {
             request.amountText,
             request.subtitle,
             request.isDuplicate,
+            request.requiresReview,
             request.selectedCategory,
             request.selectedWallet,
             onSelect = { key, touched ->
                 request.selectedCategory = key
                 if (touched) request.userTouched = true
             },
-            onWalletSelect = { request.selectedWallet = it },
+            onWalletSelect = { request.selectedWallet = it; request.walletTouched = true },
             onDecide = { action, category -> settle(request, action, category, "用户决策") },
         )
         val params = WindowManager.LayoutParams(
@@ -350,8 +361,9 @@ object AutoRecordOverlay {
         val task = Runnable {
             val picked = request.selectedCategory
             val action: String? = when {
+                request.requiresReview && !request.userTouched && !request.walletTouched -> "review"
                 // 用户真的点过分类：明确记录（绕过 5 分钟去重）
-                request.userTouched -> "record"
+                request.userTouched || request.walletTouched -> if (request.isDuplicate) "record" else "confirm"
                 // 疑似重复且用户没表态：默认跳过（预选只是展示，不当作表态）。
                 // 宁可漏记让用户在账本里补一笔，也不要静默重复记账。
                 request.isDuplicate -> "skip"
@@ -361,7 +373,7 @@ object AutoRecordOverlay {
             settle(
                 request,
                 action,
-                picked,
+                if (request.userTouched) picked else null,
                 if (request.userTouched) "超时采用已选分类"
                 else if (picked != null) "超时采用识别分类" else "超时无操作",
             )
@@ -435,7 +447,7 @@ object AutoRecordOverlay {
         val callback = request.callback
         request.callback = null
         try {
-            callback?.onDecide(action, category, request.shown, request.selectedWallet)
+            callback?.onDecide(action, category, request.shown, if (request.walletTouched || action == "confirm" || action == "record") request.selectedWallet else null)
         } catch (_: Throwable) {
         }
         try {
@@ -450,13 +462,15 @@ object AutoRecordOverlay {
         } catch (_: Throwable) {
         }
         // 队列中的下一条
-        val next = waiting.removeFirstOrNull()
+        val next = if (currentRequest == null) waiting.removeFirstOrNull() else null
         if (next != null) {
+            // 预留所有者，防止下一个show在present任务执行前抢占窗口。
+            currentRequest = next
             mainHandler.post {
                 try {
                     present(next)
                 } catch (_: Throwable) {
-                    settle(next, if (next.isDuplicate) "skip" else null, null, "展示失败")
+                    settle(next, if (!next.isDuplicate) null else if (next.captureId != null) "review" else "skip", null, "展示失败")
                 }
             }
         }
@@ -467,34 +481,13 @@ object AutoRecordOverlay {
         return AMOUNT_NUM_REGEX.find(amountText)?.value?.replace(",", "")?.toDoubleOrNull()
     }
 
-    /**
-     * 双通道协同：按金额取消未决弹窗（另一通道结果接管该笔支付时调用）。
-     * 只结算「未决策且金额一致」的请求（当前展示 + 排队中），以 skip 结算 → 回调方不入账。
-     * 任意线程可调（内部切主线程，异步执行）。
-     */
-    fun cancelPendingByAmount(amountNum: Double, reason: String) {
-        if (amountNum <= 0.0) return
+    /** 只取消指定交易的展示，不按金额批量影响其他交易。 */
+    fun cancelCapture(captureId: String) {
         mainHandler.post {
-            try {
-                val toCancel = ArrayList<RequestState>()
-                currentRequest?.let { r ->
-                    if (!r.decided &&
-                        amountNumOf(r.amountText)?.let { Math.abs(it - amountNum) < 0.005 } == true
-                    ) {
-                        toCancel.add(r)
-                    }
-                }
-                val rest = ArrayDeque<RequestState>()
-                while (waiting.isNotEmpty()) {
-                    val r = waiting.removeFirst()
-                    val matched = !r.decided &&
-                        amountNumOf(r.amountText)?.let { Math.abs(it - amountNum) < 0.005 } == true
-                    if (matched) toCancel.add(r) else rest.addLast(r)
-                }
-                while (rest.isNotEmpty()) waiting.addLast(rest.removeFirst())
-                for (r in toCancel) settle(r, "skip", null, reason)
-            } catch (_: Throwable) {
-            }
+            val cancelled = waiting.filter { it.captureId == captureId }.toList()
+            waiting.removeAll { it.captureId == captureId }
+            cancelled.forEach { settle(it, "skip", null, "交易取消") }
+            currentRequest?.takeIf { it.captureId == captureId }?.let { settle(it, "skip", null, "交易取消") }
         }
     }
 
@@ -511,6 +504,7 @@ object AutoRecordOverlay {
         amountText: String,
         subtitle: String,
         isDuplicate: Boolean,
+        requiresReview: Boolean,
         initialCategory: String?,
         initialWallet: String?,
         onSelect: (String?, Boolean) -> Unit,
@@ -562,7 +556,8 @@ object AutoRecordOverlay {
         }
         if (isDuplicate) {
             root.addView(TextView(context).apply {
-                text = "5 分钟内已记录相同金额，可能是重复支付"
+                text = if (requiresReview) "支付页面已切换，请确认是否记账"
+                    else "5 分钟内已记录相同金额，可能是重复支付"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setTextColor(Color.parseColor("#D64541"))
                 setPadding(0, dp(8f), 0, 0)
@@ -879,7 +874,7 @@ object AutoRecordOverlay {
             setOnClickListener { onDecide("skip", null) }
         })
         buttons.addView(Button(context).apply {
-            text = if (isDuplicate) "再记一笔" else "记账"
+            text = if (requiresReview) "确认记账" else if (isDuplicate) "再记一笔" else "记账"
             textSize = 13f
             isAllCaps = false
             setTextColor(Color.WHITE)
@@ -887,7 +882,7 @@ object AutoRecordOverlay {
                 cornerRadius = dp(12f).toFloat()
                 setColor(Color.parseColor("#2F6BFF"))
             }
-            setOnClickListener { onDecide("record", selectedKey) }
+            setOnClickListener { onDecide(if (isDuplicate) "record" else "confirm", selectedKey) }
         })
         root.addView(buttons)
         return root

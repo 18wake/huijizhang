@@ -1,4 +1,6 @@
 import '../../core/constants/categories.dart';
+import 'notification_ad_exceptions.dart';
+import 'notification_filter_rules.dart';
 import 'record_rules.dart';
 
 /// 自动记账候选：从一条支付类通知解析出的账单草稿。
@@ -150,58 +152,22 @@ class NotificationParser {
     'cn.gov.pbc.dcep': '数字人民币',
   };
 
-  /// 营销/推销广告词（0.6.0）：命中且无「交易完成」语义时跳过，不入账。
-  /// 与 Kotlin 端 NotificationListener.AD_KEYWORDS 保持同源。
-  static const List<String> adKeywords = [
-    '免费领取', '点击领取', '立即领取', '点击进入', '点击查看', '查看详情',
-    '秒杀', '抢购', '限时', '特惠', '立减', '可省', '折扣', '优惠券', '代金券',
-    '满减', '红包封面', '抽奖', '中奖', '恭喜', '砍价', '拼团', '邀请有礼',
-    '新人', '福利', '专场', '直播间', '预售', '定金', '开抢', '上新', '补货',
-    '积分兑换', '话费券', '体验课', '贷款', '借款', '额度', '提额', '0元购',
-    '免费试用', '开通会员', '续费提醒', '下载', '安装', '打开App',
-    '扫码领取', // 「扫码」收窄（问题⑥：扫码支付0.01 曾被误过滤）
-    '关注', '报名', '广告', '推广',
-  ];
-
-  /// 未发生的交易提醒（待支付 / 还款提醒 …）：不是真实账单，不入账。
-  static const List<String> pendingKeywords = [
-    '待支付',
-    '待付款',
-    '未支付',
-    '未付款',
-    '去支付',
-    '立即支付',
-    '支付提醒',
-    '付款提醒',
-    '待还款',
-    '还款提醒',
-    '账单提醒',
-    '逾期提醒',
-    '应还',
-    '最后还款日',
-  ];
-
-  /// 交易完成语义：出现即认为是真实账单，广告/提醒词不再拦截。
-  static const List<String> paymentDoneKeywords = [
-    '成功',
-    '已支付',
-    '已付款',
-    '已扣',
-    '已收',
-    '已还',
-    '已退',
-    '已充',
-    '已缴',
-    '到账',
-    '已存',
-    '已转',
-  ];
-
   /// 是否应跳过该通知；返回跳过原因，不跳过返回 null。
-  static String? skipReason(String text) {
-    if (paymentDoneKeywords.any(text.contains)) return null;
-    if (pendingKeywords.any(text.contains)) return '待支付/还款提醒（未发生交易）';
-    if (adKeywords.any(text.contains)) return '广告/推销通知';
+  static String? skipReason(
+    String text, {
+    NotificationFilterRules rules = NotificationFilterRules.builtIn,
+    String? packageName,
+    Map<String, List<String>>? adExceptions,
+  }) {
+    if (rules.paymentDoneKeywords.any(text.contains)) return null;
+    if (rules.pendingKeywords.any(text.contains)) {
+      return '待支付/还款提醒（未发生交易）';
+    }
+    final exceptions = adExceptions ?? NotificationAdExceptions.defaults;
+    if (NotificationAdExceptions.matches(exceptions, packageName, text)) {
+      return null;
+    }
+    if (rules.adKeywords.any(text.contains)) return '广告/推销通知';
     return null;
   }
 
@@ -377,13 +343,23 @@ class NotificationParser {
     required String title,
     required String body,
     required DateTime time,
+    NotificationFilterRules rules = NotificationFilterRules.builtIn,
     String? pageType,
+    Map<String, List<String>>? adExceptions,
   }) {
     final text = ('$title\n$body').trim();
     if (text.isEmpty) return null;
 
     // 广告 / 待支付提醒不入账（0.6.0）。
-    if (skipReason(text) != null) return null;
+    if (skipReason(
+          text,
+          rules: rules,
+          packageName: packageName,
+          adExceptions: adExceptions,
+        ) !=
+        null) {
+      return null;
+    }
 
     // 通用规则层：页面类别、交易状态、金额候选打分、账户与备注清洗。
     final insight = RecordRules.analyze(text, pageType: pageType);

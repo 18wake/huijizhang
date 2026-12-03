@@ -9,6 +9,7 @@ import '../repositories/account_book_repository.dart';
 import '../repositories/transaction_repository.dart';
 import '../repositories/wallet_repository.dart';
 import 'ai_match_service.dart';
+import 'notification_ad_exceptions.dart';
 import 'notification_parser.dart';
 import 'record_rules.dart';
 
@@ -36,9 +37,39 @@ class RawNotificationItem {
     this.ruleFee,
     this.ruleTime,
     this.ruleSuccessPage,
+    this.captureId,
+    this.captureAttempt,
   });
 
   final String id;
+  final String? captureId;
+  final String? captureAttempt;
+
+  RawNotificationItem withAction(String? nextAction) => RawNotificationItem(
+        id: id,
+        packageName: packageName,
+        title: title,
+        text: text,
+        time: time,
+        action: nextAction,
+        category: category,
+        wallet: wallet,
+        shown: shown,
+        silent: silent,
+        pageType: pageType,
+        screenshotPath: screenshotPath,
+        ruleAmount: ruleAmount,
+        ruleType: ruleType,
+        ruleRemark: ruleRemark,
+        ruleMerchant: ruleMerchant,
+        ruleOutAsset: ruleOutAsset,
+        ruleInAsset: ruleInAsset,
+        ruleFee: ruleFee,
+        ruleTime: ruleTime,
+        ruleSuccessPage: ruleSuccessPage,
+        captureId: captureId,
+        captureAttempt: captureAttempt,
+      );
   final String packageName;
   final String title;
   final String text;
@@ -99,6 +130,8 @@ class RawNotificationItem {
     final millis = m['time'];
     return RawNotificationItem(
       id: (m['id'] ?? '') as String,
+      captureId: m['captureId'] as String?,
+      captureAttempt: m['captureAttempt'] as String?,
       packageName: (m['package'] ?? '') as String,
       title: (m['title'] ?? '') as String,
       text: (m['text'] ?? '') as String,
@@ -346,6 +379,21 @@ class AutoRecordService {
     }
   }
 
+  /// 本应用发送通知的授权状态，与通知读取权限独立。
+  static Future<bool> isNotificationDisplayEnabled() async {
+    try {
+      return await _channel
+              .invokeMethod<bool>('isNotificationDisplayEnabled') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> openNotificationSettings() async {
+    await _channel.invokeMethod<void>('openNotificationSettings');
+  }
+
   /// 跳转系统「通知读取权限」设置页。
   static Future<void> openListenerSettings() async {
     try {
@@ -444,7 +492,7 @@ class AutoRecordService {
     });
   }
 
-  /// 取出并清空暂存通知。通道不可用时返回空列表。
+  /// 读取待处理队列快照，逐项回执成功后由原生层删除。
   static Future<List<RawNotificationItem>> drainPending() async {
     try {
       final raw = await _channel.invokeMethod<String>('getPending');
@@ -463,6 +511,24 @@ class AutoRecordService {
     }
   }
 
+  /// 悬浮窗无法展示的疑似重复交易留在原生队列，等用户在首页确认。
+  static Future<List<RawNotificationItem>> getPendingReview() async =>
+      (await drainPending()).where((item) => item.action == 'review').toList();
+
+  static Future<int> resolvePendingReview(
+    RawNotificationItem item, {
+    required bool record,
+    required TransactionRepository transactions,
+    required AccountBookRepository books,
+  }) async {
+    if (!record) {
+      await _ackCapture(item, 'skipped');
+      return 0;
+    }
+    return recordItems([item.withAction('record')],
+        transactions: transactions, books: books);
+  }
+
   /// 丢弃暂存通知（关闭自动记账时防止旧通知日后补记）。
   static Future<void> clearPending() async {
     try {
@@ -472,6 +538,18 @@ class AutoRecordService {
     } on MissingPluginException {
       // 忽略
     }
+  }
+
+  static Future<void> _ackCapture(
+      RawNotificationItem item, String outcome) async {
+    try {
+      await _channel.invokeMethod<void>('ackCapture', {
+        'id': item.id,
+        'captureId': item.captureId ?? '',
+        'attempt': item.captureAttempt ?? '',
+        'outcome': outcome,
+      });
+    } catch (_) {/* 原生队列仍保留，后续重放由capture_id幂等保证。 */}
   }
 
   /// 拉取暂存通知 → 解析 → 落库，返回成功入账笔数。
@@ -513,166 +591,203 @@ class AutoRecordService {
     final targetBook = bookId ?? await _currentBookId(books);
     final processedIds = await _loadProcessedIds();
     final billMarks = await _loadBillMarks();
+    final adExceptions = await NotificationAdExceptions.load();
     int count = 0;
     for (final item in items) {
-      // 悬浮窗用户明确跳过（防御：Kotlin 侧已不入队）。
-      if (item.action == 'skip') {
-        processedIds.add(item.id);
-        continue;
-      }
-      // 1. 幂等键：同一条通知只入账一次。
-      if (processedIds.contains(item.id)) {
-        await _logSkip(item, '重复通知（已处理过）');
-        continue;
-      }
-      // 广告 / 待支付提醒过滤（0.6.0）：留痕后跳过，不入账。
-      final text = '${item.title}\n${item.text}';
-      final skip = NotificationParser.skipReason(text);
-      if (skip != null) {
-        await _logSkip(item, skip);
-        await logEvent('跳过（$skip）：${item.title}');
-        processedIds.add(item.id);
-        continue;
-      }
-      // 无障碍通道带了规则引擎结果：金额/方向/备注都以规则为准，
-      // 避免「整页第一个 ¥ 数字」这类误判；分类与钱包仍按本地规则推断。
-      var candidate = NotificationParser.parse(
-        packageName: item.packageName,
-        title: item.title,
-        body: item.text,
-        time: item.time,
-        pageType: item.pageType,
-      );
-      final ruleAmount = item.ruleAmount;
-      if (ruleAmount != null && ruleAmount > 0) {
-        final ruleType = item.ruleType?.clamp(0, 2) ?? TxType.expense;
-        final base =
-            candidate ?? _candidateFromRule(item, ruleAmount, ruleType);
-        candidate = _withRuleResult(
-          base,
-          amount: ruleAmount,
-          type: ruleType,
-          remark: item.ruleRemark,
-          merchant: item.ruleMerchant,
-          outAsset: item.ruleOutAsset,
-          inAsset: item.ruleInAsset,
-          fee: item.ruleFee,
-          time: item.ruleTime == null
-              ? null
-              : DateTime.fromMillisecondsSinceEpoch(item.ruleTime!),
-        );
-        await logEvent('规则引擎命中（${item.pageType}）：'
-            '¥${ruleAmount.toStringAsFixed(2)} 方向=$ruleType');
-      }
-      if (candidate == null) {
-        // 非支付样通知静默忽略（问题1），支付样但解析失败才留痕调规则。
-        if (_looksLikePayment(item)) {
-          await _logSkip(item, '无法解析金额');
-          await logEvent('解析失败（无金额）：${item.title}');
+      var outcome = 'retry';
+      try {
+        if (item.action == 'review') {
+          // 仍在原生队列，只有用户在首页作出决定后才回执。
+          continue;
         }
-        processedIds.add(item.id);
-        continue;
-      }
-      // 悬浮窗用户选的分类优先（方向随分类）。
-      var resolved = item.category == null
-          ? candidate
-          : _withCategory(candidate, item.category!);
-      // AI 智能匹配：本地置信度足够时直接用规则结果，不足时才调大模型；
-      // 模型结果需过置信度阈值与金额偏差校验，失败/拒绝一律静默回退。
-      // 仅对无障碍抓取的支付页启用（通知文案信息量少，AI 误改风险大于收益）；
-      // 真正改动了结果时在备注标注「· AI 精析」，让用户看得见 AI 生效。
-      var aiRefined = false;
-      if (item.pageType != null) {
-        final outcome = await AiMatchService.run(
-          fallback: resolved,
+        // 悬浮窗用户明确跳过（防御：Kotlin 侧已不入队）。
+        if (item.action == 'skip') {
+          processedIds.add(item.id);
+          continue;
+        }
+        // 1. 幂等键：同一条通知只入账一次。
+        if (processedIds.contains(item.id)) {
+          outcome = 'committed';
+          await _logSkip(item, '重复通知（已处理过）');
+          continue;
+        }
+        if (item.captureId != null &&
+            await transactions.byCaptureId(item.captureId!) != null) {
+          processedIds.add(item.id);
+          outcome = 'committed';
+          continue;
+        }
+        // 广告 / 待支付提醒过滤（0.6.0）：留痕后跳过，不入账。
+        final text = '${item.title}\n${item.text}';
+        final skip = NotificationParser.skipReason(
+          text,
+          packageName: item.packageName,
+          adExceptions: adExceptions,
+        );
+        if (skip != null) {
+          await _logSkip(item, skip);
+          await logEvent('跳过（$skip）：${item.title}');
+          processedIds.add(item.id);
+          continue;
+        }
+        // 无障碍通道带了规则引擎结果：金额/方向/备注都以规则为准，
+        // 避免「整页第一个 ¥ 数字」这类误判；分类与钱包仍按本地规则推断。
+        var candidate = NotificationParser.parse(
+          packageName: item.packageName,
           title: item.title,
-          pageText: item.text,
+          body: item.text,
+          time: item.time,
           pageType: item.pageType,
-          userChoseCategory: item.category != null,
-          loadWalletNames: () async => (await WalletRepository.instance.list())
-              .map((wallet) => wallet.name)
-              .toList(),
+          adExceptions: adExceptions,
         );
-        if (!outcome.shouldRecord) {
-          await _logSkip(item, outcome.reason);
-          await logEvent('AI 页面校验：跳过（${outcome.reason}）');
+        final ruleAmount = item.ruleAmount;
+        if (ruleAmount != null && ruleAmount > 0) {
+          final ruleType = item.ruleType?.clamp(0, 2) ?? TxType.expense;
+          final base =
+              candidate ?? _candidateFromRule(item, ruleAmount, ruleType);
+          candidate = _withRuleResult(
+            base,
+            amount: ruleAmount,
+            type: ruleType,
+            remark: item.ruleRemark,
+            merchant: item.ruleMerchant,
+            outAsset: item.ruleOutAsset,
+            inAsset: item.ruleInAsset,
+            fee: item.ruleFee,
+            time: item.ruleTime == null
+                ? null
+                : DateTime.fromMillisecondsSinceEpoch(item.ruleTime!),
+          );
+          await logEvent('规则引擎命中（${item.pageType}）：'
+              '¥${ruleAmount.toStringAsFixed(2)} 方向=$ruleType');
+        }
+        if (candidate == null) {
+          // 非支付样通知静默忽略（问题1），支付样但解析失败才留痕调规则。
+          if (_looksLikePayment(item)) {
+            await _logSkip(item, '无法解析金额');
+            await logEvent('解析失败（无金额）：${item.title}');
+          }
+          outcome = 'failed';
+          if (item.captureId == null) processedIds.add(item.id);
+          continue;
+        }
+        // 悬浮窗用户选的分类优先（方向随分类）。
+        var resolved = item.category == null
+            ? candidate
+            : _withCategory(candidate, item.category!);
+        // AI 智能匹配：本地置信度足够时直接用规则结果，不足时才调大模型；
+        // 模型结果需过置信度阈值与金额偏差校验，失败/拒绝一律静默回退。
+        // 仅对无障碍抓取的支付页启用（通知文案信息量少，AI 误改风险大于收益）；
+        // 真正改动了结果时在备注标注「· AI 精析」，让用户看得见 AI 生效。
+        var aiRefined = false;
+        if (item.pageType != null) {
+          final outcome = await AiMatchService.run(
+            fallback: resolved,
+            title: item.title,
+            pageText: item.text,
+            pageType: item.pageType,
+            userChoseCategory: item.category != null,
+            loadWalletNames: () async =>
+                (await WalletRepository.instance.list())
+                    .map((wallet) => wallet.name)
+                    .toList(),
+          );
+          if (!outcome.shouldRecord) {
+            await _logSkip(item, outcome.reason);
+            await logEvent('AI 页面校验：跳过（${outcome.reason}）');
+            processedIds.add(item.id);
+            continue;
+          }
+          if (outcome.applied) {
+            final refined = outcome.candidate;
+            aiRefined = refined.amount != resolved.amount ||
+                refined.type != resolved.type ||
+                refined.categoryKey != resolved.categoryKey ||
+                refined.merchant != resolved.merchant;
+            resolved = refined;
+            await logEvent('AI 智能匹配：采纳（置信度 '
+                '${outcome.aiConfidence?.toStringAsFixed(2)}，${outcome.reason}）');
+          } else if (outcome.stage != 'local') {
+            await logEvent('AI 智能匹配：${outcome.stage}（${outcome.reason}）');
+          }
+        }
+        // 钱包：悬浮窗用户选择 > 来源/账户线索/卡尾号匹配 > AI 提示 > 未指定。
+        final wallet = await _resolveWallet(item, resolved);
+        // 去重三道（用户明确「再记一笔」时全部绕过）：
+        // ① billMark：同分钟同金额同方向同来源；
+        // ② 无时间同金额：同金额同方向同备注，窗口放宽到 2 小时；
+        // ③ 语义去重：5 分钟内同金额同方向。
+        if (item.captureId == null && item.action != 'record') {
+          if (resolved.billMark.isNotEmpty &&
+              billMarks.contains(resolved.billMark)) {
+            await _logSkip(item, '重复账单（同分钟同金额同来源）');
+            processedIds.add(item.id);
+            continue;
+          }
+          if (await _isDuplicateNoTime(transactions, resolved)) {
+            await _logSkip(item, '重复账单（同金额同备注）');
+            processedIds.add(item.id);
+            continue;
+          }
+          if (await _isDuplicate(transactions, resolved)) {
+            await _logSkip(item, '重复账单（5 分钟内同金额同方向）');
+            processedIds.add(item.id);
+            continue;
+          }
+        }
+        // 备注清洗结果：仅在解析不到商户时补充，避免污染既有「来源·商户」格式。
+        final noteOverride =
+            resolved.merchant.isEmpty && resolved.cleanRemark.isNotEmpty
+                ? '${resolved.note}·${_shortRemark(resolved.cleanRemark)}'
+                : null;
+        final inserted = await transactions.insertCaptured(_toTransaction(
+          resolved,
+          targetBook,
+          wallet: wallet,
+          aiRefined: aiRefined,
+          imagePath: item.screenshotPath,
+          noteOverride: noteOverride,
+          sourcePlatform:
+              NotificationParser.sourceLabels[item.packageName] ?? '',
+          captureId: item.captureId,
+        ));
+        final rowId = inserted.id;
+        outcome = 'committed';
+        if (!inserted.inserted) {
           processedIds.add(item.id);
           continue;
         }
-        if (outcome.applied) {
-          final refined = outcome.candidate;
-          aiRefined = refined.amount != resolved.amount ||
-              refined.type != resolved.type ||
-              refined.categoryKey != resolved.categoryKey ||
-              refined.merchant != resolved.merchant;
-          resolved = refined;
-          await logEvent('AI 智能匹配：采纳（置信度 '
-              '${outcome.aiConfidence?.toStringAsFixed(2)}，${outcome.reason}）');
-        } else if (outcome.stage != 'local') {
-          await logEvent('AI 智能匹配：${outcome.stage}（${outcome.reason}）');
+        if (wallet.isNotEmpty) {
+          // 悬浮窗「+ 新建」的钱包在这里落库，保证资产页可见。
+          // 失败绝不影响记账（测试环境/无 path_provider 时静默降级）。
+          try {
+            await WalletRepository.instance.create(wallet);
+          } catch (_) {}
         }
-      }
-      // 钱包：悬浮窗用户选择 > 来源/账户线索/卡尾号匹配 > AI 提示 > 未指定。
-      final wallet = await _resolveWallet(item, resolved);
-      // 去重三道（用户明确「再记一笔」时全部绕过）：
-      // ① billMark：同分钟同金额同方向同来源；
-      // ② 无时间同金额：同金额同方向同备注，窗口放宽到 2 小时；
-      // ③ 语义去重：5 分钟内同金额同方向。
-      if (item.action != 'record') {
-        if (resolved.billMark.isNotEmpty &&
-            billMarks.contains(resolved.billMark)) {
-          await _logSkip(item, '重复账单（同分钟同金额同来源）');
-          processedIds.add(item.id);
-          continue;
+        processedIds.add(item.id);
+        if (resolved.billMark.isNotEmpty) billMarks.add(resolved.billMark);
+        count++;
+        // 弹窗没真实展示过（MIUI 禁止后台弹窗等）：记为「待补分类」，
+        // 下次进 App 弹面板让用户确认/修改分类（问题④兜底）。
+        if (!item.shown && !item.silent && rowId > 0) {
+          await _appendPendingClassify(rowId, item.title, item.time);
         }
-        if (await _isDuplicateNoTime(transactions, resolved)) {
-          await _logSkip(item, '重复账单（同金额同备注）');
-          processedIds.add(item.id);
-          continue;
+        final dirName = resolved.type == TxType.income
+            ? '收入'
+            : resolved.type == TxType.transfer
+                ? '转账'
+                : '支出';
+        await logEvent(
+          '已入账：${resolved.amount.toStringAsFixed(2)} $dirName ${resolved.categoryKey}',
+        );
+      } catch (error) {
+        await logEvent('自动记账待重试：${error.runtimeType}');
+      } finally {
+        if (outcome == 'retry' && processedIds.contains(item.id)) {
+          outcome = 'skipped';
         }
-        if (await _isDuplicate(transactions, resolved)) {
-          await _logSkip(item, '重复账单（5 分钟内同金额同方向）');
-          processedIds.add(item.id);
-          continue;
-        }
+        if (item.action != 'review') await _ackCapture(item, outcome);
       }
-      // 备注清洗结果：仅在解析不到商户时补充，避免污染既有「来源·商户」格式。
-      final noteOverride =
-          resolved.merchant.isEmpty && resolved.cleanRemark.isNotEmpty
-              ? '${resolved.note}·${_shortRemark(resolved.cleanRemark)}'
-              : null;
-      final rowId = await transactions.insert(_toTransaction(
-        resolved,
-        targetBook,
-        wallet: wallet,
-        aiRefined: aiRefined,
-        imagePath: item.screenshotPath,
-        noteOverride: noteOverride,
-        sourcePlatform: NotificationParser.sourceLabels[item.packageName] ?? '',
-      ));
-      if (wallet.isNotEmpty) {
-        // 悬浮窗「+ 新建」的钱包在这里落库，保证资产页可见。
-        // 失败绝不影响记账（测试环境/无 path_provider 时静默降级）。
-        try {
-          await WalletRepository.instance.create(wallet);
-        } catch (_) {}
-      }
-      processedIds.add(item.id);
-      if (resolved.billMark.isNotEmpty) billMarks.add(resolved.billMark);
-      count++;
-      // 弹窗没真实展示过（MIUI 禁止后台弹窗等）：记为「待补分类」，
-      // 下次进 App 弹面板让用户确认/修改分类（问题④兜底）。
-      if (!item.shown && !item.silent && rowId > 0) {
-        await _appendPendingClassify(rowId, item.title, item.time);
-      }
-      final dirName = resolved.type == TxType.income
-          ? '收入'
-          : resolved.type == TxType.transfer
-              ? '转账'
-              : '支出';
-      await logEvent(
-        '已入账：${resolved.amount.toStringAsFixed(2)} $dirName ${resolved.categoryKey}',
-      );
     }
     await _saveProcessedIds(processedIds);
     await _saveBillMarks(billMarks);
@@ -1141,6 +1256,7 @@ class AutoRecordService {
     String? imagePath,
     String? noteOverride,
     String sourcePlatform = '',
+    String? captureId,
   }) {
     final defs = AppCategories.of(c.type);
     CategoryDef? def;
@@ -1162,6 +1278,7 @@ class AutoRecordService {
       categoryName: (def ?? defs.first).name,
       note: aiRefined ? '$baseNote · AI 精析' : baseNote,
       sourcePlatform: sourcePlatform,
+      captureId: captureId,
       billTime: c.time,
       accountBookId: accountBookId,
       wallet: wallet,

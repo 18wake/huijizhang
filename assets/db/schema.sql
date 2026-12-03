@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS transactions (
     installment_no    TEXT,
     image_path        TEXT,
     source_platform   TEXT NOT NULL DEFAULT '',
+    capture_id        TEXT,
     created_at        INTEGER NOT NULL,
     updated_at        INTEGER NOT NULL,
     deleted_at        INTEGER,
@@ -179,3 +180,5 @@ INSERT INTO account_books (name, icon, sort_order, is_default, is_archived, crea
 VALUES ('日常账本', 'wallet', 0, 1, 0,
         CAST(strftime('%s','now') AS INTEGER) * 1000,
         CAST(strftime('%s','now') AS INTEGER) * 1000);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_transaction_capture ON transactions(capture_id) WHERE capture_id IS NOT NULL;

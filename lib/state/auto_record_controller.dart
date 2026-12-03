@@ -18,6 +18,7 @@ class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
     AutoRecordService.onNotificationCaptured = _handleCaptured;
     WidgetsBinding.instance.addObserver(this);
     _load();
+    unawaited(_handleCaptured());
     // 打开 App 自动修复（问题②）：失联自动重绑，成功 toast 报喜
     autoHeal();
   }
@@ -35,6 +36,7 @@ class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
   bool _a11yEnabled = false;
   bool _a11yConnected = false;
   bool _busy = false;
+  bool _syncAgain = false;
   int _lastSyncCount = 0;
   DateTime? _lastSyncAt;
 
@@ -78,10 +80,9 @@ class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Kotlin 捕获回调：实时落库 + 刷新首页。
   Future<void> _handleCaptured() async {
-    final count = await syncNow();
-    if (count > 0) {
-      await afterSync?.call();
-    }
+    await syncNow();
+    // 待确认交易没有入账，也需要刷新首页以展示确认入口。
+    await afterSync?.call();
   }
 
   @override
@@ -242,9 +243,7 @@ class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
       final diag = await AutoRecordService.getAccessibilityDiagnostics();
       if (diag['stale'] != true) return;
       final suggestion = diag['suggestion']?.toString() ?? '';
-      final message = suggestion.isEmpty
-          ? '无障碍服务未连接，请关闭后重新开启'
-          : suggestion;
+      final message = suggestion.isEmpty ? '无障碍服务未连接，请关闭后重新开启' : suggestion;
       AppToast.showRoot(message);
       await AutoRecordService.logEvent('无障碍掉线自检：$message');
     } catch (_) {
@@ -303,18 +302,24 @@ class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// 跳转系统「通知读取权限」设置页。
-  Future<void> openListenerSettings() => AutoRecordService.openListenerSettings();
+  Future<void> openListenerSettings() =>
+      AutoRecordService.openListenerSettings();
 
   /// 手动同步暂存通知，返回本次入账笔数。
   Future<int> syncNow() async {
-    if (_busy) return 0;
+    if (_busy) {
+      _syncAgain = true;
+      return 0;
+    }
     _busy = true;
     notifyListeners();
     try {
-      final count = await AutoRecordService.processPending(
-        transactions: _transactions,
-        books: _books,
-      );
+      var count = 0;
+      do {
+        _syncAgain = false;
+        count += await AutoRecordService.processPending(
+            transactions: _transactions, books: _books);
+      } while (_syncAgain);
       _lastSyncCount = count;
       _lastSyncAt = DateTime.now();
       return count;

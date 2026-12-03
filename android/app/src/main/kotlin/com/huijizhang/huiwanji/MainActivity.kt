@@ -26,9 +26,6 @@ class MainActivity : FlutterActivity() {
         /** 供 NotificationListener 反向调用（实时入账通知）；引擎销毁后置空。 */
         var channel: MethodChannel? = null
 
-        /** 常驻通知的运行时权限只自动询问一次，避免每次打开都打扰用户。 */
-        private const val PREFS_NAME = "auto_record_queue"
-        private const val KEY_NOTIF_ASKED = "notif_permission_asked"
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -36,6 +33,7 @@ class MainActivity : FlutterActivity() {
         val methodChannel =
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
         channel = methodChannel
+        CapturePipeline.recover(this)
         methodChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "openUrl" -> {
@@ -80,7 +78,17 @@ class MainActivity : FlutterActivity() {
                 // 直接丢弃待处理通知
                 "clearPending" -> {
                     NotificationListener.clearQueue(this)
+                    CapturePipeline.clear(this)
                     result.success(true)
+                }
+                "ackCapture" -> {
+                    val id = call.argument<String>("captureId") ?: ""
+                    val itemId = call.argument<String>("id") ?: ""
+                    val attempt = call.argument<String>("attempt") ?: ""
+                    val outcome = call.argument<String>("outcome") ?: ""
+                    if (id.isNotBlank()) CapturePipeline.acknowledge(this, id, attempt, outcome)
+                    else if (outcome != "retry") NotificationListener.acknowledgeQueue(this, itemId)
+                    result.success(null)
                 }
                 // 通知读取权限是否已授予
                 "isListenerEnabled" -> result.success(NotificationListener.isListenerEnabled(this))
@@ -138,6 +146,23 @@ class MainActivity : FlutterActivity() {
                 "requestNotifPermission" -> {
                     requestNotifPermission()
                     result.success(true)
+                }
+                "isNotificationDisplayEnabled" -> {
+                    val manager = getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+                    result.success(if (Build.VERSION.SDK_INT >= 24) manager.areNotificationsEnabled() else true)
+                }
+                "openNotificationSettings" -> {
+                    try {
+                        val intent = if (Build.VERSION.SDK_INT >= 26) {
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                        } else {
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                        }
+                        startActivity(intent)
+                        result.success(null)
+                    } catch (error: Exception) {
+                        result.error("notification_settings_failed", error.message, null)
+                    }
                 }
                 // 悬浮窗权限（弹窗选分类 / 重复确认需要）
                 "isOverlayEnabled" -> result.success(Settings.canDrawOverlays(this))
@@ -449,7 +474,7 @@ class MainActivity : FlutterActivity() {
         // 0.5.1 自愈：覆盖安装后监听服务可能未重绑、常驻通知被系统清掉，
         // 每次打开 App 自检并修复（重绑 + 补发常驻通知）。
         NotificationListener.selfHeal(this)
-        maybeAskNotifPermission()
+        // 通知权限由引导页或具体功能解释用途后，再由用户主动开启。
     }
 
     override fun onDestroy() {
@@ -457,25 +482,6 @@ class MainActivity : FlutterActivity() {
             channel = null
         }
         super.onDestroy()
-    }
-
-    /** Android 13+ 需要 POST_NOTIFICATIONS 才能展示常驻通知；只自动询问一次。 */
-    private fun maybeAskNotifPermission() {
-        try {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                return
-            }
-            val asked = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                .getBoolean(KEY_NOTIF_ASKED, false)
-            if (asked) return
-            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                .edit().putBoolean(KEY_NOTIF_ASKED, true).apply()
-            requestNotifPermission()
-        } catch (_: Throwable) {
-        }
     }
 
     private fun requestNotifPermission() {

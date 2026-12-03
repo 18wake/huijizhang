@@ -175,7 +175,7 @@ class _LockScreenState extends State<LockScreen> {
   }
 }
 
-/// 首启门禁（问题④）：首次安装先过「开始页」（两项权限就绪才进软件），
+/// 首次启动先完成权限用途与外观引导，可选择先手动记账，
 /// 之后每次启动直接进主页。
 class AppGate extends StatefulWidget {
   const AppGate({super.key});

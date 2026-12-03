@@ -11,18 +11,7 @@ import 'month_summary_header.dart';
 import 'net_asset_card.dart';
 import 'stack_cards_config.dart';
 
-/// 首页**三卡牌堆**：月度收支 / 预算 / 总资产。
-///
-/// - 前卡不透明，后两张依次下移露边、缩小减淡（经典卡牌堆）；
-/// - **跟手拖拽**：上滑换下一张、下滑换上一张，跟手位移 + 回弹；
-/// - **点后卡**：把那张卡转到前面；
-/// - **点前卡**：收支卡 → 毛玻璃总览弹层；预算卡 → 预算页（卡内自有点击）；
-///   总资产卡 → 资产页。
-/// - **长按**：弹出卡片配置面板，用户自主增减堆中的卡片（至少保留一张，
-///   选择持久化，下次启动恢复）。
-///
-/// 交换动画关键：卡片用稳定 [ValueKey]，Stack 子节点顺序随前后互换，
-/// AnimatedScale/AnimatedOpacity 才能真正播动画（否则子树身份变化会瞬移）。
+/// 首页概览支持标签切换、横滑与自定义显示卡片。
 class SummaryStack extends StatefulWidget {
   const SummaryStack({super.key, required this.controller});
 
@@ -33,15 +22,6 @@ class SummaryStack extends StatefulWidget {
 }
 
 class _SummaryStackState extends State<SummaryStack> {
-  static const double _cardHeight = 136;
-  static const double _peek = 14;
-
-  /// 各层几何：rank 0=前卡，1/2=依次在后的卡。
-  static const List<double> _tops = <double>[0, _peek, _peek * 2];
-  static const List<double> _insets = <double>[16, 26, 36];
-  static const List<double> _scales = <double>[1, 0.96, 0.92];
-  static const List<double> _opacities = <double>[1, 0.92, 0.84];
-
   /// 堆中卡片显隐配置（用户长按可自主增减，持久化）。
   StackCardsConfig _config = StackCardsConfig.all();
 
@@ -49,9 +29,6 @@ class _SummaryStackState extends State<SummaryStack> {
 
   /// 当前在最前的卡片在 [StackCardsConfig.visible] 中的位置。
   int _front = 0;
-
-  /// 跟手拖拽偏移（px，向上为负）。
-  double _dragDy = 0;
 
   bool _opening = false;
 
@@ -68,7 +45,8 @@ class _SummaryStackState extends State<SummaryStack> {
     }
     setState(() {
       _prefs = prefs;
-      _config = StackCardsConfig.decode(prefs.getStringList(StackCardsConfig.prefKey));
+      _config = StackCardsConfig.decode(
+          prefs.getStringList(StackCardsConfig.prefKey));
       _front = _front.clamp(0, _config.visible.length - 1);
     });
   }
@@ -100,7 +78,8 @@ class _SummaryStackState extends State<SummaryStack> {
       backgroundColor: Colors.transparent,
       builder: (BuildContext sheetContext) {
         return StatefulBuilder(
-          builder: (BuildContext context, void Function(void Function()) setSheet) {
+          builder:
+              (BuildContext context, void Function(void Function()) setSheet) {
             return SafeArea(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
@@ -131,9 +110,7 @@ class _SummaryStackState extends State<SummaryStack> {
                               ],
                             ),
                           ),
-                          for (int i = 0;
-                              i < StackCardsConfig.ids.length;
-                              i++)
+                          for (int i = 0; i < StackCardsConfig.ids.length; i++)
                             _cardToggleRow(i, isDark, setSheet),
                         ],
                       ),
@@ -239,8 +216,7 @@ class _SummaryStackState extends State<SummaryStack> {
                         }
                         setState(() {
                           _config = next;
-                          _front =
-                              _front.clamp(0, _config.visible.length - 1);
+                          _front = _front.clamp(0, _config.visible.length - 1);
                         });
                         setSheet(() {});
                         _saveConfig();
@@ -275,87 +251,65 @@ class _SummaryStackState extends State<SummaryStack> {
 
   @override
   Widget build(BuildContext context) {
-    final int count = _config.visible.length;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onLongPress: _openCardPicker,
-      onVerticalDragStart: (_) {},
-      onVerticalDragUpdate: (d) {
-        setState(() {
-          _dragDy = (_dragDy + d.delta.dy).clamp(-90.0, 90.0);
-        });
-      },
-      onVerticalDragEnd: (d) {
-        final v = d.primaryVelocity ?? 0;
-        final shouldSwap = _dragDy.abs() > 36 || v.abs() > 220;
-        final up = _dragDy < 0 || (v != 0 && v < 0);
-        setState(() => _dragDy = 0);
-        if (shouldSwap && count > 1) {
-          _cycle(up ? 1 : count - 1);
-        }
-      },
-      onVerticalDragCancel: () => setState(() => _dragDy = 0),
-      child: SizedBox(
-        height: _cardHeight + _peek * 2 + 8,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: <Widget>[
-            // 从最后一张往前画，前卡盖在显卡边上
-            for (int rank = count - 1; rank >= 0; rank--)
-              _layer(_config.visible[(_front + rank) % count], rank),
-          ],
+    final selected = _config.visible[_front];
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        GestureDetector(
+          onHorizontalDragEnd: (d) {
+            final speed = d.primaryVelocity ?? 0;
+            if (speed.abs() > 100) {
+              _cycle(speed < 0 ? 1 : _config.visible.length - 1);
+            }
+          },
+          onLongPress: _openCardPicker,
+          onTap: _frontAction(selected),
+          child: switch (selected) {
+            0 => MonthSummaryHeader(
+                controller: widget.controller, padding: EdgeInsets.zero),
+            1 => BudgetOverviewCard(
+                controller: widget.controller,
+                outerPadding: false,
+                compact: true),
+            _ => LiveNetAssetCard(controller: widget.controller, compact: true),
+          },
         ),
-      ),
-    );
-  }
-
-  Widget _layer(int index, int rank) {
-    final Widget card = SizedBox(
-      height: _cardHeight,
-      child: switch (index) {
-        0 => MonthSummaryHeader(
-            controller: widget.controller,
-            compact: true,
-            padding: EdgeInsets.zero,
-          ),
-        1 => BudgetOverviewCard(
-            controller: widget.controller,
-            compact: true,
-            outerPadding: false,
-          ),
-        _ => LiveNetAssetCard(
-            controller: widget.controller,
-            compact: true,
-          ),
-      },
-    );
-
-    return Positioned(
-      key: ValueKey<int>(index),
-      top: _tops[rank],
-      left: _insets[rank],
-      right: _insets[rank],
-      child: Transform.translate(
-        offset: Offset(0, rank == 0 ? _dragDy * 0.85 : -_dragDy * 0.15),
-        child: AnimatedScale(
-          duration: const Duration(milliseconds: 280),
-          curve: Curves.easeOutCubic,
-          scale: _scales[rank],
-          alignment: Alignment.topCenter,
-          child: AnimatedOpacity(
-            duration: const Duration(milliseconds: 280),
-            opacity: _opacities[rank],
-            child: GestureDetector(
-              // 前卡执行各自动作（预算卡自带点击，传 null 让内层接管）；
-              // 后卡点击 = 转到前面。
-              onTap: rank == 0
-                  ? _frontAction(index)
-                  : () => _bringToFront((_front + rank) % _config.visible.length),
-              child: card,
-            ),
-          ),
-        ),
-      ),
+        Row(children: [
+          Expanded(
+              child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(children: [
+                    for (final id in _config.visible)
+                      Semantics(
+                          selected: id == selected,
+                          child: TextButton(
+                            onPressed: () =>
+                                _bringToFront(_config.visible.indexOf(id)),
+                            style: TextButton.styleFrom(
+                                foregroundColor: id == selected
+                                    ? Theme.of(context).colorScheme.onSurface
+                                    : Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant),
+                            child: Row(children: [
+                              if (id == selected) ...[
+                                const Icon(Icons.circle, size: 6),
+                                const SizedBox(width: 5)
+                              ],
+                              Text(StackCardsConfig.names[id],
+                                  style: TextStyle(
+                                      fontWeight: id == selected
+                                          ? FontWeight.bold
+                                          : FontWeight.normal)),
+                            ]),
+                          ))
+                  ]))),
+          IconButton(
+              tooltip: '设置首页卡片',
+              onPressed: _openCardPicker,
+              icon: const Icon(Icons.tune_rounded, size: 18)),
+        ]),
+      ]),
     );
   }
 

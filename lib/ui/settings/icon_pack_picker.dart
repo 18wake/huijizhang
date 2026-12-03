@@ -126,14 +126,16 @@ class IconPackPicker extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: <Widget>[
-                Text(
+                Flexible(
+                    child: Text(
                   name,
+                  textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                     color: selected ? AppTheme.primary : scheme.onSurface,
                   ),
-                ),
+                )),
                 if (selected) ...<Widget>[
                   const SizedBox(width: 4),
                   const Icon(

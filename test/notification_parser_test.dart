@@ -1,5 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:huijizhang/core/constants/categories.dart';
+import 'package:huijizhang/data/services/notification_ad_exceptions.dart';
+import 'package:huijizhang/data/services/notification_filter_rules.dart';
 import 'package:huijizhang/data/services/notification_parser.dart';
 
 /// 通知解析器纯逻辑测试：金额/方向/分类/商户/来源。
@@ -59,8 +63,7 @@ void main() {
       final c = parse(
         pkg: 'com.android.mms',
         title: '工商银行',
-        body:
-            '您尾号1234的储蓄卡10月16日14:30支出(消费)人民币30.00元，余额123.45元',
+        body: '您尾号1234的储蓄卡10月16日14:30支出(消费)人民币30.00元，余额123.45元',
       );
       expect(c, isNotNull);
       expect(c!.amount, 30.0);
@@ -235,14 +238,125 @@ void main() {
     });
 
     test('skipReason 口径', () {
-      expect(NotificationParser.skipReason('支付成功30元'), isNull);
       expect(
-        NotificationParser.skipReason('限时抢购，最高立减50元'),
+        NotificationParser.skipReason('支付成功30元'),
+        isNull,
+      );
+      expect(
+        NotificationParser.skipReason(
+          '限时抢购，最高立减50元',
+        ),
         '广告/推销通知',
       );
       expect(
-        NotificationParser.skipReason('你有一笔订单待支付30元'),
+        NotificationParser.skipReason(
+          '你有一笔订单待支付30元',
+        ),
         '待支付/还款提醒（未发生交易）',
+      );
+    });
+
+    test('支付宝积分金额绕过营销词，其他应用和待支付仍过滤', () {
+      const text = '积分兑换，限时活动，支付金额¥12.00';
+      expect(
+        NotificationParser.skipReason(
+          text,
+          packageName: 'com.eg.android.AlipayGphone',
+        ),
+        isNull,
+      );
+      expect(
+        NotificationParser.parse(
+          packageName: 'com.eg.android.AlipayGphone',
+          title: '支付宝',
+          body: text,
+          time: DateTime(2026, 12, 3),
+        ),
+        isNotNull,
+      );
+      expect(
+        NotificationParser.skipReason(
+          text,
+          packageName: 'com.tencent.mm',
+        ),
+        '广告/推销通知',
+      );
+      expect(
+        NotificationParser.skipReason(
+          '积分兑换待支付¥12.00',
+          packageName: 'com.eg.android.AlipayGphone',
+        ),
+        '待支付/还款提醒（未发生交易）',
+      );
+    });
+
+    test('自定义应用例外只放行指定应用的营销词', () {
+      const text = '积分活动，限时福利，金额¥12.00';
+      const rules = <String, List<String>>{
+        'com.example.wallet': <String>['积分'],
+      };
+      expect(
+        NotificationParser.skipReason(
+          text,
+          packageName: 'com.example.wallet',
+          adExceptions: rules,
+        ),
+        isNull,
+      );
+      expect(
+        NotificationParser.skipReason(
+          text,
+          packageName: 'com.tencent.mm',
+          adExceptions: rules,
+        ),
+        '广告/推销通知',
+      );
+      expect(
+        NotificationParser.skipReason(
+          '积分兑换待支付¥12.00',
+          packageName: 'com.example.wallet',
+          adExceptions: rules,
+        ),
+        '待支付/还款提醒（未发生交易）',
+      );
+    });
+
+    test('应用例外配置可区分未设置、显式清空与损坏数据', () {
+      expect(
+        NotificationAdExceptions.decode(null),
+        NotificationAdExceptions.defaults,
+      );
+      expect(NotificationAdExceptions.decode('{}'), isEmpty);
+      expect(
+        NotificationAdExceptions.decode('{bad json'),
+        NotificationAdExceptions.defaults,
+      );
+    });
+
+    test('共享规则覆盖交易提醒与立即领取，防止两端规则漂移', () {
+      final shared = NotificationFilterRules.decode(
+        File(NotificationFilterRules.assetPath).readAsStringSync(),
+      );
+      expect(shared.paymentDoneKeywords, contains('交易提醒'));
+      expect(shared.adKeywords, contains('立即领取'));
+      expect(NotificationFilterRules.builtIn.adKeywords, shared.adKeywords);
+      expect(
+        NotificationFilterRules.builtIn.pendingKeywords,
+        shared.pendingKeywords,
+      );
+      expect(
+        NotificationFilterRules.builtIn.paymentDoneKeywords,
+        shared.paymentDoneKeywords,
+      );
+      expect(
+        parse(title: '交易提醒', body: '红包支付0.01元，点击查看详情'),
+        isNotNull,
+      );
+      expect(
+        NotificationParser.skipReason(
+          '立即领取30元优惠券',
+        ),
+        '广告/推销通知',
       );
     });
   });

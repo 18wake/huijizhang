@@ -57,7 +57,7 @@ internal class UiNode(
             maxDepth: Int,
             maxNodes: Int,
         ) {
-            if (node == null || depth > maxDepth || out.size >= maxNodes) return
+            if (node == null || !node.isVisibleToUser || depth > maxDepth || out.size >= maxNodes) return
             if (windowId != null && node.windowId != windowId) return
 
             val text = node.text?.toString()?.trim().orEmpty()

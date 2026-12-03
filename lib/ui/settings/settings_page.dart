@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import 'icon_pack_picker.dart';
+import 'notification_ad_exceptions_page.dart';
 import 'ai_smart_match_preference.dart';
 import 'auto_record_switch_preference.dart';
 import 'silent_record_preference.dart';
@@ -30,6 +31,7 @@ import '../common/app_toast.dart';
 import '../common/app_dialog.dart';
 import '../common/hero_kit.dart';
 import 'about_page.dart';
+import '../onboarding/onboarding_page.dart';
 
 /// 设置：大标题 + 渐变品牌 Hero 卡 + 彩色图标分组列表。
 ///
@@ -131,10 +133,22 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           _gap(),
+          _group(context, '使用引导', <Widget>[
+            _Row(
+                icon: Icons.explore_outlined,
+                tint: scheme.primary,
+                title: '权限与图标设置',
+                subtitle: '重新查看授权说明，选择图标风格',
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (guideContext) => OnboardingPage(
+                          onComplete: () => Navigator.of(guideContext).pop()),
+                    ))),
+          ]),
+          _gap(),
           _group(context, '外观', <Widget>[
             MiuixSwitchPreference(
-              startAction: _tintedIcon(context, Icons.dark_mode_outlined,
-                  const Color(0xFF6366F1)),
+              startAction: _tintedIcon(
+                  context, Icons.dark_mode_outlined, const Color(0xFF6366F1)),
               title: '暗黑模式',
               summary: '切换深色配色（也可跟随系统）',
               value: settings.isDarkModeOn,
@@ -149,8 +163,7 @@ class _SettingsPageState extends State<SettingsPage> {
               startAction: _tintedIcon(
                   context, Icons.lock_outline, const Color(0xFFF59E0B)),
               title: '密码锁',
-              summary:
-                  settings.lockEnabled ? '已启用 · 启动时需输入 4 位数字密码' : '未启用',
+              summary: settings.lockEnabled ? '已启用 · 启动时需输入 4 位数字密码' : '未启用',
               value: settings.lockEnabled,
               onChanged: (value) => _toggleLock(context, settings, value),
             ),
@@ -158,9 +171,10 @@ class _SettingsPageState extends State<SettingsPage> {
           _gap(),
           _group(context, '自动记账', <Widget>[
             AutoRecordSwitchPreference(
-              startAction: _tintedIcon(context, Icons.accessibility_new,
-                  const Color(0xFF10B981)),
-              onChanged: (value) => _toggleAutoRecord(context, autoOf(context), value),
+              startAction: _tintedIcon(
+                  context, Icons.accessibility_new, const Color(0xFF10B981)),
+              onChanged: (value) =>
+                  _toggleAutoRecord(context, autoOf(context), value),
             ),
             _divider(),
             SilentRecordPreference(masterEnabled: autoOf(context).enabled),
@@ -169,16 +183,20 @@ class _SettingsPageState extends State<SettingsPage> {
               icon: Icons.accessibility,
               tint: const Color(0xFF10B981),
               title: '无障碍服务',
-              subtitle: switch ((autoOf(context).a11yEnabled, autoOf(context).a11yConnected)) {
-                (false, _) =>
-                  '未授权 · 需在系统无障碍设置中开启「汇记账无障碍自动记账」',
+              subtitle: switch ((
+                autoOf(context).a11yEnabled,
+                autoOf(context).a11yConnected
+              )) {
+                (false, _) => '未授权 · 需在系统无障碍设置中开启「汇记账无障碍自动记账」',
                 (true, true) => '已授权 · 服务运行中，支付完成页将自动抓取入账',
                 (true, false) => '已授权 · 服务未连接，可在系统设置中关闭再重新开启',
               },
               trailing: autoOf(context).a11yEnabled
                   ? (autoOf(context).a11yConnected
-                      ? const Icon(Icons.check_circle, color: Colors.green, size: 20)
-                      : const Icon(Icons.error_outline, color: Colors.orange, size: 20))
+                      ? const Icon(Icons.check_circle,
+                          color: Colors.green, size: 20)
+                      : const Icon(Icons.error_outline,
+                          color: Colors.orange, size: 20))
                   : TextButton(
                       onPressed: () =>
                           _openAccessibilitySettings(context, autoOf(context)),
@@ -199,7 +217,8 @@ class _SettingsPageState extends State<SettingsPage> {
               trailing: autoOf(context).overlayEnabled
                   ? null
                   : TextButton(
-                      onPressed: () => _openOverlaySettings(context, autoOf(context)),
+                      onPressed: () =>
+                          _openOverlaySettings(context, autoOf(context)),
                       child: const Text('去授权'),
                     ),
               onTap: autoOf(context).overlayEnabled
@@ -222,7 +241,9 @@ class _SettingsPageState extends State<SettingsPage> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.chevron_right, size: 18),
-              onTap: autoOf(context).busy ? null : () => _syncNow(context, autoOf(context)),
+              onTap: autoOf(context).busy
+                  ? null
+                  : () => _syncNow(context, autoOf(context)),
             ),
             _divider(),
             _Row(
@@ -231,6 +252,16 @@ class _SettingsPageState extends State<SettingsPage> {
               title: '跳过记录',
               subtitle: '查看未入账的页面（解析失败 / 重复），用于排查漏记',
               onTap: () => _showSkipLog(context),
+            ),
+            _divider(),
+            _Row(
+              icon: Icons.filter_alt_off_outlined,
+              tint: const Color(0xFFF59E0B),
+              title: '应用识别例外',
+              subtitle: '按应用设置营销词例外，例如“支付宝 + 积分”',
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => const NotificationAdExceptionsPage(),
+              )),
             ),
             _divider(),
             _Row(
@@ -273,8 +304,8 @@ class _SettingsPageState extends State<SettingsPage> {
             GestureDetector(
               onLongPress: () => _showAiScenes(context),
               child: MiuixSwitchPreference(
-                startAction: _tintedIcon(
-                    context, Icons.auto_awesome_outlined, const Color(0xFF8B5CF6)),
+                startAction: _tintedIcon(context, Icons.auto_awesome_outlined,
+                    const Color(0xFF8B5CF6)),
                 title: 'AI 增强',
                 summary: '用你接入的大模型精析支付页面、生成图标（长按查看 AI 生效场景）',
                 value: _aiConfig.enabled,
@@ -382,8 +413,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   String get _aiConfigSummary {
     if (!_aiConfig.configured) return '未配置 · 填写提供商名称与 Token 后可用';
-    final provider =
-        _aiConfig.provider.isEmpty ? '自定义' : _aiConfig.provider;
+    final provider = _aiConfig.provider.isEmpty ? '自定义' : _aiConfig.provider;
     final status = _aiConfig.enabled ? '已开启' : '已配置 · 未开启';
     return '$status · $provider（${_aiConfig.model}）';
   }
@@ -585,7 +615,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 child: SingleChildScrollView(
                   child: SelectableText(
                     text.isEmpty ? '暂无日志' : text,
-                    style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+                    style:
+                        const TextStyle(fontSize: 12, fontFamily: 'monospace'),
                   ),
                 ),
               ),
@@ -682,8 +713,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     ? const Center(child: Text('暂无跳过记录'))
                     : ListView.separated(
                         itemCount: log.length,
-                        separatorBuilder: (_, __) =>
-                            const Divider(height: 1),
+                        separatorBuilder: (_, __) => const Divider(height: 1),
                         itemBuilder: (itemContext, index) {
                           final entry = log[index];
                           final time = entry['time'] is int
@@ -991,8 +1021,7 @@ class _SettingsPageState extends State<SettingsPage> {
         final buffer = StringBuffer();
         var any = false;
         for (final row in rows) {
-          final cells =
-              (row as List<dynamic>).map(_cellText).toList();
+          final cells = (row as List<dynamic>).map(_cellText).toList();
           if (cells.every((c) => c.isEmpty)) continue;
           buffer.writeln(cells.join('\t'));
           any = true;
@@ -1020,7 +1049,8 @@ class _SettingsPageState extends State<SettingsPage> {
     } else if (v is BoolCellValue) {
       text = v.value ? '是' : '否';
     } else if (v is DateTimeCellValue) {
-      text = '${v.year}-${v.month}-${v.day} ${v.hour}:${v.minute.toString().padLeft(2, '0')}:${v.second.toString().padLeft(2, '0')}';
+      text =
+          '${v.year}-${v.month}-${v.day} ${v.hour}:${v.minute.toString().padLeft(2, '0')}:${v.second.toString().padLeft(2, '0')}';
     } else if (v is DateCellValue) {
       text = '${v.year}-${v.month}-${v.day}';
     } else if (v is TimeCellValue) {
@@ -1150,14 +1180,14 @@ class _Row extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final leading = Container(
-          width: 32,
-          height: 32,
-          decoration: BoxDecoration(
-            color: tint.withValues(alpha: 0.14),
-            borderRadius: BorderRadius.circular(9),
-          ),
-          child: Icon(icon, size: 18, color: tint),
-        );
+      width: 32,
+      height: 32,
+      decoration: BoxDecoration(
+        color: tint.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Icon(icon, size: 18, color: tint),
+    );
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
