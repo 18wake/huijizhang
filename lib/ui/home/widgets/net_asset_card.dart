@@ -6,6 +6,7 @@ import '../../../data/repositories/asset_repository.dart';
 import '../../../data/repositories/wallet_repository.dart';
 import '../../../state/home_controller.dart';
 import '../../common/hero_kit.dart';
+import '../home_palette.dart';
 
 /// 资产条目（总资产卡右侧展示用）。
 class AssetEntry {
@@ -52,107 +53,120 @@ class NetAssetCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return HeroCard(
-      padding: compact
-          ? const EdgeInsets.fromLTRB(16, 12, 16, 12)
-          : const EdgeInsets.all(20),
-      child: compact ? _compactBody(context) : _fullBody(),
-    );
+    if (compact) {
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      return Ink(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: dark
+                ? const [Color(0xFF253B65), Color(0xFF172844)]
+                : const [Color(0xFFDEE9FF), Color(0xFFF0F5FF)],
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+          child: _compactBody(context),
+        ),
+      );
+    }
+    return HeroCard(padding: const EdgeInsets.all(20), child: _fullBody());
   }
 
   Widget _compactBody(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final accent = HomePalette.accent(context);
+    final showRatio = total > 0 && liquid >= 0 && liquid <= total;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        Row(
-          children: <Widget>[
-            const Text(
-              '总资产',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: Colors.white70,
-              ),
-            ),
-            const Spacer(),
-            Container(
-              width: 30,
-              height: 30,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.18),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.account_balance_wallet_outlined,
-                size: 17,
-                color: Colors.white,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: <Widget>[
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      Fmt.money(total),
-                      style: const TextStyle(
-                        fontSize: 24,
-                        height: 1.1,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.4,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '流动资产 ${Fmt.money(liquid)}',
-                    style: TextStyle(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(children: [
+          Expanded(
+              child: Text('总资产',
+                  style: TextStyle(
                       fontSize: 12,
-                      color: Colors.white.withValues(alpha: 0.72),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (entries.isNotEmpty) ...<Widget>[
-              const SizedBox(width: 12),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 132),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    for (final AssetEntry e in entries.take(3))
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Text(
-                          '${e.name} ${Fmt.money(e.value)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            height: 1.2,
-                            color: Colors.white.withValues(alpha: 0.85),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurfaceVariant))),
+          Text('资产明细', style: TextStyle(fontSize: 12, color: accent)),
+          Icon(Icons.chevron_right, size: 18, color: accent),
+        ]),
+        const SizedBox(height: 8),
+        Expanded(
+            child: Row(children: [
+          Expanded(
+              child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('资产合计',
+                  style:
+                      TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+              const SizedBox(height: 4),
+              FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(Fmt.money(total),
+                      style: TextStyle(
+                          fontSize: 29,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -.5,
+                          color: scheme.onSurface))),
             ],
+          )),
+          const SizedBox(width: 10),
+          Semantics(
+            label: showRatio
+                ? '流动资产占总资产 ${(liquid / total * 100).toStringAsFixed(0)}%'
+                : '资产概览',
+            child: SizedBox(
+                width: 64,
+                height: 64,
+                child: Stack(alignment: Alignment.center, children: [
+                  if (showRatio)
+                    SizedBox.expand(
+                        child: CircularProgressIndicator(
+                            value: liquid / total,
+                            strokeWidth: 6,
+                            strokeCap: StrokeCap.round,
+                            color: accent,
+                            backgroundColor: accent.withValues(alpha: .15)))
+                  else
+                    Container(
+                        decoration: BoxDecoration(
+                            color: accent.withValues(alpha: .12),
+                            shape: BoxShape.circle)),
+                  Icon(Icons.account_balance_wallet_outlined,
+                      size: 23, color: accent),
+                ])),
+          ),
+        ])),
+        Divider(height: 1, color: accent.withValues(alpha: .16)),
+        const SizedBox(height: 8),
+        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Expanded(
+              child: Text('流动资产 ${Fmt.money(liquid)}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style:
+                      TextStyle(fontSize: 12, color: scheme.onSurfaceVariant))),
+          if (entries.isNotEmpty) ...[
+            const SizedBox(width: 8),
+            Flexible(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                  for (final entry in entries.take(3))
+                    Text('${entry.name} ${Fmt.money(entry.value)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                            fontSize: 10, color: scheme.onSurfaceVariant)),
+                ])),
           ],
-        ),
+        ]),
       ],
     );
   }
@@ -215,6 +229,7 @@ class LiveNetAssetCard extends StatefulWidget {
 
 class _LiveNetAssetCardState extends State<LiveNetAssetCard> {
   bool _loading = true;
+  bool _failed = false;
   double _liquid = 0;
   double _total = 0;
   List<AssetEntry> _entries = const <AssetEntry>[];
@@ -268,17 +283,35 @@ class _LiveNetAssetCardState extends State<LiveNetAssetCard> {
         _total = liquid + assetsTotal;
         _entries = topAssetEntries(assets);
         _loading = false;
+        _failed = false;
       });
     } catch (_) {
       if (mounted) {
-        setState(() => _loading = false);
+        setState(() {
+          _loading = false;
+          _failed = true;
+        });
       }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_failed) {
+      return Center(
+        child: TextButton.icon(
+          onPressed: _reload,
+          icon: const Icon(Icons.refresh),
+          label: const Text('资产加载失败，重试'),
+        ),
+      );
+    }
     if (_loading) {
+      if (widget.compact) {
+        return Center(
+            child: CircularProgressIndicator(
+                color: HomePalette.accent(context), strokeWidth: 2));
+      }
       // 堆叠卡需要稳定高度：首次加载给白色圈占位，不缩成 0。
       return HeroCard(
         padding: widget.compact

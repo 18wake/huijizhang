@@ -28,8 +28,8 @@ class CategoryIconMirror {
         if (png != null) icons[name] = base64Encode(png);
       }
       if (icons.isEmpty) return;
-      await _channel.invokeMethod('syncCategoryIcons',
-          <String, Object?>{'json': jsonEncode(icons)});
+      await _channel.invokeMethod(
+          'syncCategoryIcons', <String, Object?>{'json': jsonEncode(icons)});
     } catch (_) {}
   }
 
@@ -43,10 +43,11 @@ class CategoryIconMirror {
         svg = AiIconRegistry.svgOf(name);
       } else {
         final resolved = AppIcons.has(name) ? name : AppIcons.fallback;
-        svg = await rootBundle.loadString(AppIcons.asset(resolved));
-        // 品牌色优先；material 包下未指定色的图标用浅蓝着色（与 App 内一致）。
-        final c = AppIcons.brandColors[resolved] ??
-            (AppIcons.coveredByPack(resolved) ? AppIcons.materialTint : null);
+        final pack = AppIcons.pack;
+        svg = AppIcons.lineSvg(resolved, iconPack: pack) ??
+            await rootBundle
+                .loadString(AppIcons.asset(resolved, iconPack: pack));
+        final c = AppIcons.tintOf(resolved, iconPack: pack);
         tint = c == null ? null : ui.Color(c.toARGB32());
       }
       if (svg == null) return null;

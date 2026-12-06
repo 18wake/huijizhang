@@ -45,8 +45,9 @@ Future<T?> showAppDialog<T>(
             color: Colors.black.withValues(alpha: 0.32),
             alignment: Alignment.center,
             child: GestureDetector(
-              onTap:
-                  barrierDismissible ? () => Navigator.of(dialogContext).pop() : null,
+              onTap: barrierDismissible
+                  ? () => Navigator.of(dialogContext).pop()
+                  : null,
               behavior: HitTestBehavior.opaque,
               child: Padding(
                 padding: EdgeInsets.fromLTRB(
@@ -58,19 +59,16 @@ Future<T?> showAppDialog<T>(
                 child: GestureDetector(
                   onTap: () {},
                   child: ScaleTransition(
-                    scale:
-                        Tween<double>(begin: 0.94, end: 1).animate(curve),
+                    scale: Tween<double>(begin: 0.94, end: 1).animate(curve),
                     alignment: Alignment.center,
                     child: Material(
-                      color:
-                          isDark ? const Color(0xFF1E242E) : Colors.white,
+                      color: isDark ? const Color(0xFF141B28) : Colors.white,
                       elevation: 0,
                       borderRadius: BorderRadius.circular(24),
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 340),
                         child: Padding(
-                          padding:
-                              const EdgeInsets.fromLTRB(20, 20, 20, 14),
+                          padding: const EdgeInsets.fromLTRB(20, 20, 20, 14),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -106,7 +104,9 @@ Future<T?> showAppDialog<T>(
                                 Row(
                                   mainAxisAlignment: MainAxisAlignment.end,
                                   children: <Widget>[
-                                    for (var i = 0; i < actions(dialogContext).length; i++)
+                                    for (var i = 0;
+                                        i < actions(dialogContext).length;
+                                        i++)
                                       Padding(
                                         padding: EdgeInsets.only(
                                           left: i == 0 ? 0 : 8,

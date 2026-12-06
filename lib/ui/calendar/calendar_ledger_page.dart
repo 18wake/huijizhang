@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
 import 'package:intl/intl.dart';
-import 'package:lunar/lunar.dart';
 import 'package:provider/provider.dart';
 import 'package:table_calendar/table_calendar.dart';
 
@@ -15,20 +14,23 @@ import '../../state/home_controller.dart';
 import '../common/app_menu.dart';
 import '../common/hero_kit.dart';
 import '../common/wheel_date_picker.dart';
+import '../home/home_palette.dart';
 import '../quick_entry/quick_entry_sheet.dart';
 import '../transaction/transaction_detail_sheet.dart';
 
 /// 日历账本页（主页右上角日历图标进入）。
 ///
 /// 结构：AppBar（返回 / `2026.08 ▾` 月份选择 / 更多菜单）
-///      + 白色圆角日历卡片（自定义星期栏、农历/节气、当日结余联动、选中浅蓝高亮）
+///      + 白色圆角日历卡片（自定义星期栏、当日结余联动、选中浅蓝高亮）
 ///      + 底部统计面板（收&支 / 结余 / 收入 / 支出 分段 Tab + 月度数据）
 ///      + 双悬浮按钮（蓝色「+」记账、白色「今」回到今天）。
 ///
 /// 数据完全来自主 App 的本地账单库（TransactionRepository），
 /// 记一笔复用快速记账弹窗，删除走软删除，操作后主页同步刷新。
 class CalendarLedgerPage extends StatefulWidget {
-  const CalendarLedgerPage({super.key});
+  const CalendarLedgerPage({super.key, this.initialDate});
+
+  final DateTime? initialDate;
 
   @override
   State<CalendarLedgerPage> createState() => _CalendarLedgerPageState();
@@ -37,8 +39,10 @@ class CalendarLedgerPage extends StatefulWidget {
 class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
   static const List<String> _tabs = <String>['收&支', '收入', '支出'];
 
-  DateTime _focusedDay = DateTime.now();
-  DateTime? _selectedDay = DateTime.now();
+  late DateTime _focusedDay;
+  DateTime? _selectedDay;
+  int _loadRequest = 0;
+  bool _loadFailed = false;
 
   /// 当月账单（来自本地库）
   List<Transaction> _records = <Transaction>[];
@@ -59,10 +63,12 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
   @override
   void initState() {
     super.initState();
+    _focusedDay = widget.initialDate ?? DateTime.now();
+    _selectedDay = _focusedDay;
     final home = context.read<HomeController>();
     _home = home;
     home.addListener(_onDataChanged);
-    _loadMonth(DateTime.now());
+    _loadMonth(_focusedDay);
   }
 
   @override
@@ -72,16 +78,30 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
   }
 
   void _onDataChanged() {
-    _loadMonth(_focusedDay);
+    if (_home?.isLoading == false) _loadMonth(_focusedDay);
   }
 
   /// 拉取某月账单并重算：每日结余 + 月收入/支出/结余
   Future<void> _loadMonth(DateTime month) async {
     final repo = context.read<TransactionRepository>();
-    final rows = await repo.byMonth(month);
-    if (!mounted) {
+    final request = ++_loadRequest;
+    final bookId = _home?.bookId;
+    final List<Transaction> rows;
+    try {
+      rows = await repo.byMonth(month, bookId: bookId);
+    } catch (_) {
+      if (mounted && request == _loadRequest) {
+        setState(() {
+          _records = [];
+          _dayBalance.clear();
+          _monthIncome = 0;
+          _monthExpense = 0;
+          _loadFailed = true;
+        });
+      }
       return;
     }
+    if (!mounted || request != _loadRequest) return;
     var income = 0.0;
     var expense = 0.0;
     final balance = <String, double>{};
@@ -91,9 +111,7 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
       } else if (tx.isExpense) {
         expense += tx.amount;
       }
-      final net = tx.isIncome
-          ? tx.amount
-          : (tx.isExpense ? -tx.amount : 0.0);
+      final net = tx.isIncome ? tx.amount : (tx.isExpense ? -tx.amount : 0.0);
       if (tx.isIncome || tx.isExpense) {
         final key = Fmt.ymd(tx.billTime);
         balance[key] = (balance[key] ?? 0) + net;
@@ -106,6 +124,7 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
         ..addAll(balance);
       _monthIncome = income;
       _monthExpense = expense;
+      _loadFailed = false;
     });
   }
 
@@ -113,20 +132,27 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
-      backgroundColor:
-          isDark ? const Color(0xFF101318) : const Color(0xFFF5F6F8),
+      backgroundColor: HomePalette.background(context),
       appBar: _buildAppBar(context, isDark),
       body: Stack(
         children: <Widget>[
           SafeArea(
-            child: Column(
-              children: <Widget>[
-                _monthHeroCard(isDark),
-                const SizedBox(height: 12),
-                _calendarCard(isDark),
-                const SizedBox(height: 12),
-                Expanded(child: _statsCard(isDark)),
+            child: NestedScrollView(
+              headerSliverBuilder: (context, innerBoxIsScrolled) => [
+                SliverToBoxAdapter(child: _monthHeroCard(isDark)),
+                SliverToBoxAdapter(child: _calendarCard(isDark)),
+                const SliverToBoxAdapter(child: SizedBox(height: 12)),
               ],
+              body: LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  child: SizedBox(
+                    height: constraints.maxHeight < 300
+                        ? 300
+                        : constraints.maxHeight,
+                    child: _statsCard(isDark),
+                  ),
+                ),
+              ),
             ),
           ),
           Align(
@@ -145,13 +171,11 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
   // ------------------------------------------------------------------ AppBar
   PreferredSizeWidget _buildAppBar(BuildContext context, bool isDark) {
     return AppBar(
-      backgroundColor:
-          isDark ? const Color(0xFF101318) : const Color(0xFFF5F6F8),
+      backgroundColor: HomePalette.background(context),
       elevation: 0,
       leading: IconButton(
         icon: Icon(Icons.arrow_back_ios_new,
-            size: 18,
-            color: isDark ? Colors.white : const Color(0xFF3A4353)),
+            size: 18, color: isDark ? Colors.white : const Color(0xFF3A4353)),
         onPressed: () => Navigator.of(context).maybePop(),
       ),
       title: GestureDetector(
@@ -208,136 +232,136 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
   Widget _monthHeroCard(bool isDark) {
     final net = _monthIncome - _monthExpense;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-      child: HeroCard(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    DateFormat('yyyy年M月').format(_focusedDay),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+      child: Material(
+        color: HomePalette.summary(context),
+        borderRadius: BorderRadius.circular(20),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Expanded(
+                  child: Text(DateFormat('yyyy年M月').format(_focusedDay),
+                      style: const TextStyle(
+                          fontSize: 12, color: Color(0xFFE0E8FF)))),
+              TextButton(
+                  onPressed: _pickMonth,
+                  style: TextButton.styleFrom(foregroundColor: Colors.white),
+                  child: const Text('切换月份')),
+            ]),
+            const Text('本月结余',
+                style: TextStyle(color: Color(0xFFE0E8FF), fontSize: 12)),
+            FittedBox(
+                alignment: Alignment.centerLeft,
+                fit: BoxFit.scaleDown,
+                child: Text(Fmt.money(net),
                     style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-                const Spacer(),
-                GestureDetector(
-                  onTap: _pickMonth,
-                  child: Text(
-                    '切换月份',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Colors.white.withValues(alpha: 0.8),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Text(
-              '结余 ${net < 0 ? '-' : ''}¥${net.abs().toStringAsFixed(2)}',
-              style: const TextStyle(
-                fontSize: 24,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
-              ),
-            ),
+                        fontSize: 32,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white))),
             const SizedBox(height: 12),
-            Row(
-              children: <Widget>[
-                DotLabel(
-                  label: '收入 ¥${_monthIncome.toStringAsFixed(2)}',
-                  color: const Color(0xFFFFD5D3),
-                ),
-                const SizedBox(width: 14),
-                DotLabel(
-                  label: '支出 ¥${_monthExpense.toStringAsFixed(2)}',
-                  color: const Color(0xFFC8F7E4),
-                ),
-              ],
-            ),
-          ],
+            const Divider(color: Colors.white30),
+            Row(children: [
+              Expanded(child: _monthMetric('本月收入', _monthIncome)),
+              Expanded(child: _monthMetric('本月支出', _monthExpense)),
+            ]),
+          ]),
         ),
       ),
     );
   }
 
+  Widget _monthMetric(String label, double amount) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label,
+              style: const TextStyle(color: Color(0xFFE0E8FF), fontSize: 12)),
+          FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(Fmt.money(amount),
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700))),
+        ],
+      );
+
   Widget _calendarCard(bool isDark) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
       child: MiuixCard(
+        colors: MiuixCardColors(
+            color: HomePalette.surface(context),
+            contentColor: Theme.of(context).colorScheme.onSurface),
         cornerRadius: 16,
         insideMargin: const EdgeInsets.fromLTRB(6, 10, 6, 8),
         child: Column(
-        children: <Widget>[
-          _weekBar(isDark),
-          TableCalendar(
-            key: ValueKey<int>(_calendarKey),
-            firstDay: DateTime(2020, 1, 1),
-            lastDay: DateTime(2035, 12, 31),
-            focusedDay: _focusedDay,
-            calendarFormat: CalendarFormat.month,
-            startingDayOfWeek: StartingDayOfWeek.monday,
-            headerVisible: false,
-            daysOfWeekVisible: false,
-            rowHeight: 62,
-            availableCalendarFormats: const <CalendarFormat, String>{
-              CalendarFormat.month: '月',
-            },
-            selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
-            onDaySelected: (selectedDay, focusedDay) {
-              setState(() {
-                _selectedDay = selectedDay;
-                _focusedDay = focusedDay;
-              });
-            },
-            onPageChanged: (focusedDay) {
-              _focusedDay = focusedDay;
-              _loadMonth(focusedDay);
-            },
-            calendarStyle: CalendarStyle(
-              outsideDaysVisible: false,
-              cellAlignment: Alignment.center,
-              defaultTextStyle: TextStyle(
-                fontSize: 14,
-                color: isDark ? Colors.white : const Color(0xFF3A4353),
+          children: <Widget>[
+            _weekBar(isDark),
+            TableCalendar(
+              key: ValueKey<int>(_calendarKey),
+              firstDay: DateTime(2020, 1, 1),
+              lastDay: DateTime(2035, 12, 31),
+              focusedDay: _focusedDay,
+              calendarFormat: CalendarFormat.month,
+              startingDayOfWeek: StartingDayOfWeek.monday,
+              headerVisible: false,
+              daysOfWeekVisible: false,
+              rowHeight: 62,
+              availableCalendarFormats: const <CalendarFormat, String>{
+                CalendarFormat.month: '月',
+              },
+              selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
+              onDaySelected: (selectedDay, focusedDay) {
+                setState(() {
+                  _selectedDay = selectedDay;
+                  _focusedDay = focusedDay;
+                });
+              },
+              onPageChanged: (focusedDay) {
+                setState(() {
+                  _focusedDay = focusedDay;
+                  _selectedDay =
+                      DateUtils.isSameMonth(focusedDay, DateTime.now())
+                          ? DateUtils.dateOnly(DateTime.now())
+                          : DateTime(focusedDay.year, focusedDay.month);
+                });
+                _loadMonth(focusedDay);
+              },
+              calendarStyle: CalendarStyle(
+                outsideDaysVisible: false,
+                cellAlignment: Alignment.center,
+                defaultTextStyle: TextStyle(
+                  fontSize: 14,
+                  color: isDark ? Colors.white : const Color(0xFF3A4353),
+                ),
+                weekendTextStyle: TextStyle(
+                  fontSize: 14,
+                  color: isDark ? Colors.white : const Color(0xFF3A4353),
+                ),
+                selectedDecoration: const BoxDecoration(),
+                todayDecoration: const BoxDecoration(),
               ),
-              weekendTextStyle: TextStyle(
-                fontSize: 14,
-                color: isDark ? Colors.white : const Color(0xFF3A4353),
+              calendarBuilders: CalendarBuilders(
+                defaultBuilder: (context, day, focusedDay) => _dayCell(day,
+                    selected: false, today: false, isDark: isDark),
+                todayBuilder: (context, day, focusedDay) =>
+                    _dayCell(day, selected: false, today: true, isDark: isDark),
+                selectedBuilder: (context, day, focusedDay) => _dayCell(
+                  day,
+                  selected: true,
+                  today: isSameDay(day, DateTime.now()),
+                  isDark: isDark,
+                ),
+                outsideBuilder: (context, day, focusedDay) =>
+                    const SizedBox.shrink(),
               ),
-              selectedDecoration: const BoxDecoration(),
-              todayDecoration: const BoxDecoration(),
             ),
-            calendarBuilders: CalendarBuilders(
-              defaultBuilder: (context, day, focusedDay) =>
-                  _dayCell(day, selected: false, today: false, isDark: isDark),
-              todayBuilder: (context, day, focusedDay) =>
-                  _dayCell(day, selected: false, today: true, isDark: isDark),
-              selectedBuilder: (context, day, focusedDay) => _dayCell(
-                day,
-                selected: true,
-                today: isSameDay(day, DateTime.now()),
-                isDark: isDark,
-              ),
-              outsideBuilder: (context, day, focusedDay) =>
-                  const SizedBox.shrink(),
-            ),
-          ),
-        ],
-      ),
+          ],
+        ),
       ),
     );
   }
@@ -368,14 +392,21 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
     );
   }
 
-  /// 日历单元格：公历日期 + 农历/节气 + 当日结余（有账单时）。
+  /// 日历单元格：公历日期与当天收入减支出。
   Widget _dayCell(
     DateTime day, {
     required bool selected,
     required bool today,
     required bool isDark,
   }) {
-    final double? net = _dayBalance[Fmt.ymd(day)];
+    final net = ((_dayBalance[Fmt.ymd(day)] ?? 0) * 100).round() / 100;
+    final netText =
+        _loadFailed ? '—' : '${net > 0 ? '+' : ''}${net.toStringAsFixed(2)}';
+    final balanceColor = net > 0
+        ? HomePalette.accent(context)
+        : net < 0
+            ? Theme.of(context).colorScheme.onSurface
+            : Theme.of(context).colorScheme.onSurfaceVariant;
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
       // 固定尺寸：所有日期的高亮背景完全一致（避免按内容宽度缩成椭圆）
@@ -405,47 +436,22 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
             ),
           ),
           const SizedBox(height: 1),
-          Text(
-            _lunarText(day),
-            style: TextStyle(
-              fontSize: 9,
-              color: isDark ? Colors.white38 : const Color(0xFFB0B8C4),
-            ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  netText,
+                  semanticsLabel: _loadFailed ? '结余未加载' : '结余 $netText',
+                  style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w600,
+                      color: balanceColor),
+                )),
           ),
-          if (net != null) ...<Widget>[
-            const SizedBox(height: 1),
-            Text(
-              net > 0
-                  ? '+${net.toStringAsFixed(2)}'
-                  : (net < 0 ? '-${net.abs().toStringAsFixed(2)}' : '0.00'),
-              style: TextStyle(
-                fontSize: 8.5,
-                fontWeight: FontWeight.w600,
-                color: net > 0
-                    ? const Color(0xFFD64541) // 正数 / 收入方向：红色
-                    : (net < 0
-                        ? const Color(0xFF1FA971) // 负数 / 支出方向：绿色
-                        : (isDark ? Colors.white38 : const Color(0xFF98A2B3))),
-              ),
-            ),
-          ],
         ],
       ),
     );
-  }
-
-  /// 公历 → 农历（或节气）文本，如「初四」「立秋」。
-  String _lunarText(DateTime day) {
-    try {
-      final Lunar lunar = Lunar.fromDate(day);
-      final String jieQi = lunar.getJieQi();
-      if (jieQi.isNotEmpty) {
-        return jieQi;
-      }
-      return lunar.getDayInChinese();
-    } catch (_) {
-      return '';
-    }
   }
 
   // --------------------------------------------------------- 底部统计面板
@@ -457,100 +463,110 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       child: MiuixCard(
+        colors: MiuixCardColors(
+            color: HomePalette.surface(context),
+            contentColor: Theme.of(context).colorScheme.onSurface),
         cornerRadius: 16,
         insideMargin: const EdgeInsets.fromLTRB(12, 14, 12, 0),
         child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          // 分段式 Tab：收&支 / 收入 / 支出（过滤下方当日账单）
-          AnimatedSegmentedControl(
-            labels: _tabs,
-            index: _tabIndex,
-            onChanged: (i) => setState(() => _tabIndex = i),
-          ),
-          const SizedBox(height: 12),
-          // 月度数据：仅「收&支」Tab 显示整行小字
-          if (_tabIndex == 0) ...<Widget>[
-            Text(
-              '月收入:${_monthIncome.toStringAsFixed(2)}, '
-              '月支出:${_monthExpense.toStringAsFixed(2)}, '
-              '月结余:${(_monthIncome - _monthExpense).toStringAsFixed(2)}',
-              style: TextStyle(
-                fontSize: 13,
-                color: isDark ? Colors.white70 : const Color(0xFF5B6472),
-              ),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            // 分段式 Tab：收&支 / 收入 / 支出（过滤下方当日账单）
+            AnimatedSegmentedControl(
+              labels: _tabs,
+              index: _tabIndex,
+              onChanged: (i) => setState(() => _tabIndex = i),
             ),
-            const SizedBox(height: 10),
-            Divider(
-              height: 1,
-              color: isDark ? Colors.white10 : const Color(0xFFEDF0F4),
-            ),
-          ],
-          // 日期（日总结余写在日期底下，且仅「收&支」Tab 显示）
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  selected == null
-                      ? '当日账单'
-                      : '${selected.month}月${selected.day}日 当日账单',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: isDark ? Colors.white : const Color(0xFF3A4353),
-                  ),
+            const SizedBox(height: 12),
+            // 月度数据：仅「收&支」Tab 显示整行小字
+            if (_tabIndex == 0) ...<Widget>[
+              Text(
+                '月收入:${_monthIncome.toStringAsFixed(2)}, '
+                '月支出:${_monthExpense.toStringAsFixed(2)}, '
+                '月结余:${(_monthIncome - _monthExpense).toStringAsFixed(2)}',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: isDark ? Colors.white70 : const Color(0xFF5B6472),
                 ),
-                if (_tabIndex == 0) ...<Widget>[
-                  const SizedBox(height: 4),
+              ),
+              const SizedBox(height: 10),
+              Divider(
+                height: 1,
+                color: isDark ? Colors.white10 : const Color(0xFFEDF0F4),
+              ),
+            ],
+            // 日期（日总结余写在日期底下，且仅「收&支」Tab 显示）
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
                   Text(
-                    '日总结余 ${dayNet > 0 ? '+' : (dayNet < 0 ? '-' : '')}'
-                    '${dayNet.abs().toStringAsFixed(2)}',
+                    selected == null
+                        ? '当日账单'
+                        : '${selected.month}月${selected.day}日 当日账单',
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: 13,
                       fontWeight: FontWeight.w600,
-                      color: dayNet > 0
-                          ? const Color(0xFFD64541) // 正数 / 收入方向：红色
-                          : (dayNet < 0
-                              ? const Color(0xFF1FA971) // 负数 / 支出方向：绿色
-                              : (isDark
-                                  ? Colors.white38
-                                  : const Color(0xFF98A2B3))),
+                      color: isDark ? Colors.white : const Color(0xFF3A4353),
                     ),
                   ),
-                ],
-              ],
-            ),
-          ),
-          // 当日账单列表（按当前 Tab 过滤）
-          Expanded(
-            child: dayRecords.isEmpty
-                ? Center(
-                    child: Text(
-                      _emptyDayText,
+                  if (_tabIndex == 0) ...<Widget>[
+                    const SizedBox(height: 4),
+                    Text(
+                      '日总结余 ${dayNet > 0 ? '+' : (dayNet < 0 ? '-' : '')}'
+                      '${dayNet.abs().toStringAsFixed(2)}',
                       style: TextStyle(
-                        fontSize: 13,
-                        color:
-                            isDark ? Colors.white38 : const Color(0xFF98A2B3),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: dayNet > 0
+                            ? const Color(0xFFD64541) // 正数 / 收入方向：红色
+                            : (dayNet < 0
+                                ? const Color(0xFF1FA971) // 负数 / 支出方向：绿色
+                                : (isDark
+                                    ? Colors.white38
+                                    : const Color(0xFF98A2B3))),
                       ),
                     ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.only(bottom: 120),
-                    itemCount: dayRecords.length,
-                    separatorBuilder: (context, index) => Divider(
-                      height: 1,
-                      indent: 50,
-                      color:
-                          isDark ? Colors.white10 : const Color(0xFFEDF0F4),
-                    ),
-                    itemBuilder: (context, index) =>
-                        _recordTile(dayRecords[index], isDark),
-                  ),
-          ),
-        ],
-      ),
+                  ],
+                ],
+              ),
+            ),
+            // 当日账单列表（按当前 Tab 过滤）
+            Expanded(
+              child: _loadFailed
+                  ? ListView(children: [
+                      Center(
+                          child: TextButton(
+                              onPressed: () => _loadMonth(_focusedDay),
+                              child: const Text('账单加载失败，重试')))
+                    ])
+                  : dayRecords.isEmpty
+                      ? ListView(children: [
+                          Center(
+                              child: Text(_emptyDayText,
+                                  style: TextStyle(
+                                      fontSize: 13,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant)))
+                        ])
+                      : ListView.separated(
+                          padding: const EdgeInsets.only(bottom: 120),
+                          itemCount: dayRecords.length,
+                          separatorBuilder: (context, index) => Divider(
+                            height: 1,
+                            indent: 50,
+                            color: isDark
+                                ? Colors.white10
+                                : const Color(0xFFEDF0F4),
+                          ),
+                          itemBuilder: (context, index) =>
+                              _recordTile(dayRecords[index], isDark),
+                        ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -613,8 +629,7 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
                     style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w500,
-                      color:
-                          isDark ? Colors.white : const Color(0xFF1F2733),
+                      color: isDark ? Colors.white : const Color(0xFF1F2733),
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -625,9 +640,7 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 11,
-                      color: isDark
-                          ? Colors.white38
-                          : const Color(0xFF98A2B3),
+                      color: isDark ? Colors.white38 : const Color(0xFF98A2B3),
                     ),
                   ),
                 ],
@@ -643,9 +656,7 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
                     ? AppTheme.income(isDark)
                     : (tx.isExpense
                         ? AppTheme.expense(isDark)
-                        : (isDark
-                            ? Colors.white
-                            : const Color(0xFF1F2733))),
+                        : (isDark ? Colors.white : const Color(0xFF1F2733))),
               ),
             ),
           ],
@@ -740,7 +751,7 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
 
   /// 蓝色「+」→ 复用快速记账弹窗（数字键盘 + 分类网格），保存后刷新
   Future<void> _addRecord() async {
-    await showQuickEntrySheet(context);
+    await showQuickEntrySheet(context, initialDate: _selectedDay);
     if (!mounted) {
       return;
     }
@@ -786,8 +797,7 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
                   padding: EdgeInsets.all(16),
                   child: Text(
                     '当月账单明细',
-                    style:
-                        TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                   ),
                 ),
                 Expanded(
@@ -810,7 +820,8 @@ class _CalendarLedgerPageState extends State<CalendarLedgerPage> {
                                 height: 38,
                                 child: Center(
                                   child: CategoryIcon(
-                                    name: CustomCategories.iconNameOfKey(tx.categoryIcon),
+                                    name: CustomCategories.iconNameOfKey(
+                                        tx.categoryIcon),
                                     size: 22,
                                   ),
                                 ),

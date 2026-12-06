@@ -33,7 +33,8 @@ class BillTile extends StatelessWidget {
             // 左：分类图标（彩色直出，无底座）
             CategoryIcon(
               name: CustomCategories.iconNameOfKey(tx.categoryIcon),
-              size: 30,
+              size: 35,
+              lineBadge: true,
             ),
             const SizedBox(width: 12),
             // 中：分类名称 + 时间 / 标签；备注在详情中查看
@@ -68,6 +69,10 @@ class BillTile extends StatelessWidget {
                       ),
                       if (tx.displaySourcePlatform.isNotEmpty)
                         Text('· ${tx.displaySourcePlatform}',
+                            style:
+                                TextStyle(fontSize: 12, color: secondaryText)),
+                      if (tx.wallet.isNotEmpty)
+                        Text('· ${tx.wallet}',
                             style:
                                 TextStyle(fontSize: 12, color: secondaryText)),
                       ..._tags(isDark),

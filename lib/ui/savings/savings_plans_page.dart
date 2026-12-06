@@ -13,7 +13,7 @@ import '../common/app_toast.dart';
 import '../common/floating_block.dart';
 import '../common/hero_kit.dart';
 import '../common/wheel_date_picker.dart';
-import '../home/widgets/day_group_header.dart';
+import '../home/home_palette.dart';
 
 /// ★ 存钱计划（二期）：目标进度 + 存钱入账 + 计划管理。
 ///
@@ -203,13 +203,13 @@ class _SavingsPlansPageState extends State<SavingsPlansPage> {
                   width: 42,
                   height: 42,
                   decoration: BoxDecoration(
-                    color: iconBackgroundOf(context),
+                    color: HomePalette.tint(context),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Icon(
                     Icons.savings_outlined,
                     size: 22,
-                    color: AppTheme.iconForeground(isDark),
+                    color: HomePalette.accent(context),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -346,7 +346,11 @@ class _SavingsPlansPageState extends State<SavingsPlansPage> {
             ),
           ),
           _badge(
-            plan.status == 2 ? '已达成' : plan.status == 0 ? '已终止' : '进行中',
+            plan.status == 2
+                ? '已达成'
+                : plan.status == 0
+                    ? '已终止'
+                    : '进行中',
             plan.status == 2
                 ? AppTheme.income(isDark)
                 : plan.status == 0
@@ -524,7 +528,8 @@ class _SavingsPlansPageState extends State<SavingsPlansPage> {
         children: <Widget>[
           _detailRow('目标金额', Fmt.money(plan.targetAmount)),
           _detailRow('已存金额', Fmt.money(plan.savedAmount)),
-          _detailRow('还差', plan.isAchieved ? '已达成 🎉' : Fmt.money(plan.remaining)),
+          _detailRow(
+              '还差', plan.isAchieved ? '已达成 🎉' : Fmt.money(plan.remaining)),
           _detailRow(
             '存钱方式',
             plan.planType == 'fixed' && plan.monthlyAmount != null

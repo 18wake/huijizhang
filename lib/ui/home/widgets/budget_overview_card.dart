@@ -11,6 +11,7 @@ import '../../../state/custom_categories.dart';
 import '../../../state/home_controller.dart';
 import '../../budget/budget_page.dart';
 import '../../common/hero_kit.dart';
+import '../home_palette.dart';
 
 /// 首页预算概览卡：紧跟在月度收支 Hero 卡下方，视觉语言一致
 /// （品牌渐变 + 白色大字 + 动画进度环 + 分类进度条）。
@@ -23,6 +24,7 @@ class BudgetOverviewCard extends StatefulWidget {
     required this.controller,
     this.compact = false,
     this.outerPadding = true,
+    this.strip = false,
   });
 
   final HomeController controller;
@@ -32,22 +34,23 @@ class BudgetOverviewCard extends StatefulWidget {
 
   /// 是否自带 20 水平外边距（弹层里关掉，由父级控制）。
   final bool outerPadding;
+  final bool strip;
 
   @override
   State<BudgetOverviewCard> createState() => _BudgetOverviewCardState();
 }
 
 class _BudgetOverviewCardState extends State<BudgetOverviewCard> {
-  late final BudgetRepository _repo;
   BudgetReport? _report;
   bool _loading = true;
-  DateTime _loadedMonth = DateTime.now();
+  bool _failed = false;
+  int _request = 0;
+  DateTime? _loadedMonth;
   int? _loadedBookId;
 
   @override
   void initState() {
     super.initState();
-    _repo = context.read<BudgetRepository>();
     widget.controller.addListener(_onHomeChanged);
     _reload();
   }
@@ -70,18 +73,8 @@ class _BudgetOverviewCardState extends State<BudgetOverviewCard> {
 
   /// 首页月份切换 / 记账刷新后同步重载（loadMonth 会 notify 两次，只在收尾加载）。
   void _onHomeChanged() {
-    if (widget.controller.isLoading) {
-      return;
-    }
-    final monthChanged = !_isSameMonth(widget.controller.month, _loadedMonth);
-    final bookChanged = widget.controller.bookId != _loadedBookId;
-    if (monthChanged || bookChanged || _report == null) {
-      _reload();
-    }
+    if (!widget.controller.isLoading) _reload();
   }
-
-  bool _isSameMonth(DateTime a, DateTime b) =>
-      a.year == b.year && a.month == b.month;
 
   int? _resolveBookId() {
     final homeBook = widget.controller.bookId;
@@ -98,23 +91,35 @@ class _BudgetOverviewCardState extends State<BudgetOverviewCard> {
   }
 
   Future<void> _reload() async {
+    final request = ++_request;
     final bookId = _resolveBookId();
-    if (bookId == null) {
-      if (mounted) {
-        setState(() => _loading = false);
-      }
-      return;
-    }
     final month = widget.controller.month;
-    final r = await _repo.report(bookId, BudgetPeriod.month);
-    if (!mounted) {
-      return;
+    if (_loadedBookId != bookId ||
+        !DateUtils.isSameMonth(_loadedMonth, month)) {
+      setState(() {
+        _report = null;
+        _loading = bookId != null;
+        _failed = false;
+      });
     }
+    BudgetReport? report;
+    var failed = false;
+    try {
+      if (bookId != null) {
+        report = await context
+            .read<BudgetRepository>()
+            .report(bookId, BudgetPeriod.month, now: month);
+      }
+    } catch (_) {
+      failed = true;
+    }
+    if (!mounted || request != _request) return;
     setState(() {
-      _report = r;
+      _report = report;
       _loadedMonth = month;
       _loadedBookId = bookId;
       _loading = false;
+      _failed = failed;
     });
   }
 
@@ -130,6 +135,7 @@ class _BudgetOverviewCardState extends State<BudgetOverviewCard> {
   @override
   Widget build(BuildContext context) {
     final report = _report;
+    if (widget.strip) return _buildStrip(context, report);
     if (_loading && report == null) {
       // 堆叠卡需要稳定高度：首次加载给白色圈占位，不缩成 0。
       final card = HeroCard(
@@ -158,9 +164,8 @@ class _BudgetOverviewCardState extends State<BudgetOverviewCard> {
           ? const EdgeInsets.fromLTRB(16, 12, 16, 12)
           : const EdgeInsets.fromLTRB(18, 16, 18, 16),
       onTap: _openBudgetPage,
-      child: (report == null || !report.hasBudget)
-          ? _emptyBody()
-          : _body(report),
+      child:
+          (report == null || !report.hasBudget) ? _emptyBody() : _body(report),
     );
     if (!widget.outerPadding) {
       return card;
@@ -168,6 +173,217 @@ class _BudgetOverviewCardState extends State<BudgetOverviewCard> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
       child: card,
+    );
+  }
+
+  Widget _buildStrip(BuildContext context, BudgetReport? report) {
+    final scheme = Theme.of(context).colorScheme;
+    final accent = HomePalette.accent(context);
+    final hasBudget = report != null && report.hasBudget;
+    final caption = _loading
+        ? '加载中'
+        : _failed
+            ? '加载失败，点击重试'
+            : hasBudget
+                ? '${report.overBudget ? '超支' : '剩余'} ${Fmt.money(report.remaining.abs())}'
+                : '设置月度预算';
+    if (widget.compact) {
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      final over = hasBudget && report.overBudget;
+      final statusColor = over ? scheme.error : accent;
+      return Ink(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: dark
+                ? [const Color(0xFF253B65), const Color(0xFF172844)]
+                : [const Color(0xFFE0EAFF), const Color(0xFFF1F5FF)],
+          ),
+        ),
+        child: InkWell(
+          onTap: _failed ? _reload : _openBudgetPage,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Expanded(
+                      child: Text('月度预算',
+                          style: TextStyle(
+                              color: scheme.onSurfaceVariant,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600))),
+                  Text(_failed ? '重试' : '预算管理',
+                      style: TextStyle(color: accent, fontSize: 12)),
+                  Icon(Icons.chevron_right, color: accent, size: 18),
+                ]),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: Row(children: [
+                    Expanded(
+                        child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                            hasBudget
+                                ? (over ? '已超支' : '剩余可用')
+                                : (_failed ? '暂时无法获取预算' : '本月预算'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                color: over
+                                    ? scheme.error
+                                    : scheme.onSurfaceVariant,
+                                fontSize: 12)),
+                        const SizedBox(height: 4),
+                        FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                                hasBudget
+                                    ? Fmt.money(report.remaining.abs())
+                                    : caption,
+                                style: TextStyle(
+                                    fontSize: hasBudget ? 29 : 18,
+                                    fontWeight: FontWeight.w700,
+                                    color: over
+                                        ? scheme.error
+                                        : scheme.onSurface))),
+                      ],
+                    )),
+                    const SizedBox(width: 12),
+                    if (hasBudget)
+                      Semantics(
+                        label:
+                            '预算已用 ${(report.usedRatio * 100).toStringAsFixed(0)}%',
+                        child: SizedBox(
+                            width: 68,
+                            height: 68,
+                            child:
+                                Stack(alignment: Alignment.center, children: [
+                              SizedBox.expand(
+                                  child: CircularProgressIndicator(
+                                      value: report.usedRatio.clamp(0.0, 1.0),
+                                      strokeWidth: 6,
+                                      strokeCap: StrokeCap.round,
+                                      color: statusColor,
+                                      backgroundColor:
+                                          statusColor.withValues(alpha: .15))),
+                              Text(
+                                  '${(report.usedRatio * 100).toStringAsFixed(0)}%',
+                                  style: TextStyle(
+                                      color: statusColor,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 14)),
+                            ])),
+                      )
+                    else
+                      Container(
+                          width: 58,
+                          height: 58,
+                          decoration: BoxDecoration(
+                              color: accent.withValues(alpha: .12),
+                              shape: BoxShape.circle),
+                          child: Icon(
+                              _failed
+                                  ? Icons.refresh_rounded
+                                  : Icons.account_balance_wallet_outlined,
+                              color: accent,
+                              size: 26)),
+                  ]),
+                ),
+                Container(height: 1, color: accent.withValues(alpha: .16)),
+                const SizedBox(height: 8),
+                if (hasBudget)
+                  Row(children: [
+                    Expanded(
+                        child: Text('已用 ${Fmt.money(report.totalUsed)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                color: scheme.onSurfaceVariant, fontSize: 12))),
+                    const SizedBox(width: 8),
+                    Flexible(
+                        child: Text('预算 ${Fmt.money(report.totalAmount)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.right,
+                            style: TextStyle(
+                                color: scheme.onSurfaceVariant, fontSize: 12))),
+                  ])
+                else
+                  Text(
+                      _failed
+                          ? '点击重试'
+                          : (_loading ? '正在获取预算信息' : '设置预算，查看使用进度'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          color: scheme.onSurfaceVariant, fontSize: 12)),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    final shape = RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: HomePalette.border(context)));
+    return Material(
+      color: HomePalette.surface(context),
+      shape: widget.compact ? null : shape,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: _failed ? _reload : _openBudgetPage,
+        child: Padding(
+          padding: EdgeInsets.all(widget.compact ? 20 : 12),
+          child: Row(children: [
+            Container(
+                width: 34,
+                height: 34,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                    color: HomePalette.tint(context),
+                    borderRadius: BorderRadius.circular(10)),
+                child: Icon(Icons.bar_chart_outlined, size: 20, color: accent)),
+            const SizedBox(width: 10),
+            Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                  Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 3,
+                      children: [
+                        const Text('月度预算',
+                            style: TextStyle(fontWeight: FontWeight.w700)),
+                        Text(caption,
+                            style: TextStyle(
+                                fontSize: 12,
+                                color: report?.overBudget == true
+                                    ? scheme.error
+                                    : scheme.onSurfaceVariant)),
+                      ]),
+                  if (hasBudget) ...[
+                    const SizedBox(height: 5),
+                    LinearProgressIndicator(
+                        value: report.usedRatio.clamp(0.0, 1.0),
+                        color: report.overBudget ? scheme.error : accent,
+                        borderRadius: BorderRadius.circular(8),
+                        backgroundColor: HomePalette.tint(context),
+                        minHeight: 4),
+                  ],
+                ])),
+            const SizedBox(width: 5),
+            Icon(Icons.chevron_right, size: 18, color: scheme.onSurfaceVariant),
+          ]),
+        ),
+      ),
     );
   }
 
@@ -216,8 +432,7 @@ class _BudgetOverviewCardState extends State<BudgetOverviewCard> {
               ),
             ),
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(18),
@@ -243,9 +458,8 @@ class _BudgetOverviewCardState extends State<BudgetOverviewCard> {
     final percent = over
         ? (report.usedRatio * 100).clamp(0.0, 999.0)
         : report.surplusPercent;
-    final cats = <CategoryBudget>[...report.categoryBudgets]
-      ..sort((a, b) =>
-          report.usedOf(b.categoryKey).compareTo(report.usedOf(a.categoryKey)));
+    final cats = <CategoryBudget>[...report.categoryBudgets]..sort((a, b) =>
+        report.usedOf(b.categoryKey).compareTo(report.usedOf(a.categoryKey)));
     final topCats = widget.compact
         ? const <CategoryBudget>[]
         : cats.take(3).toList(growable: false);
@@ -275,8 +489,8 @@ class _BudgetOverviewCardState extends State<BudgetOverviewCard> {
                       duration: const Duration(milliseconds: 500),
                       curve: Curves.easeOutCubic,
                       builder: (context, value, _) => CustomPaint(
-                        size: Size(widget.compact ? 64 : 76,
-                            widget.compact ? 64 : 76),
+                        size: Size(
+                            widget.compact ? 64 : 76, widget.compact ? 64 : 76),
                         painter: DonutRingPainter(
                           ratio: value,
                           color: Colors.white,

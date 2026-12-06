@@ -30,6 +30,7 @@ import '../../state/settings_controller.dart';
 import '../common/app_toast.dart';
 import '../common/app_dialog.dart';
 import '../common/hero_kit.dart';
+import '../home/home_palette.dart';
 import 'about_page.dart';
 import '../onboarding/onboarding_page.dart';
 
@@ -69,12 +70,13 @@ class _SettingsPageState extends State<SettingsPage> {
     context.watch<AutoRecordController>();
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
+      backgroundColor: HomePalette.background(context),
       appBar: AppBar(
         title: const Text(''),
         backgroundColor: Colors.transparent,
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
         children: <Widget>[
           Text(
             '设置',
@@ -85,7 +87,7 @@ class _SettingsPageState extends State<SettingsPage> {
               color: scheme.onSurface,
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 18),
           HeroCard(
             padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
             onTap: () => Navigator.of(context).push(
@@ -334,11 +336,12 @@ class _SettingsPageState extends State<SettingsPage> {
   AutoRecordController autoOf(BuildContext context) =>
       context.read<AutoRecordController>();
 
-  Widget _gap() => const SizedBox(height: 12);
+  Widget _gap() => const SizedBox(height: 22);
 
   Widget _divider() => Divider(
         height: 1,
-        indent: 48,
+        indent: 60,
+        endIndent: 16,
         color: Theme.of(context).brightness == Brightness.dark
             ? const Color(0x0FFFFFFF)
             : const Color(0xFFEDF0F4),
@@ -350,18 +353,27 @@ class _SettingsPageState extends State<SettingsPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Padding(
-          padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
           child: Text(
             title,
             style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
               color: scheme.onSurfaceVariant,
             ),
           ),
         ),
-        MiuixCard(
-          cornerRadius: 16,
+        Card(
+          color: Color.alphaBlend(
+            HomePalette.tint(context).withValues(alpha: .35),
+            HomePalette.surface(context),
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(
+                color: HomePalette.border(context).withValues(alpha: .6)),
+          ),
+          clipBehavior: Clip.antiAlias,
           child: Column(children: children),
         ),
       ],
@@ -374,10 +386,10 @@ class _SettingsPageState extends State<SettingsPage> {
         width: 32,
         height: 32,
         decoration: BoxDecoration(
-          color: tint.withValues(alpha: 0.14),
+          color: HomePalette.tint(context),
           borderRadius: BorderRadius.circular(9),
         ),
-        child: Icon(icon, size: 18, color: tint),
+        child: Icon(icon, size: 18, color: HomePalette.accent(context)),
       );
 
   /// 长按「AI 增强」查看 AI 生效场景说明。
@@ -1179,20 +1191,23 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final iconColor = titleColor ?? HomePalette.accent(context);
     final leading = Container(
-      width: 32,
-      height: 32,
+      width: 36,
+      height: 36,
       decoration: BoxDecoration(
-        color: tint.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(9),
+        color: titleColor == null
+            ? HomePalette.tint(context)
+            : titleColor!.withValues(alpha: .12),
+        borderRadius: BorderRadius.circular(11),
       ),
-      child: Icon(icon, size: 18, color: tint),
+      child: Icon(icon, size: 19, color: iconColor),
     );
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
         child: Row(
           children: <Widget>[
             leading,

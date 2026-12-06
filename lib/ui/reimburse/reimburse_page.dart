@@ -7,6 +7,7 @@ import '../../data/repositories/transaction_repository.dart';
 import '../../state/home_controller.dart';
 import '../common/hero_kit.dart';
 import '../home/widgets/bill_list.dart';
+import '../home/home_palette.dart';
 
 /// ★ 报销管理（二期）：汇总「可报销 / 已报销」账单，看板 + 分组流水。
 ///
@@ -106,7 +107,7 @@ class _ReimbursePageState extends State<ReimbursePage> {
                     title: '待报销',
                     count: pending.length,
                     amount: pendingSum,
-                    colors: HeroPalette.blue,
+                    highlight: true,
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -115,7 +116,7 @@ class _ReimbursePageState extends State<ReimbursePage> {
                     title: '已报销',
                     count: done.length,
                     amount: doneSum,
-                    colors: HeroPalette.green,
+                    highlight: false,
                   ),
                 ),
               ],
@@ -143,44 +144,36 @@ class _ReimbursePageState extends State<ReimbursePage> {
     required String title,
     required int count,
     required double amount,
-    required List<Color> colors,
+    required bool highlight,
   }) {
-    return HeroCard(
-      colors: colors,
-      padding: const EdgeInsets.all(14),
-      radius: 16,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 12,
-              color: Colors.white.withValues(alpha: 0.72),
-            ),
-          ),
-          const SizedBox(height: 6),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              Fmt.money(amount),
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
-              ),
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            '$count 笔',
-            style: TextStyle(
-              fontSize: 11,
-              color: Colors.white.withValues(alpha: 0.66),
-            ),
-          ),
-        ],
+    final scheme = Theme.of(context).colorScheme;
+    final foreground = highlight ? Colors.white : scheme.onSurface;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: highlight
+            ? HomePalette.summary(context)
+            : HomePalette.tint(context),
+        borderRadius: BorderRadius.circular(20),
       ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title,
+            style: TextStyle(
+                fontSize: 12, color: foreground.withValues(alpha: .72))),
+        const SizedBox(height: 10),
+        FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(Fmt.money(amount),
+                style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    color: foreground))),
+        const SizedBox(height: 6),
+        Text('$count 笔',
+            style: TextStyle(
+                fontSize: 12, color: foreground.withValues(alpha: .72))),
+      ]),
     );
   }
 }

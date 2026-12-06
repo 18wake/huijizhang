@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:fluid_glass/fluid_glass.dart';
 
 import 'dart:async';
 
@@ -21,6 +22,7 @@ import 'state/settings_controller.dart';
 /// 全程无网络请求：数据只在本机 SQLite / SharedPreferences 中读写。
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await FluidGlass.ensureInitialized();
 
   // 预热本地库（首次启动会执行 assets/db/schema.sql 建表）
   final db = await DatabaseHelper.instance.database;

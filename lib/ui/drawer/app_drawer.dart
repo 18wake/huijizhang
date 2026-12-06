@@ -1,262 +1,204 @@
-import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-import 'package:flutter/services.dart';
+import 'dart:math' as math;
 
-import '../../data/services/hitokoto_service.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+
 import '../../state/books_controller.dart';
 import '../books/account_books_page.dart';
-import '../common/hero_kit.dart';
+import '../home/home_palette.dart';
 import '../periodic/periodic_bills_page.dart';
 import '../reimburse/reimburse_page.dart';
 import '../search/search_page.dart';
 import '../settings/settings_page.dart';
 
-/// 侧边栏：品牌头部卡（应用身份 + 一言）+ 彩色图标菜单。
-///
-/// 与设置页同一套「彩色小方块图标」语言；头部用渐变 Hero 卡
-/// 呼应首页收支/预算，菜单区保持高信息密度。
+/// 首页左侧浮层。当前账本是此处唯一的账本切换入口。
 class AppDrawer extends StatelessWidget {
-  static const MethodChannel _channel =
-      MethodChannel('com.huijizhang.huiwanji/auto_record');
   const AppDrawer({super.key});
+
+  static const _channel = MethodChannel('com.huijizhang.huiwanji/auto_record');
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bookName = context.watch<BooksController>().currentBookName;
-    final quote = context.watch<HitokotoService>();
+    final name =
+        context.select((BooksController books) => books.currentBookName);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final shape = RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: BorderSide(color: HomePalette.border(context)));
     return Drawer(
-      backgroundColor: isDark ? const Color(0xFF15191F) : const Color(0xFFF7F8FA),
+      semanticLabel: '侧边栏',
+      width: math.min(306, MediaQuery.sizeOf(context).width * .80),
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      shape: const RoundedRectangleBorder(),
       child: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-              child: HeroCard(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.18),
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(14),
-                            child: Image.asset(
-                              'assets/icons/app_icon.png',
-                              width: 44,
-                              height: 44,
-                            ),
-                          ),
+        child: Stack(fit: StackFit.expand, children: [
+          GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: Scaffold.of(context).closeDrawer),
+          Align(
+            alignment: Alignment.topLeft,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 12, 4, 14),
+              child: Material(
+                color: HomePalette.surface(context),
+                shape: shape,
+                elevation: 11,
+                clipBehavior: Clip.antiAlias,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(13, 9, 13, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(children: [
+                        const SizedBox(width: 5),
+                        Expanded(
+                            child: Text('汇记账',
+                                style: theme.textTheme.titleSmall
+                                    ?.copyWith(fontWeight: FontWeight.w700))),
+                        IconButton.outlined(
+                          tooltip: '关闭侧边栏',
+                          icon: const Icon(Icons.arrow_back, size: 19),
+                          onPressed: Scaffold.of(context).closeDrawer,
+                          style: IconButton.styleFrom(
+                              side: BorderSide(
+                                  color: HomePalette.border(context))),
                         ),
-                        const SizedBox(width: 12),
-                        const Expanded(
-                          child: Text(
-                            '汇记账',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      '「${quote.text}」',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontStyle: FontStyle.italic,
-                        height: 1.5,
-                        color: Colors.white.withValues(alpha: 0.78),
-                      ),
-                    ),
-                    if (bookName.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 10),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Icon(
-                            Icons.menu_book_outlined,
-                            size: 13,
-                            color: Colors.white.withValues(alpha: 0.7),
-                          ),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              bookName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: Colors.white.withValues(alpha: 0.78),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+                      ]),
+                      const SizedBox(height: 8),
+                      _BookShortcut(
+                          name: name,
+                          onTap: () =>
+                              _push(context, const AccountBooksPage())),
+                      const SizedBox(height: 14),
+                      Padding(
+                          padding: const EdgeInsets.fromLTRB(7, 0, 7, 4),
+                          child: Text('账务工具',
+                              style: theme.textTheme.labelSmall
+                                  ?.copyWith(color: scheme.onSurfaceVariant))),
+                      _MenuTile(
+                          icon: Icons.search_rounded,
+                          title: '搜索账单',
+                          onTap: () => _push(context, const SearchPage())),
+                      _MenuTile(
+                          icon: Icons.receipt_long_outlined,
+                          title: '报销管理',
+                          onTap: () => _push(context, const ReimbursePage())),
+                      _MenuTile(
+                          icon: Icons.event_repeat_outlined,
+                          title: '分期·周期',
+                          onTap: () =>
+                              _push(context, const PeriodicBillsPage())),
+                      Divider(height: 17, color: HomePalette.border(context)),
+                      _MenuTile(
+                          icon: Icons.settings_outlined,
+                          title: '设置·关于',
+                          onTap: () => _push(context, const SettingsPage())),
+                      _MenuTile(
+                          icon: Icons.chat_bubble_outline_rounded,
+                          title: '意见反馈',
+                          onTap: () => _channel.invokeMethod<void>('openUrl',
+                              'https://github.com/18wake/huijizhang/issues/new')),
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
-            const SizedBox(height: 14),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                children: <Widget>[
-                  _MenuTile(
-                    icon: Icons.auto_stories_outlined,
-                    tint: const Color(0xFF2F6BFF),
-                    title: '我的账本',
-                    trailing: bookName,
-                    onTap: () => _push(context, const AccountBooksPage()),
-                  ),
-                  _MenuTile(
-                    icon: Icons.receipt_long_outlined,
-                    tint: const Color(0xFF10B981),
-                    title: '报销管理',
-                    onTap: () => _push(context, const ReimbursePage()),
-                  ),
-                  _MenuTile(
-                    icon: Icons.search_outlined,
-                    tint: const Color(0xFF6366F1),
-                    title: '搜索账单',
-                    onTap: () => _push(context, const SearchPage()),
-                  ),
-                  _MenuTile(
-                    icon: Icons.event_repeat_outlined,
-                    tint: const Color(0xFFF97316),
-                    title: '分期·周期',
-                    onTap: () => _push(context, const PeriodicBillsPage()),
-                  ),
-                  _MenuTile(
-                    icon: Icons.chat_bubble_outline_rounded,
-                    tint: const Color(0xFFEC4899),
-                    title: '意见反馈',
-                    onTap: () => _channel.invokeMethod<void>(
-                      'openUrl',
-                      'https://github.com/18wake/huijizhang/issues/new',
-                    ),
-                  ),
-                  _MenuTile(
-                    icon: Icons.settings_outlined,
-                    tint: const Color(0xFF64748B),
-                    title: '设置·关于',
-                    onTap: () {
-                      final navigator = Navigator.of(context);
-                      navigator.pop();
-                      navigator.push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const SettingsPage(),
-                        ),
-                      );
-                    },
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+          ),
+        ]),
       ),
     );
   }
 
   void _push(BuildContext context, Widget page) {
     final navigator = Navigator.of(context);
-    navigator.pop();
-    navigator.push(
-      MaterialPageRoute<void>(
-        builder: (_) => page,
-      ),
-    );
+    Scaffold.of(context).closeDrawer();
+    navigator.push(MaterialPageRoute<void>(builder: (_) => page));
   }
-
 }
 
-/// 菜单项：彩色小方块图标 + 标题（+ 右侧值 / 箭头）。
-class _MenuTile extends StatelessWidget {
-  const _MenuTile({
-    required this.icon,
-    required this.tint,
-    required this.title,
-    required this.onTap,
-    this.trailing,
-  });
+class _BookShortcut extends StatelessWidget {
+  const _BookShortcut({required this.name, required this.onTap});
 
-  final IconData icon;
-  final Color tint;
-  final String title;
-  final String? trailing;
+  final String name;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Material(
-        color: isDark ? Colors.white.withValues(alpha: 0.04) : Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(16),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-            child: Row(
-              children: <Widget>[
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: tint.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(icon, size: 20, color: tint),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
-                      color: scheme.onSurface,
-                    ),
-                  ),
-                ),
-                if (trailing != null)
-                  Flexible(
-                    child: Text(
-                      trailing!,
-                      maxLines: 1,
+    final theme = Theme.of(context);
+    final accent = HomePalette.accent(context);
+    return Material(
+      color: HomePalette.tint(context),
+      borderRadius: BorderRadius.circular(13),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 72),
+          child: Row(children: [
+            Container(
+                width: 3,
+                height: 23,
+                decoration: BoxDecoration(
+                    color: accent, borderRadius: BorderRadius.circular(2))),
+            const SizedBox(width: 11),
+            Expanded(
+                child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('当前账本',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant)),
+                  const SizedBox(height: 3),
+                  Text(name,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                const SizedBox(width: 4),
-                Icon(
-                  Icons.chevron_right,
-                  size: 18,
-                  color: scheme.onSurfaceVariant.withValues(alpha: 0.5),
-                ),
-              ],
-            ),
-          ),
+                      style: theme.textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700)),
+                ],
+              ),
+            )),
+            Icon(Icons.chevron_right, color: accent, size: 19),
+            const SizedBox(width: 10),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _MenuTile extends StatelessWidget {
+  const _MenuTile(
+      {required this.icon, required this.title, required this.onTap});
+
+  final IconData icon;
+  final String title;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(9),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+          child: Row(children: [
+            Icon(icon, size: 19, color: scheme.onSurfaceVariant),
+            const SizedBox(width: 12),
+            Expanded(
+                child: Text(title,
+                    style: const TextStyle(fontWeight: FontWeight.w600))),
+            Icon(Icons.chevron_right, size: 17, color: scheme.onSurfaceVariant),
+          ]),
         ),
       ),
     );

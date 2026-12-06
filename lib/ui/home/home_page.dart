@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:fluid_glass/fluid_glass.dart';
 import 'package:provider/provider.dart';
 
-import '../search/search_page.dart';
 import '../../data/repositories/transaction_repository.dart';
 import '../../state/home_controller.dart';
 import '../common/app_toast.dart';
@@ -11,6 +11,7 @@ import '../../data/repositories/account_book_repository.dart';
 import '../drawer/app_drawer.dart';
 import '../assets/assets_page.dart';
 import '../quick_entry/quick_entry_sheet.dart';
+import 'home_palette.dart';
 import 'widgets/bill_list.dart';
 import 'widgets/summary_stack.dart';
 import 'widgets/empty_bills_view.dart';
@@ -20,13 +21,43 @@ import 'widgets/home_top_bar.dart';
 ///
 /// 打开 App 直接展示「最近花费」，所有交互（月份切换、记一笔、删除）
 /// 都不离开本页。
-class HomePage extends StatelessWidget {
+class HomePage extends StatefulWidget {
   const HomePage({super.key});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  final LayerBackdrop _backdrop = LayerBackdrop();
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  int _selectedAction = 1;
+
+  Future<void> _runAction(int index) async {
+    if (!mounted || index == _selectedAction && index == 0) {
+      if (index == 0 && mounted) _scaffoldKey.currentState?.openDrawer();
+      return;
+    }
+    switch (index) {
+      case 0:
+        _scaffoldKey.currentState?.openDrawer();
+      case 1:
+        await showQuickEntrySheet(context);
+      case 2:
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const AssetsPage()),
+        );
+    }
+  }
+
+  void _selectAction(int index) {
+    setState(() => _selectedAction = index);
+    _runAction(index);
+  }
 
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<HomeController>();
-    // 绑定全局 toast 容器：自动修复等无 BuildContext 场景用 AppToast.showRoot
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!context.mounted) return;
       AppToast.bindRoot(Overlay.of(context, rootOverlay: true));
@@ -37,7 +68,6 @@ class HomePage extends StatelessWidget {
         onChanged: controller.refresh,
       );
       if (!context.mounted) return;
-      // 问题④兜底：后台入账时弹窗没展示过的记录，进 App 补选分类
       showPendingClassifyPanel(
         context,
         repo: context.read<TransactionRepository>(),
@@ -45,96 +75,189 @@ class HomePage extends StatelessWidget {
       );
     });
     return Scaffold(
+      key: _scaffoldKey,
+      extendBody: true,
       drawer: const AppDrawer(),
-      backgroundColor: Theme.of(context).brightness == Brightness.dark
-          ? const Color(0xFF161A18)
-          : const Color(0xFFF7F7F2),
-      body: SafeArea(
-        bottom: false,
-        child: NestedScrollView(
-          headerSliverBuilder: (context, _) => [
-            SliverToBoxAdapter(child: HomeTopBar(controller: controller)),
-            SliverToBoxAdapter(child: SummaryStack(controller: controller)),
-            SliverToBoxAdapter(
-                child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 10, 0),
-              child: Row(children: [
-                const Expanded(
-                    child: Text('账单流水',
-                        style: TextStyle(
-                            fontSize: 21,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.6))),
-                if (!controller.isLoading && controller.errorMessage == null)
-                  Text('${controller.monthCount} 笔',
-                      style: Theme.of(context).textTheme.bodySmall),
-                IconButton(
-                    tooltip: '搜索账单',
-                    icon: const Icon(Icons.search_rounded),
-                    onPressed: () => Navigator.push(context,
-                        MaterialPageRoute(builder: (_) => const SearchPage()))),
-              ]),
-            )),
-          ],
-          body: _BillArea(controller: controller),
-        ),
+      backgroundColor: HomePalette.background(context),
+      body: Stack(
+        children: <Widget>[
+          Positioned.fill(
+            child: BackdropLayer(
+              backdrop: _backdrop,
+              child: ColoredBox(
+                color: HomePalette.background(context),
+                child: SafeArea(
+                  bottom: false,
+                  child: NestedScrollView(
+                    headerSliverBuilder: (context, _) => <Widget>[
+                      SliverToBoxAdapter(
+                        child: HomeTopBar(controller: controller),
+                      ),
+                      SliverToBoxAdapter(
+                        child: SummaryStack(controller: controller),
+                      ),
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+                          child: Row(
+                            children: <Widget>[
+                              const Expanded(
+                                child: Text(
+                                  '账单流水',
+                                  style: TextStyle(
+                                    fontSize: 21,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: -0.6,
+                                  ),
+                                ),
+                              ),
+                              if (!controller.isLoading &&
+                                  controller.errorMessage == null)
+                                Text(
+                                  '${controller.monthCount} 笔',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                    body: _BillArea(controller: controller),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 24,
+            right: 24,
+            bottom: 0,
+            child: SafeArea(
+              top: false,
+              minimum: const EdgeInsets.only(bottom: 8),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 286),
+                  child: _HomeGlassBar(
+                    backdrop: _backdrop,
+                    selectedIndex: _selectedAction,
+                    onSelect: _selectAction,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
-      bottomNavigationBar: const _HomeActions(),
     );
   }
 }
 
-class _HomeActions extends StatelessWidget {
-  const _HomeActions();
+class _HomeGlassBar extends StatelessWidget {
+  const _HomeGlassBar({
+    required this.backdrop,
+    required this.selectedIndex,
+    required this.onSelect,
+  });
+
+  final LayerBackdrop backdrop;
+  final int selectedIndex;
+  final ValueChanged<int> onSelect;
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-          color: dark ? const Color(0xFF1C211E) : const Color(0xFFFDFDF9),
-          border: Border(
-              top: BorderSide(
-                  color:
-                      Theme.of(context).dividerColor.withValues(alpha: .18)))),
-      child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            child: Row(children: [
-              Expanded(
-                  child: TextButton.icon(
-                      onPressed: () => Scaffold.of(context).openDrawer(),
-                      icon: const Icon(Icons.menu_book_rounded, size: 19),
-                      label: const Text('账本'),
-                      style: TextButton.styleFrom(
-                          foregroundColor:
-                              Theme.of(context).colorScheme.onSurface))),
-              Expanded(
-                  flex: 2,
-                  child: FilledButton.icon(
-                      onPressed: () => showQuickEntrySheet(context),
-                      style: FilledButton.styleFrom(
-                          textStyle: Theme.of(context).textTheme.titleSmall,
-                          backgroundColor: const Color(0xFF243A2E),
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size(0, 48)),
-                      icon: const Icon(Icons.add, color: Color(0xFFDAF783)),
-                      label: const Text('记一笔'))),
-              Expanded(
-                  child: TextButton.icon(
-                      onPressed: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const AssetsPage())),
-                      icon: const Icon(Icons.account_balance_wallet_outlined,
-                          size: 19),
-                      label: const Text('资产'),
-                      style: TextButton.styleFrom(
-                          foregroundColor:
-                              Theme.of(context).colorScheme.onSurface))),
-            ]),
-          )),
+    final colors =
+        LiquidGlassColors.forBrightness(Theme.of(context).brightness).copyWith(
+      accent: HomePalette.accent(context),
+      container: (dark ? const Color(0xFF121A27) : const Color(0xFFFAFCFF))
+          .withValues(alpha: dark ? .42 : .44),
+      content: scheme.onSurface,
+    );
+    return LiquidGlassTheme(
+      colors: colors,
+      child: Stack(
+        alignment: Alignment.center,
+        children: <Widget>[
+          LiquidBottomTabs(
+            backdrop: backdrop,
+            selectedTabIndex: selectedIndex,
+            tabsCount: 3,
+            height: 54,
+            isInteractive: !MediaQuery.disableAnimationsOf(context),
+            onTabSelected: onSelect,
+            onTabReselected: onSelect,
+            children: <Widget>[
+              LiquidBottomTab(
+                onPressed: () => onSelect(0),
+                children: <Widget>[
+                  Tooltip(
+                    message: '侧边栏',
+                    child: Icon(
+                      key: const ValueKey('home_action_sidebar'),
+                      Icons.view_sidebar_outlined,
+                      size: 22,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+              LiquidBottomTab(
+                onPressed: () => onSelect(1),
+                children: <Widget>[
+                  Semantics(
+                      label: '记一笔',
+                      button: true,
+                      child: const SizedBox(width: 48, height: 32)),
+                ],
+              ),
+              LiquidBottomTab(
+                onPressed: () => onSelect(2),
+                children: <Widget>[
+                  Tooltip(
+                    message: '资产',
+                    child: Icon(
+                      key: const ValueKey('home_action_assets'),
+                      Icons.account_balance_wallet_outlined,
+                      size: 22,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          IgnorePointer(
+            child: Semantics(
+              label: '记一笔',
+              button: true,
+              child: Container(
+                width: 48,
+                height: 32,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: HomePalette.accent(context),
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: HomePalette.accent(context).withValues(alpha: .2),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: Icon(
+                  key: const ValueKey('home_action_add'),
+                  Icons.add,
+                  size: 24,
+                  color: HomePalette.onAccent(context),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -165,7 +288,7 @@ class _BillArea extends StatelessWidget {
     if (controller.isEmpty) {
       return const EmptyBillsView();
     }
-    return BillList(sections: controller.sections, bottomPadding: 20);
+    return BillList(sections: controller.sections, bottomPadding: 115);
   }
 }
 

@@ -6,7 +6,7 @@ import 'package:flutter_miuix/miuix.dart';
 class AppTheme {
   AppTheme._();
 
-  static const Color primary = Color(0xFF2F6BFF);
+  static const Color primary = Color(0xFF2150DD);
 
   /// 支出 = 绿色（按产品要求）
   static const Color expenseLight = Color(0xFF1FA971);
@@ -24,13 +24,14 @@ class AppTheme {
     final scheme =
         ColorScheme.fromSeed(seedColor: primary, brightness: brightness)
             .copyWith(
-      surface: c.surfaceContainer,
+      surface: isDark ? const Color(0xFF141B28) : Colors.white,
       surfaceContainerHighest: c.surfaceContainerHigh,
     );
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
-      scaffoldBackgroundColor: c.background,
+      scaffoldBackgroundColor:
+          isDark ? const Color(0xFF0D1119) : const Color(0xFFF6F8FC),
       appBarTheme: AppBarTheme(
         backgroundColor: Colors.transparent,
         elevation: 0,
@@ -43,7 +44,7 @@ class AppTheme {
         ),
       ),
       cardTheme: CardThemeData(
-        color: c.surfaceContainer,
+        color: isDark ? const Color(0xFF141B28) : Colors.white,
         elevation: 0,
         surfaceTintColor: Colors.transparent,
         margin: EdgeInsets.zero,
@@ -82,9 +83,14 @@ class AppTheme {
         hintStyle: const TextStyle(fontSize: 14, color: Color(0xFF98A2B3)),
         labelStyle: const TextStyle(fontSize: 14, color: Color(0xFF98A2B3)),
         floatingLabelStyle: const TextStyle(fontSize: 13, color: primary),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(14)), borderSide: BorderSide.none),
-        enabledBorder: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(14)), borderSide: BorderSide.none),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        border: const OutlineInputBorder(
+            borderRadius: BorderRadius.all(Radius.circular(14)),
+            borderSide: BorderSide.none),
+        enabledBorder: const OutlineInputBorder(
+            borderRadius: BorderRadius.all(Radius.circular(14)),
+            borderSide: BorderSide.none),
         focusedBorder: const OutlineInputBorder(
           borderRadius: BorderRadius.all(Radius.circular(14)),
           borderSide: BorderSide(color: primary, width: 1.6),

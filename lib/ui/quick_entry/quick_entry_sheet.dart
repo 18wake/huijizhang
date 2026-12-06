@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_miuix/miuix.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants/app_icons.dart';
@@ -14,23 +13,27 @@ import '../common/app_menu.dart';
 import '../common/ai_icon_picker.dart';
 import '../common/app_toast.dart';
 import '../common/hero_kit.dart';
+import '../home/home_palette.dart';
 
 /// 快速记账弹窗：「分类网格 + 数字键盘」，弹窗内完成记一笔 / 编辑，
 /// 不跳转新页面，提升记账效率。
-Future<void> showQuickEntrySheet(BuildContext context, {Transaction? editing}) {
+Future<void> showQuickEntrySheet(BuildContext context,
+    {Transaction? editing, DateTime? initialDate}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     backgroundColor: Colors.transparent,
-    builder: (_) => QuickEntrySheet(editing: editing),
+    builder: (_) => QuickEntrySheet(editing: editing, initialDate: initialDate),
   );
 }
 
 class QuickEntrySheet extends StatefulWidget {
-  const QuickEntrySheet({super.key, this.editing});
+  const QuickEntrySheet({super.key, this.editing, this.initialDate});
 
   /// 非空表示编辑模式
   final Transaction? editing;
+  final DateTime? initialDate;
 
   @override
   State<QuickEntrySheet> createState() => _QuickEntrySheetState();
@@ -108,45 +111,63 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
     return Padding(
       padding:
           EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: Container(
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF171C24) : Colors.white,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
-        ),
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: isDark ? Colors.white24 : const Color(0xFFE6EAF0),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              _header(context),
-              const SizedBox(height: 12),
-              _amountDisplay(context),
-              const SizedBox(height: 12),
-              _noteField(context),
-              const SizedBox(height: 12),
-              _walletSection(context),
-              const SizedBox(height: 12),
-              _categoryGrid(context),
-              const SizedBox(height: 12),
-              _keypad(context),
-              const SizedBox(height: 12),
-              _saveButton(context),
-            ],
+      child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: (MediaQuery.sizeOf(context).height * .84 -
+                    MediaQuery.viewInsetsOf(context).bottom)
+                .clamp(120.0, double.infinity),
           ),
-        ),
-      ),
+          child: Container(
+            decoration: BoxDecoration(
+              color: HomePalette.surface(context),
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(22)),
+            ),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                    child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? Colors.white24
+                                : const Color(0xFFE6EAF0),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      _header(context),
+                      const SizedBox(height: 12),
+                      _amountDisplay(context),
+                      const SizedBox(height: 12),
+                      _noteField(context),
+                      const SizedBox(height: 12),
+                      _walletSection(context),
+                      const SizedBox(height: 12),
+                      _categoryGrid(context),
+                      const SizedBox(height: 12),
+                      _keypad(context),
+                    ],
+                  ),
+                )),
+                const SizedBox(height: 12),
+                SafeArea(
+                    top: false,
+                    minimum: const EdgeInsets.only(bottom: 12),
+                    child: _saveButton(context)),
+              ],
+            ),
+          )),
     );
   }
 
@@ -177,11 +198,10 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
   // ------------------------------------------------------- 金额显示
   Widget _amountDisplay(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final scheme = Theme.of(context).colorScheme;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0x0DFFFFFF) : const Color(0xFFF4F6F9),
+        color: HomePalette.tint(context),
         borderRadius: BorderRadius.circular(14),
       ),
       child: Row(
@@ -193,7 +213,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
             style: TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.w600,
-              color: scheme.primary,
+              color: HomePalette.accent(context),
             ),
           ),
           const SizedBox(width: 8),
@@ -234,7 +254,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
           color: isDark ? Colors.white38 : const Color(0xFFB6BEC9),
         ),
         filled: true,
-        fillColor: isDark ? const Color(0x0DFFFFFF) : const Color(0xFFF4F6F9),
+        fillColor: HomePalette.background(context),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide.none,
@@ -385,21 +405,22 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
 
   Widget _categoryGrid(BuildContext context) {
     final custom = context.watch<CustomCategories>().of(_type);
-    return GridView.count(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      crossAxisCount: 5,
-      mainAxisSpacing: 6,
-      crossAxisSpacing: 6,
-      childAspectRatio: 0.86,
-      children: <Widget>[
-        for (final def in <CategoryDef>[
-          ...AppCategories.of(_type),
-          ...custom,
-        ])
-          _categoryTile(context, def),
-        _addCustomTile(context),
-      ],
+    return SizedBox(
+      height: 72,
+      child: GridView.count(
+        scrollDirection: Axis.horizontal,
+        crossAxisCount: 1,
+        mainAxisSpacing: 6,
+        childAspectRatio: 1,
+        children: <Widget>[
+          for (final def in <CategoryDef>[
+            ...AppCategories.of(_type),
+            ...custom,
+          ])
+            _categoryTile(context, def),
+          _addCustomTile(context),
+        ],
+      ),
     );
   }
 
@@ -856,7 +877,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
       borderRadius: BorderRadius.circular(12),
       onTap: () => _onKey(label),
       child: Container(
-        height: 52,
+        height: 48,
         margin: const EdgeInsets.all(4),
         alignment: Alignment.center,
         decoration: BoxDecoration(
@@ -916,11 +937,14 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
     return SizedBox(
       width: double.infinity,
       height: 52,
-      child: MiuixButton(
+      child: FilledButton(
         onPressed: _saving ? null : _save,
-        colors: MiuixButtonDefaults.buttonColorsPrimary(context),
-        cornerRadius: 16,
-        insideMargin: EdgeInsets.zero,
+        style: FilledButton.styleFrom(
+          backgroundColor: HomePalette.accent(context),
+          foregroundColor: HomePalette.onAccent(context),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        ),
         child: _saving
             ? const SizedBox(
                 width: 20,
@@ -936,11 +960,11 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                   child: Text(
                     widget.editing == null ? '记一笔' : '保存修改',
                     textAlign: TextAlign.center,
-                    style: TextStyle(
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
                       fontSize: 16,
                       height: 1.0,
                       fontWeight: FontWeight.w600,
-                      color: Theme.of(context).colorScheme.onPrimary,
+                      color: HomePalette.onAccent(context),
                     ),
                   ),
                 ),
@@ -962,6 +986,13 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
 
     final editing = widget.editing;
     final note = _noteController.text.trim();
+    final now = DateTime.now();
+    final initialDate = widget.initialDate;
+    final billTime = editing?.billTime ??
+        (initialDate == null
+            ? now
+            : DateTime(initialDate.year, initialDate.month, initialDate.day,
+                now.hour, now.minute, now.second));
 
     // 本地写入前先解析当前账本（多账本就绪；编辑时沿用原账本）
     final books = context.read<AccountBookRepository>();
@@ -984,7 +1015,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
       categoryIcon: _category.key,
       categoryName: _category.name,
       note: note.isEmpty ? null : note,
-      billTime: editing?.billTime ?? DateTime.now(),
+      billTime: billTime,
       accountBookId: bookId,
       reimburseStatus: editing?.reimburseStatus ?? 0,
       isInstallment: editing?.isInstallment ?? false,

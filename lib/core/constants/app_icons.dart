@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../data/services/ai_service.dart';
+import 'line_category_icons.dart';
 
 /// 图标包：同一套图标 key，两套视觉。
 enum IconPack {
@@ -10,6 +11,9 @@ enum IconPack {
 
   /// 简约浅蓝：Material Symbols（Apache 2.0），单色填充 + 浅蓝着色。
   material,
+
+  /// 清晰线条：蓝色描边。
+  line,
 }
 
 /// 彩色图标库（0.6.x）：[Fluent Emoji Flat](https://github.com/microsoft/fluentui-emoji)
@@ -40,6 +44,7 @@ class AppIcons {
 
   /// Material 包默认着色：浅蓝（与 App 主色同族）。
   static const Color materialTint = Color(0xFF64B5F6);
+  static const Color lineTint = Color(0xFF2150DD);
 
   /// Material 包覆盖的图标 key（其余 key 走 fluent 包回退）。
   static const Set<String> materialCovered = <String>{
@@ -59,6 +64,23 @@ class AppIcons {
   static bool coveredByPack(String name) =>
       pack == IconPack.material && materialCovered.contains(name);
 
+  static String? lineSvg(String name, {IconPack? iconPack}) {
+    if ((iconPack ?? pack) != IconPack.line) return null;
+    final path = lineCategoryPaths[name];
+    if (path == null) return null;
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">'
+        '<path d="$path" fill="none" stroke="#000" stroke-width="1.7" stroke-linecap="round" '
+        'stroke-linejoin="round"/></svg>';
+  }
+
+  static Color? tintOf(String name, {IconPack? iconPack}) =>
+      brandColors[name] ??
+      switch (iconPack ?? pack) {
+        IconPack.line when lineCategoryPaths.containsKey(name) => lineTint,
+        IconPack.material when materialCovered.contains(name) => materialTint,
+        _ => null,
+      };
+
   /// 品牌图标目录（微信支付 / 支付宝，simple-icons CC0-1.0）。
   static const String _brandDir = 'assets/icons/brands';
 
@@ -70,11 +92,12 @@ class AppIcons {
 
   /// 图标资产路径（brand-* 走品牌目录；material 包下已覆盖的 key 走
   /// material 目录；其余走 fluent 图库）。
-  static String asset(String name) {
+  static String asset(String name, {IconPack? iconPack}) {
     if (name.startsWith('brand-')) {
       return '$_brandDir/${name.substring(6)}.svg';
     }
-    if (coveredByPack(name)) {
+    if ((iconPack ?? pack) == IconPack.material &&
+        materialCovered.contains(name)) {
       return '$_materialDir/$name.svg';
     }
     return '$_dir/$name.svg';
@@ -211,8 +234,7 @@ class AppIcons {
   };
 
   /// 分类 key → 图标名（含兜底）。
-  static String nameOfCategory(String? key) =>
-      category[key ?? ''] ?? fallback;
+  static String nameOfCategory(String? key) => category[key ?? ''] ?? fallback;
 
   /// 图标名是否存在于图库（含品牌图标、AI 生成图标）。
   static bool has(String name) =>
@@ -229,6 +251,8 @@ class CategoryIcon extends StatelessWidget {
     required this.name,
     this.size = 22,
     this.color,
+    this.iconPack,
+    this.lineBadge = false,
   });
 
   /// 图标名（AppIcons.gallery 的 key）。
@@ -238,6 +262,8 @@ class CategoryIcon extends StatelessWidget {
 
   /// 单色着色：品牌图标（brand-*）默认用品牌色，其余不着色。
   final Color? color;
+  final IconPack? iconPack;
+  final bool lineBadge;
 
   @override
   Widget build(BuildContext context) {
@@ -266,31 +292,54 @@ class CategoryIcon extends StatelessWidget {
     }
     // 内置图库：监听图标包切换，切包时全部原地换成新包资产。
     final resolved = AppIcons.has(name) ? name : AppIcons.fallback;
+    final pack = iconPack;
+    if (pack != null) return _buildBuiltIn(context, resolved, pack);
     return ValueListenableBuilder<IconPack>(
       valueListenable: AppIcons.packNotifier,
-      builder: (context, _, __) {
-        final tint = color ??
-            AppIcons.brandColors[resolved] ??
-            (AppIcons.coveredByPack(resolved) ? AppIcons.materialTint : null);
-        return SvgPicture.asset(
-          AppIcons.asset(resolved),
+      builder: (context, pack, _) => _buildBuiltIn(context, resolved, pack),
+    );
+  }
+
+  Widget _buildBuiltIn(BuildContext context, String resolved, IconPack pack) {
+    final line = AppIcons.lineSvg(resolved, iconPack: pack);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final tint = color ??
+        (line != null && dark
+            ? const Color(0xFF99B3FF)
+            : AppIcons.tintOf(resolved, iconPack: pack));
+    final filter =
+        tint == null ? null : ColorFilter.mode(tint, BlendMode.srcIn);
+    if (line != null) {
+      if (!lineBadge) {
+        return SvgPicture.string(line,
+            width: size, height: size, colorFilter: filter);
+      }
+      return Container(
           width: size,
           height: size,
-          colorFilter:
-              tint == null ? null : ColorFilter.mode(tint, BlendMode.srcIn),
-          placeholderBuilder: (_) => SizedBox(
-            width: size,
-            height: size,
-            child: const Center(
-              child: SizedBox(
-                width: 12,
-                height: 12,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-            ),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              color: dark ? const Color(0xFF1D2D50) : const Color(0xFFE8EEFF)),
+          child: SvgPicture.string(line,
+              width: size * .56, height: size * .56, colorFilter: filter));
+    }
+    return SvgPicture.asset(
+      AppIcons.asset(resolved, iconPack: pack),
+      width: size,
+      height: size,
+      colorFilter: filter,
+      placeholderBuilder: (_) => SizedBox(
+        width: size,
+        height: size,
+        child: const Center(
+          child: SizedBox(
+            width: 12,
+            height: 12,
+            child: CircularProgressIndicator(strokeWidth: 2),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

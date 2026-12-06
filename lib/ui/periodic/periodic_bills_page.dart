@@ -16,6 +16,7 @@ import '../common/app_menu.dart';
 import '../common/app_toast.dart';
 import '../common/hero_kit.dart';
 import '../common/wheel_date_picker.dart';
+import '../home/home_palette.dart';
 
 /// ★ 分期·周期（二期）：周期账单 / 分期计划管理 + 到期账单生成器。
 class PeriodicBillsPage extends StatefulWidget {
@@ -189,7 +190,6 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
     final next = subscriptions
         .reduce((a, b) => a.nextRunDate.isBefore(b.nextRunDate) ? a : b);
     return HeroCard(
-      colors: const [Color(0xFF266B62), Color(0xFF4AA88E)],
       padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -315,6 +315,10 @@ class _PeriodicBillsPageState extends State<PeriodicBillsPage> {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       child: MiuixCard(
+        cornerRadius: 20,
+        colors: MiuixCardColors(
+            color: HomePalette.surface(context),
+            contentColor: Theme.of(context).colorScheme.onSurface),
         onPressed: () => _showActions(context, plan),
         child: Padding(
           padding: const EdgeInsets.all(14),

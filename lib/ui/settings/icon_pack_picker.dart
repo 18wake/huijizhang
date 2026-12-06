@@ -5,9 +5,9 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants/app_icons.dart';
-import '../../core/theme/app_theme.dart';
 import '../../state/custom_categories.dart';
 import '../../state/settings_controller.dart';
+import '../home/home_palette.dart';
 
 /// 图标包选择器：彩色经典（Fluent Emoji）/ 简约浅蓝（Material Symbols）。
 ///
@@ -23,6 +23,7 @@ class IconPackPicker extends StatelessWidget {
       <IconPack, (String, String)>{
     IconPack.fluent: ('彩色经典', 'Fluent Emoji · 全彩扁平'),
     IconPack.material: ('简约浅蓝', 'Material Symbols · 单色'),
+    IconPack.line: ('清晰线条', '蓝色线条'),
   };
 
   @override
@@ -76,15 +77,18 @@ class IconPackPicker extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          Row(
-            children: <Widget>[
-              for (final pack in IconPack.values) ...<Widget>[
-                if (pack != IconPack.fluent) const SizedBox(width: 10),
-                Expanded(
-                  child: _option(context, pack, current == pack, scheme),
-                ),
+          LayoutBuilder(
+            builder: (context, constraints) => Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                for (final pack in IconPack.values)
+                  SizedBox(
+                    width: (constraints.maxWidth - 16) / 3,
+                    child: _option(context, pack, current == pack, scheme),
+                  ),
               ],
-            ],
+            ),
           ),
         ],
       ),
@@ -98,19 +102,18 @@ class IconPackPicker extends StatelessWidget {
     ColorScheme scheme,
   ) {
     final (name, desc) = _meta[pack]!;
+    final accent = HomePalette.accent(context);
     return InkWell(
       onTap: () => _pick(context, pack),
       borderRadius: BorderRadius.circular(12),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 12),
         decoration: BoxDecoration(
-          color: selected
-              ? AppTheme.primary.withValues(alpha: 0.08)
-              : Colors.transparent,
+          color: selected ? accent.withValues(alpha: 0.08) : Colors.transparent,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: selected
-                ? AppTheme.primary
+                ? accent
                 : scheme.onSurfaceVariant.withValues(alpha: 0.25),
             width: selected ? 1.6 : 1,
           ),
@@ -133,15 +136,15 @@ class IconPackPicker extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
-                    color: selected ? AppTheme.primary : scheme.onSurface,
+                    color: selected ? accent : scheme.onSurface,
                   ),
                 )),
                 if (selected) ...<Widget>[
                   const SizedBox(width: 4),
-                  const Icon(
+                  Icon(
                     Icons.check_circle,
                     size: 14,
-                    color: AppTheme.primary,
+                    color: accent,
                   ),
                 ],
               ],
@@ -149,6 +152,7 @@ class IconPackPicker extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               desc,
+              textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 10,
                 color: scheme.onSurfaceVariant,
@@ -162,6 +166,13 @@ class IconPackPicker extends StatelessWidget {
 
   /// 展示样本：两个包统一用「餐饮」图标，直观对比同 key 的两套视觉。
   Widget _showcase(IconPack pack) {
+    if (pack == IconPack.line) {
+      return const CategoryIcon(
+          name: 'hamburger',
+          size: 40,
+          iconPack: IconPack.line,
+          lineBadge: true);
+    }
     if (pack == IconPack.material) {
       return SvgPicture.asset(
         'assets/icons/material/hamburger.svg',

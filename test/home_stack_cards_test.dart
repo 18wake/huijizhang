@@ -6,18 +6,18 @@ import 'package:huijizhang/ui/home/widgets/stack_cards_config.dart';
 /// 首页卡牌堆显隐配置 + 总资产卡右侧资产条目测试。
 void main() {
   group('StackCardsConfig 卡牌堆显隐', () {
-    test('默认三张全显', () {
-      final c = StackCardsConfig.all();
-      expect(c.visible, <int>[0, 1, 2]);
-      expect(c.encode(), <String>['income', 'budget', 'asset']);
+    test('新版默认显示月度收支与每日消费', () {
+      final c = StackCardsConfig.defaults();
+      expect(c.visible, <int>[0, 3]);
+      expect(c.encode(), <String>['income', 'daily']);
     });
 
     test('decode：空与全非法回退默认全显', () {
-      expect(StackCardsConfig.decode(null).visible, <int>[0, 1, 2]);
-      expect(StackCardsConfig.decode(<String>[]).visible, <int>[0, 1, 2]);
+      expect(StackCardsConfig.decode(null).visible, <int>[0, 3]);
+      expect(StackCardsConfig.decode(<String>[]).visible, <int>[0, 3]);
       expect(
         StackCardsConfig.decode(<String>['x', 'y']).visible,
-        <int>[0, 1, 2],
+        <int>[0, 3],
       );
     });
 
@@ -39,7 +39,7 @@ void main() {
 
     test('remove：正常移出', () {
       final c = StackCardsConfig.all().remove(1);
-      expect(c.visible, <int>[0, 2]);
+      expect(c.visible, <int>[0, 2, 3]);
     });
 
     test('remove：最后一张不可移除（原样返回）', () {
@@ -55,7 +55,7 @@ void main() {
     });
 
     test('add 后 remove 再 add 顺序仍是 ids 固定顺序', () {
-      final c = StackCardsConfig.all().remove(0).remove(1);
+      final c = StackCardsConfig.all().remove(0).remove(1).remove(3);
       expect(c.visible, <int>[2]);
       final restored = c.add(1).add(0);
       expect(restored.visible, <int>[0, 1, 2]);
@@ -63,9 +63,10 @@ void main() {
 
     test('prefKey 与 ids/names 对齐', () {
       expect(StackCardsConfig.ids.length, StackCardsConfig.names.length);
-      expect(StackCardsConfig.ids, <String>['income', 'budget', 'asset']);
-      expect(StackCardsConfig.names, <String>['月度收支', '预算', '总资产']);
-      expect(StackCardsConfig.prefKey, 'home.stack_cards');
+      expect(
+          StackCardsConfig.ids, <String>['income', 'budget', 'asset', 'daily']);
+      expect(StackCardsConfig.names, <String>['月度收支', '预算', '总资产', '每日消费']);
+      expect(StackCardsConfig.prefKey, 'home.stack_cards.v2');
     });
   });
 
@@ -96,8 +97,7 @@ void main() {
     });
 
     test('自定义 limit', () {
-      final list = topAssetEntries(
-          <UserAsset>[UserAsset(name: 'B', value: 2)],
+      final list = topAssetEntries(<UserAsset>[UserAsset(name: 'B', value: 2)],
           limit: 1);
       expect(list.length, 1);
       expect(list.single.name, 'B');

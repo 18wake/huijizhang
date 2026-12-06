@@ -24,7 +24,10 @@ abstract final class HeroPalette {
   static const List<Color> red = <Color>[Color(0xFFE5484D), Color(0xFFFF7A68)];
 
   /// 达成 / 存钱绿。
-  static const List<Color> green = <Color>[Color(0xFF1FA971), Color(0xFF4ED4A5)];
+  static const List<Color> green = <Color>[
+    Color(0xFF1FA971),
+    Color(0xFF4ED4A5)
+  ];
 
   /// 主色投影（配合 HeroCard）。
   static Color shadow(Color base) => base.withValues(alpha: 0.25);
@@ -49,7 +52,10 @@ class HeroCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final list = colors ?? HeroPalette.blue;
+    final list = colors ??
+        (Theme.of(context).brightness == Brightness.dark
+            ? const [Color(0xFF192D65), Color(0xFF253C77)]
+            : const [Color(0xFF1944D7), Color(0xFF2451D8)]);
     final body = Container(
       padding: padding,
       decoration: BoxDecoration(
@@ -62,8 +68,8 @@ class HeroCard extends StatelessWidget {
         boxShadow: <BoxShadow>[
           BoxShadow(
             color: HeroPalette.shadow(list.first),
-            blurRadius: 18,
-            offset: const Offset(0, 6),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
@@ -144,7 +150,9 @@ class AnimatedSegmentedControl extends StatelessWidget {
                       child: Center(
                         child: AnimatedDefaultTextStyle(
                           duration: const Duration(milliseconds: 200),
-                          style: TextStyle(
+                          style: (Theme.of(context).textTheme.bodyMedium ??
+                                  const TextStyle())
+                              .copyWith(
                             fontSize: 14,
                             fontWeight:
                                 i == index ? FontWeight.w600 : FontWeight.w400,
@@ -191,7 +199,9 @@ class AnimatedProgressBar extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final accent = color ?? AppTheme.primary;
     final trackColor = track ??
-        (isDark ? Colors.white.withValues(alpha: 0.10) : const Color(0xFFF0F2F5));
+        (isDark
+            ? Colors.white.withValues(alpha: 0.10)
+            : const Color(0xFFF0F2F5));
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: ratio.clamp(0.0, 1.0)),
       duration: const Duration(milliseconds: 450),

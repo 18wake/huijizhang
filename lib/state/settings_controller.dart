@@ -84,14 +84,15 @@ class SettingsController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 图标包：彩色经典（fluent）/ 简约浅蓝（material）。默认彩色经典。
-  IconPack get iconPack => _prefs.getString(_keyIconPack) == 'material'
-      ? IconPack.material
-      : IconPack.fluent;
+  /// 图标包：保留旧设置，已有用户继续使用原来的图标风格。
+  IconPack get iconPack => switch (_prefs.getString(_keyIconPack)) {
+        'material' => IconPack.material,
+        'line' => IconPack.line,
+        _ => IconPack.fluent,
+      };
 
   set iconPack(IconPack value) {
-    _prefs.setString(
-        _keyIconPack, value == IconPack.material ? 'material' : 'fluent');
+    _prefs.setString(_keyIconPack, value.name);
     AppIcons.packNotifier.value = value;
     notifyListeners();
   }

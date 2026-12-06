@@ -1,36 +1,46 @@
-/// 首页三卡牌堆的显隐配置（收支 / 预算 / 总资产）。
-///
-/// 纯逻辑，便于单测：持久化由调用方写入 SharedPreferences
-/// （stringList，存稳定 id：`income` / `budget` / `asset`）。
+/// 首页牌堆显隐配置，以稳定 id 保存用户的选择。
 class StackCardsConfig {
   StackCardsConfig._(this.visible);
 
   /// 卡片稳定 id（持久化用）与展示名（配置面板用）。
-  static const List<String> ids = <String>['income', 'budget', 'asset'];
-  static const List<String> names = <String>['月度收支', '预算', '总资产'];
-  static const String prefKey = 'home.stack_cards';
+  static const int income = 0;
+  static const int budget = 1;
+  static const int asset = 2;
+  static const int daily = 3;
+  static const List<String> ids = <String>[
+    'income',
+    'budget',
+    'asset',
+    'daily'
+  ];
+  static const List<String> names = <String>['月度收支', '预算', '总资产', '每日消费'];
+  static const String legacyPrefKey = 'home.stack_cards';
+  static const String prefKey = 'home.stack_cards.v2';
 
   /// 当前在堆中的卡片下标（按 ids 顺序排列）。
   final List<int> visible;
 
-  /// 默认三张全显。
+  static StackCardsConfig defaults() => StackCardsConfig._([income, daily]);
   static StackCardsConfig all() =>
-      StackCardsConfig._(<int>[0, 1, 2]);
+      StackCardsConfig._([income, budget, asset, daily]);
 
-  /// 从持久化字符串恢复；空 / 全非法 / 只剩一张被误删时回退默认全显。
+  /// 恢复当前配置。空或无效的配置使用新版默认牌堆。
   factory StackCardsConfig.decode(List<String>? saved) {
     if (saved == null || saved.isEmpty) {
-      return StackCardsConfig.all();
+      return StackCardsConfig.defaults();
     }
     final Set<int> set = <int>{
       for (final String s in saved)
         if (ids.contains(s)) ids.indexOf(s),
     };
     if (set.isEmpty) {
-      return StackCardsConfig.all();
+      return StackCardsConfig.defaults();
     }
     return StackCardsConfig._(set.toList()..sort());
   }
+
+  factory StackCardsConfig.fromLegacy(List<String>? saved) =>
+      StackCardsConfig.decode(saved).add(daily);
 
   /// 持久化字符串。
   List<String> encode() => <String>[for (final int i in visible) ids[i]];

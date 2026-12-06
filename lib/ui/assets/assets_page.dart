@@ -26,6 +26,7 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
   Map<String, WalletStats> _stats = const {};
   List<UserAsset> _assets = const [];
   bool _loading = true;
+  bool _loadFailed = false;
 
   @override
   void initState() {
@@ -58,9 +59,15 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
         _stats = stats;
         _assets = assets;
         _loading = false;
+        _loadFailed = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loadFailed = true;
+        });
+      }
     }
   }
 
@@ -90,70 +97,78 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
-              onRefresh: _reload,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
-                children: <Widget>[
-                  Text(
-                    '资产',
-                    style: TextStyle(
-                      fontSize: 28,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.5,
-                      color: scheme.onSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  NetAssetCard(
-                      liquid: _liquidTotal, total: _liquidTotal + _assetTotal),
-                  const SizedBox(height: 20),
-                  SectionHeader(
-                    title: '钱包',
-                    count: _wallets.length,
-                    actionLabel: '新增',
-                    onAction: () => _editWallet(context, null),
-                  ),
-                  const SizedBox(height: 8),
-                  for (final w in _wallets) ...<Widget>[
-                    _WalletCard(
-                      wallet: w,
-                      stats: _stats[w.name] ?? const WalletStats(),
-                      onMenu: () => _walletMenu(context, w),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-                  const SizedBox(height: 10),
-                  SectionHeader(
-                    title: '资产',
-                    count: _assets.length,
-                    actionLabel: '新增',
-                    onAction: () => _editAsset(context, null),
-                  ),
-                  const SizedBox(height: 8),
-                  if (_assets.isEmpty)
-                    Container(
-                      padding: const EdgeInsets.all(18),
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerLow,
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: Text(
-                        '把有价值的东西记在这里（如金条、电脑、相机），\n填写名称、价值、购买日期即可。',
+          : _loadFailed
+              ? Center(
+                  child: TextButton.icon(
+                      onPressed: _reload,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('资产加载失败，重试')))
+              : RefreshIndicator(
+                  onRefresh: _reload,
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+                    children: <Widget>[
+                      Text(
+                        '资产',
                         style: TextStyle(
-                          fontSize: 13,
-                          height: 1.6,
-                          color: scheme.onSurfaceVariant,
+                          fontSize: 28,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.5,
+                          color: scheme.onSurface,
                         ),
                       ),
-                    ),
-                  for (final a in _assets) ...<Widget>[
-                    _AssetCard(asset: a, onMenu: () => _assetMenu(context, a)),
-                    const SizedBox(height: 10),
-                  ],
-                ],
-              ),
-            ),
+                      const SizedBox(height: 14),
+                      NetAssetCard(
+                          liquid: _liquidTotal,
+                          total: _liquidTotal + _assetTotal),
+                      const SizedBox(height: 20),
+                      SectionHeader(
+                        title: '钱包',
+                        count: _wallets.length,
+                        actionLabel: '新增',
+                        onAction: () => _editWallet(context, null),
+                      ),
+                      const SizedBox(height: 8),
+                      for (final w in _wallets) ...<Widget>[
+                        _WalletCard(
+                          wallet: w,
+                          stats: _stats[w.name] ?? const WalletStats(),
+                          onMenu: () => _walletMenu(context, w),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      const SizedBox(height: 10),
+                      SectionHeader(
+                        title: '资产',
+                        count: _assets.length,
+                        actionLabel: '新增',
+                        onAction: () => _editAsset(context, null),
+                      ),
+                      const SizedBox(height: 8),
+                      if (_assets.isEmpty)
+                        Container(
+                          padding: const EdgeInsets.all(18),
+                          decoration: BoxDecoration(
+                            color: scheme.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: Text(
+                            '把有价值的东西记在这里（如金条、电脑、相机），\n填写名称、价值、购买日期即可。',
+                            style: TextStyle(
+                              fontSize: 13,
+                              height: 1.6,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      for (final a in _assets) ...<Widget>[
+                        _AssetCard(
+                            asset: a, onMenu: () => _assetMenu(context, a)),
+                        const SizedBox(height: 10),
+                      ],
+                    ],
+                  ),
+                ),
     );
   }
 
@@ -166,7 +181,10 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
       actions: const <AppMenuAction>[
         AppMenuAction(value: 'edit', label: '编辑', icon: Icons.edit_outlined),
         AppMenuAction(
-            value: 'del', label: '删除', icon: Icons.delete_outline, danger: true),
+            value: 'del',
+            label: '删除',
+            icon: Icons.delete_outline,
+            danger: true),
       ],
     );
     if (!context.mounted) return;
@@ -229,8 +247,8 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
                   controller: balanceCtrl,
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(
-                      hintText: '余额（元），如 1200.00'),
+                  decoration:
+                      const InputDecoration(hintText: '余额（元），如 1200.00'),
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -291,8 +309,8 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
           .create(name, icon: icon, balance: balance);
       if (context.mounted) AppToast.show(context, '已创建「$name」');
     } else {
-      await WalletRepository.instance.updateWallet(wallet.name,
-          name: name, icon: icon, balance: balance);
+      await WalletRepository.instance
+          .updateWallet(wallet.name, name: name, icon: icon, balance: balance);
       if (context.mounted) AppToast.show(context, '已保存');
     }
     if (context.mounted) _reload();
@@ -307,7 +325,10 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
       actions: const <AppMenuAction>[
         AppMenuAction(value: 'edit', label: '编辑', icon: Icons.edit_outlined),
         AppMenuAction(
-            value: 'del', label: '删除', icon: Icons.delete_outline, danger: true),
+            value: 'del',
+            label: '删除',
+            icon: Icons.delete_outline,
+            danger: true),
       ],
     );
     if (!context.mounted) return;
@@ -370,8 +391,7 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
                   controller: valueCtrl,
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(
-                      hintText: '价值（元），如 8999'),
+                  decoration: const InputDecoration(hintText: '价值（元），如 8999'),
                 ),
                 const SizedBox(height: 10),
                 TextField(
@@ -383,7 +403,8 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
                       onPressed: () async {
                         final now = DateTime.now();
                         // 强制选到「日」：滚轮年/月/日选择器
-                        DateTime picked = DateTime(now.year, now.month, now.day);
+                        DateTime picked =
+                            DateTime(now.year, now.month, now.day);
                         await showWheelDatePicker(
                           context: dialogContext,
                           initial: picked,
@@ -577,7 +598,6 @@ class _AssetsPageState extends State<AssetsPage> with WidgetsBindingObserver {
     );
   }
 
-
   String _numText(double v) => v.toStringAsFixed(2);
 }
 
@@ -595,7 +615,7 @@ class _WalletCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Card(
-      color: scheme.surfaceContainerLow,
+      color: scheme.surface,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Padding(
@@ -608,7 +628,7 @@ class _WalletCard extends StatelessWidget {
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(12),
-                color: scheme.surface,
+                color: scheme.primary.withValues(alpha: .08),
               ),
               child: CategoryIcon(name: wallet.iconName, size: 28),
             ),
@@ -650,7 +670,7 @@ class _AssetCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Card(
-      color: scheme.surfaceContainerLow,
+      color: scheme.surface,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Padding(
@@ -663,7 +683,7 @@ class _AssetCard extends StatelessWidget {
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(12),
-                color: scheme.surface,
+                color: scheme.primary.withValues(alpha: .08),
               ),
               child: CategoryIcon(name: asset.icon, size: 28),
             ),
@@ -686,8 +706,9 @@ class _AssetCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    [if (asset.purchaseTime.isNotEmpty)
-                      '购于 ${asset.purchaseTime}',
+                    [
+                      if (asset.purchaseTime.isNotEmpty)
+                        '购于 ${asset.purchaseTime}',
                       if (asset.note.isNotEmpty) asset.note,
                     ].join(' · '),
                     maxLines: 2,

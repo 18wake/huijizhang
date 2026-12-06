@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluid_glass/fluid_glass.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:huijizhang/core/theme/app_theme.dart';
@@ -9,8 +10,10 @@ import 'package:huijizhang/data/models/transaction.dart';
 import 'package:huijizhang/data/repositories/transaction_repository.dart';
 import 'package:huijizhang/data/repositories/account_book_repository.dart';
 import 'package:huijizhang/state/books_controller.dart';
+import 'package:huijizhang/state/custom_categories.dart';
 import 'package:huijizhang/state/home_controller.dart';
 import 'package:huijizhang/ui/home/home_page.dart';
+import 'package:huijizhang/ui/quick_entry/quick_entry_sheet.dart';
 
 class _Books extends Fake implements AccountBookRepository {}
 
@@ -74,6 +77,8 @@ void main() {
       final repo = _Ledger();
       final home = HomeController(repo, month: DateTime(2026, 11));
       await home.refresh();
+      final prefs = await SharedPreferences.getInstance();
+      final categories = CustomCategories(prefs);
       final theme = dark ? AppTheme.dark() : AppTheme.light();
       await tester.pumpWidget(MultiProvider(
           providers: [
@@ -82,6 +87,7 @@ void main() {
             ChangeNotifierProvider<BooksController>(
                 create: (_) => _BookNames(books)),
             ChangeNotifierProvider<HomeController>.value(value: home),
+            ChangeNotifierProvider<CustomCategories>.value(value: categories),
           ],
           child: MaterialApp(
               debugShowCheckedModeBanner: false,
@@ -100,15 +106,82 @@ void main() {
                   key: ValueKey('preview'), child: HomePage()))));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.text('记一笔').hitTestable(), findsOneWidget);
-      expect(find.text('测试备注'), findsNothing);
+      expect(find.byKey(const ValueKey('home_action_add')), findsWidgets);
+      expect(find.text('日常账本'), findsNothing);
       if (name != 'compact') {
         expect(find.text('· 微信支付').first.hitTestable(), findsOneWidget);
         if (export) {
-          await expectLater(find.byKey(const ValueKey('preview')),
-              matchesGoldenFile('../build/home-ui/$name.png'));
+          await expectLater(
+            find.byKey(const ValueKey('preview')),
+            matchesGoldenFile('../build/home-ui/$name.png'),
+          );
         }
       }
+      if (name == 'light') {
+        expect(
+          tester
+              .widget<LiquidBottomTabs>(find.byType(LiquidBottomTabs))
+              .selectedTabIndex,
+          1,
+        );
+        var bar = tester.getRect(find.byType(LiquidBottomTabs));
+        await tester.tapAt(
+          Offset(bar.left + bar.width / 6, bar.center.dy),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('关闭侧边栏'), findsOneWidget);
+        await tester.tap(find.byTooltip('关闭侧边栏'));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<LiquidBottomTabs>(find.byType(LiquidBottomTabs))
+              .selectedTabIndex,
+          0,
+        );
+
+        bar = tester.getRect(find.byType(LiquidBottomTabs));
+        await tester.tapAt(Offset(bar.center.dx, bar.center.dy));
+        await tester.pumpAndSettle();
+        expect(find.text('记一笔'), findsOneWidget);
+        expect(tester.getSize(find.byType(QuickEntrySheet)).height,
+            lessThan(size.height));
+        tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+        await tester.pumpAndSettle();
+        await tester.tapAt(Offset(bar.center.dx, bar.center.dy));
+        await tester.pumpAndSettle();
+        expect(find.text('记一笔'), findsOneWidget);
+        tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+        await tester.pumpAndSettle();
+
+        await tester.tapAt(Offset(bar.left + bar.width / 6, bar.center.dy));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('关闭侧边栏'));
+        await tester.pumpAndSettle();
+
+        bar = tester.getRect(find.byType(LiquidBottomTabs));
+        final start = Offset(bar.left + bar.width / 6, bar.center.dy);
+        final target = Offset(bar.left + bar.width / 2, bar.center.dy);
+        final gesture = await tester.startGesture(start);
+        await gesture.moveTo(target);
+        await tester.pump();
+        expect(find.byKey(const ValueKey('home_action_add')), findsOneWidget);
+        expect(
+          tester.getSize(find.byKey(const ValueKey('home_action_add'))).width,
+          24,
+        );
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(find.text('记一笔'), findsOneWidget);
+        tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<LiquidBottomTabs>(find.byType(LiquidBottomTabs))
+              .selectedTabIndex,
+          1,
+        );
+      }
+      expect(find.text('测试备注'), findsNothing);
       await tester.tap(find.byTooltip('更多工具'));
       await tester.pumpAndSettle();
       expect(find.text('存钱计划').hitTestable(), findsOneWidget);

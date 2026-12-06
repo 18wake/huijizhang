@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_miuix/miuix.dart';
 
 import '../../state/settings_controller.dart';
+import '../home/home_palette.dart';
 import 'changelog_page.dart';
 import 'open_source_page.dart';
 
@@ -22,6 +22,7 @@ class AboutPage extends StatelessWidget {
         children: <Widget>[
           // ── 应用信息卡 ──
           Card(
+            color: HomePalette.tint(context),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
               child: Column(
@@ -77,7 +78,8 @@ class AboutPage extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           // ── 二级入口 ──
-          MiuixCard(
+          Card(
+            clipBehavior: Clip.antiAlias,
             child: Column(
               children: <Widget>[
                 ListTile(

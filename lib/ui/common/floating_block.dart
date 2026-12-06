@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 
 Color _blockColor(BuildContext context) =>
     Theme.of(context).brightness == Brightness.dark
-        ? const Color(0xFF262A30)
+        ? const Color(0xFF141B28)
         : Colors.white;
 
 List<BoxShadow> _blockShadow(BuildContext context) => <BoxShadow>[
@@ -15,8 +15,8 @@ List<BoxShadow> _blockShadow(BuildContext context) => <BoxShadow>[
         color: Theme.of(context).brightness == Brightness.dark
             ? const Color(0x59000000)
             : const Color(0x1A0B1220),
-        blurRadius: 20,
-        offset: const Offset(0, 8),
+        blurRadius: 10,
+        offset: const Offset(0, 3),
       ),
     ];
 
@@ -143,7 +143,7 @@ class _FloatingBlockBody extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: actions!,
               ),
-              ),
+            ),
           if (actions == null || actions!.isEmpty) const SizedBox(height: 8),
           if (isDark) const SizedBox.shrink(),
         ],
