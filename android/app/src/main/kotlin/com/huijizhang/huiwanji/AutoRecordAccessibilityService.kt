@@ -12,6 +12,9 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.huijizhang.huiwanji.rule.BillResult
 import com.huijizhang.huiwanji.rule.PageRuleRegistry
 import com.huijizhang.huiwanji.rule.UiNode
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import org.json.JSONObject
 
 /**
@@ -29,7 +32,7 @@ import org.json.JSONObject
  * 双通道协同（无障碍优先，通知兜底）：两通道同时开启、同时捕获同一笔支付；
  * 捕获时与对侧 30s 内条目做金额瞬时比对——一致 → 走无障碍结果（完成页全文，
  * 商户/金额更完整且不依赖推送），通知条目让位；不一致或无障碍读不到
- * （微信支付页整树屏蔽）→ 走通知结果。关联与调度由 CapturePipeline 统一管理。
+ * （微信支付页整树屏蔽）→ 微信转账完成页使用离线截图识别，其余走通知结果。
  *
  * 保活：不做 1px 悬浮窗；仅 onServiceConnected 时续常驻通知状态，
  * 失联靠用户在设置页重新开启（系统会自动重启无障碍服务）。
@@ -257,6 +260,13 @@ class AutoRecordAccessibilityService : AccessibilityService() {
     // 页面捕获去重：只挡住「同一页面实例 + 相同内容」的重复采样，
     // 不再用「包名+金额」在 90 秒内一刀切，避免吞掉真实的第二笔同额支付。
     private val captureDeduper = PageCaptureDeduper()
+    private var lastWeChatRemittanceAt = 0L
+    private var ocrInFlight = false
+    private var lastOcrWindowId = -1
+    private var lastOcrAttemptAt = 0L
+    private val transferOcr = lazy {
+        TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+    }
 
     // 诊断日志节流：同一原因 12 秒内只记一条，避免高频事件刷屏
     private val logThrottle = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -303,7 +313,9 @@ class AutoRecordAccessibilityService : AccessibilityService() {
      *   我们在其基础上追加一档慢速兜底（1500ms），任一次采到文本即走解析管线。
      */
     private fun scheduleNoTextRetry(pkg: String, winId: Int) {
-        cancelPendingRetry(winId)
+        // 同一空窗口持续发内容变化时保留首轮补采，否则每次事件都会把 2.6s
+        // 的末档重置，静态完成页始终到不了 OCR 兜底。
+        if (pendingRetries.containsKey(winId)) return
         val delays = when (pkg) {
             // 实测（21:51 成功采样）：微信支付页无障碍树 1.5~2s 才挂载完成，
             // 终档必须 ≥2s（钱迹 wechat 150/300ms 只覆盖快路径，慢机渲染兜不了）
@@ -331,14 +343,14 @@ class AutoRecordAccessibilityService : AccessibilityService() {
                     if (attempt >= delays.size - 1) {
                         pendingRetries.remove(winId)
                         val root = rootInActiveWindow
-                        // 终档仍无文本：微信支付页对无障碍整树屏蔽（uiautomator 以 shell
-                        // 身份实测也读不到）。不做本地 OCR——同笔支付由通知监听通道
-                        // 兜底捕获（由 CapturePipeline 与通知候选关联）。
+                        // 微信转账完成页可见但无障碍树为空；仅对刚进入转账流程的
+                        // 微信窗口尝试离线 OCR，其余仍由通知通道兜底。
+                        tryWeChatTransferOcr(pkg, winId)
                         logThrottled(
                             "no-text-retry",
                             "$TAG 补采×${delays.size} 仍无文本（$pkg，active root=" +
                                 (root?.let { "nodes=${it.childCount}" } ?: "null") +
-                                "）→ 交由通知通道兜底",
+                                "）→ 尝试转账 OCR / 通知兜底",
                         )
                         return
                     }
@@ -362,6 +374,12 @@ class AutoRecordAccessibilityService : AccessibilityService() {
             val pkg = e.packageName?.toString() ?: return
             if (pkg == packageName) return            // 忽略本应用
             if (pkg !in PAY_PACKAGES) return          // 非支付类 App 直接忽略
+            if (pkg == "com.tencent.mm" &&
+                e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+                e.className?.toString()?.contains("RemittanceUI") == true
+            ) {
+                lastWeChatRemittanceAt = System.currentTimeMillis()
+            }
 
             // 修复（识别失效回归）：不再要求 e.source 非空。
             // 窗口切换事件（TYPE_WINDOW_STATE_CHANGED）在多数 ROM 上 source 为 null，
@@ -731,11 +749,120 @@ class AutoRecordAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         try {
             pendingRetries.keys.toList().forEach(::cancelPendingRetry)
+            if (transferOcr.isInitialized()) transferOcr.value.close()
             markConnected(this, false)
             NotificationListener.log(this, "$TAG 无障碍服务销毁（onDestroy）")
         } catch (_: Throwable) {
         }
         super.onDestroy()
+    }
+
+    /** 微信转账成功页无可读节点时，截图仅在本机识字，不发送到 AI 接口。 */
+    private fun tryWeChatTransferOcr(pkg: String, winId: Int) {
+        if (pkg != "com.tencent.mm" || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val now = System.currentTimeMillis()
+        if (now - lastWeChatRemittanceAt !in 0L..600_000L) return
+        if (activeRoot(pkg, winId) == null || ocrInFlight) return
+        if (lastOcrWindowId == winId && now - lastOcrAttemptAt in 0L..10_000L) return
+        lastOcrWindowId = winId
+        lastOcrAttemptAt = now
+        ocrInFlight = true
+        try {
+            takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor,
+                object : AccessibilityService.TakeScreenshotCallback {
+                    override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                        val bitmap = try {
+                            val source = try {
+                                Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
+                            } finally {
+                                result.hardwareBuffer.close()
+                            }
+                            source?.let { image ->
+                                try { image.copy(Bitmap.Config.ARGB_8888, false) }
+                                finally { image.recycle() }
+                            }
+                        } catch (error: Throwable) {
+                            ocrInFlight = false
+                            logThrottled("ocr-bitmap", "$TAG 转账 OCR 位图异常：${error.javaClass.simpleName}")
+                            return
+                        }
+                        if (bitmap == null) {
+                            ocrInFlight = false
+                            logThrottled("ocr-bitmap", "$TAG 转账 OCR 截图位图不可用")
+                            return
+                        }
+                        try {
+                            transferOcr.value.process(InputImage.fromBitmap(bitmap, 0))
+                                .addOnSuccessListener(mainExecutor) { recognized ->
+                                    val receipt = WeChatTransferReceiptParser.parse(recognized.text)
+                                    if (receipt != null) {
+                                        submitOcrTransfer(pkg, winId, recognized.text, receipt, bitmap)
+                                    } else {
+                                        logThrottled("ocr-no-match", "$TAG 转账 OCR 未命中严格完成页条件")
+                                    }
+                                }
+                                .addOnFailureListener(mainExecutor) { error ->
+                                    logThrottled("ocr-error", "$TAG 转账 OCR 失败：${error.javaClass.simpleName}")
+                                }
+                                .addOnCompleteListener(mainExecutor) {
+                                    bitmap.recycle()
+                                    ocrInFlight = false
+                                }
+                        } catch (error: Throwable) {
+                            bitmap.recycle()
+                            ocrInFlight = false
+                            logThrottled("ocr-error", "$TAG 转账 OCR 异常：${error.javaClass.simpleName}")
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        ocrInFlight = false
+                        logThrottled("ocr-capture", "$TAG 转账 OCR 截图失败：$errorCode")
+                    }
+                })
+        } catch (error: Throwable) {
+            ocrInFlight = false
+            logThrottled("ocr-capture", "$TAG 转账 OCR 截图异常：${error.javaClass.simpleName}")
+        }
+    }
+
+    private fun submitOcrTransfer(
+        pkg: String,
+        winId: Int,
+        body: String,
+        receipt: WeChatTransferReceipt,
+        bitmap: Bitmap,
+    ) {
+        if (activeRoot(pkg, winId) == null) return
+        val now = System.currentTimeMillis()
+        if (now - lastWeChatRemittanceAt !in 0L..600_000L) return
+        if (captureDeduper.shouldSuppressRecentAmount("$pkg|type:0", receipt.amount, now)) return
+        if (captureDeduper.shouldSuppress(pkg, receipt.amount, "WeChatTransferPaid", now)) return
+        val imagePath = try {
+            val dir = java.io.File(filesDir, "bill_screenshots").apply { mkdirs() }
+            java.io.File(dir, "bill_${now}.png").also { file ->
+                java.io.FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 90, it) }
+            }.absolutePath
+        } catch (_: Throwable) {
+            null
+        }
+        val item = JSONObject().apply {
+            put("id", "a11y:wechat-transfer:${receipt.amount}:$winId:$now")
+            put("package", pkg)
+            put("title", "微信支付")
+            put("text", body.take(4000))
+            put("time", now)
+            put("channel", "a11y")
+            put("pageType", "WeChatPaySuccess")
+            put("ruleAmount", receipt.amount)
+            put("ruleType", 0)
+            put("ruleRemark", "转账给${receipt.recipient}")
+            put("ruleMerchant", receipt.recipient)
+            put("ruleSuccessPage", true)
+        }
+        NotificationListener.log(this, "$TAG 本地 OCR 命中微信转账完成页 ¥${receipt.amount}")
+        CapturePipeline.submit(applicationContext, item, receipt.amount, 0,
+            { activeRoot(pkg, winId) != null }) { imagePath }
     }
 
     /**

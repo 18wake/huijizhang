@@ -64,6 +64,8 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // 微信转账完成页偶尔不暴露无障碍文本；中文模型随包提供，离线识别截图。
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20180813")
 }
