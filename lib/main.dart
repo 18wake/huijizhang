@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:fluid_glass/fluid_glass.dart';
 
 import 'dart:async';
@@ -66,4 +67,20 @@ Future<void> main() async {
     customCategories: customCategories,
     hitokoto: hitokoto,
   ));
+}
+
+/// 原生服务在应用界面未运行时调用；保留为独立 Dart 入口供后台引擎加载。
+@pragma('vm:entry-point')
+Future<void> autoRecordBackgroundMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('com.huijizhang.huiwanji/auto_record');
+  channel.setMethodCallHandler((call) async {
+    if (call.method != 'processPending') return null;
+    final db = await DatabaseHelper.instance.database;
+    return AutoRecordService.processPending(
+      transactions: TransactionRepository(db),
+      books: AccountBookRepository(db),
+    );
+  });
+  await channel.invokeMethod<void>('backgroundReady');
 }
