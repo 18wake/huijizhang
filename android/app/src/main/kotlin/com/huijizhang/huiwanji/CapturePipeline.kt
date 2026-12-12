@@ -146,8 +146,11 @@ internal object CapturePipeline {
         val task = Runnable {
             retryTimers.remove(id)
             if (deliveries[id] !== delivery || !NotificationListener.isAutoRecordEnabled(app)) return@Runnable
-            try { MainActivity.channel?.invokeMethod("onNotificationCaptured", delivery.toString()) }
-            catch (_: Throwable) { /* 下次打开应用时队列仍会恢复 */ }
+            try {
+                val foreground = MainActivity.channel
+                if (foreground != null) foreground.invokeMethod("onNotificationCaptured", delivery.toString())
+                else BackgroundCaptureRuntime.request(app)
+            } catch (_: Throwable) { BackgroundCaptureRuntime.request(app) }
         }
         retryTimers[id] = task
         handler.postDelayed(task, (nextAt - System.currentTimeMillis()).coerceAtLeast(1))
@@ -155,7 +158,11 @@ internal object CapturePipeline {
     private fun deliver(app: Context, item: JSONObject) {
         NotificationListener.enqueue(app, item)
         if (item.optString("action") == "review") PendingCaptureAlert.show(app, item)
-        try { MainActivity.channel?.invokeMethod("onNotificationCaptured", item.toString()) } catch (_: Throwable) {}
+        try {
+            val foreground = MainActivity.channel
+            if (foreground != null) foreground.invokeMethod("onNotificationCaptured", item.toString())
+            else BackgroundCaptureRuntime.request(app)
+        } catch (_: Throwable) { BackgroundCaptureRuntime.request(app) }
     }
     private fun persist(app: Context) {
         val entries = JSONArray()

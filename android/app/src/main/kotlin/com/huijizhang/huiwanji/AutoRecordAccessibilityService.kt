@@ -264,6 +264,8 @@ class AutoRecordAccessibilityService : AccessibilityService() {
     private var ocrInFlight = false
     private var lastOcrWindowId = -1
     private var lastOcrAttemptAt = 0L
+    private var ocrRetryCount = 0
+    private var ocrRetryTask: Runnable? = null
     private val transferOcr = lazy {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
@@ -749,6 +751,7 @@ class AutoRecordAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         try {
             pendingRetries.keys.toList().forEach(::cancelPendingRetry)
+            ocrRetryTask?.let { mainHandler.removeCallbacks(it) }
             if (transferOcr.isInitialized()) transferOcr.value.close()
             markConnected(this, false)
             NotificationListener.log(this, "$TAG 无障碍服务销毁（onDestroy）")
@@ -758,12 +761,17 @@ class AutoRecordAccessibilityService : AccessibilityService() {
     }
 
     /** 微信转账成功页无可读节点时，截图仅在本机识字，不发送到 AI 接口。 */
-    private fun tryWeChatTransferOcr(pkg: String, winId: Int) {
+    private fun tryWeChatTransferOcr(pkg: String, winId: Int, retry: Boolean = false) {
         if (pkg != "com.tencent.mm" || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val now = System.currentTimeMillis()
         if (now - lastWeChatRemittanceAt !in 0L..600_000L) return
         if (activeRoot(pkg, winId) == null || ocrInFlight) return
-        if (lastOcrWindowId == winId && now - lastOcrAttemptAt in 0L..10_000L) return
+        if (lastOcrWindowId != winId || now - lastOcrAttemptAt > 15_000L) {
+            ocrRetryCount = 0
+            ocrRetryTask?.let { mainHandler.removeCallbacks(it) }
+            ocrRetryTask = null
+        }
+        if (!retry && lastOcrWindowId == winId && now - lastOcrAttemptAt in 0L..10_000L) return
         lastOcrWindowId = winId
         lastOcrAttemptAt = now
         ocrInFlight = true
@@ -796,13 +804,17 @@ class AutoRecordAccessibilityService : AccessibilityService() {
                                 .addOnSuccessListener(mainExecutor) { recognized ->
                                     val receipt = WeChatTransferReceiptParser.parse(recognized.text)
                                     if (receipt != null) {
+                                        ocrRetryTask?.let { mainHandler.removeCallbacks(it) }
+                                        ocrRetryTask = null
                                         submitOcrTransfer(pkg, winId, recognized.text, receipt, bitmap)
                                     } else {
                                         logThrottled("ocr-no-match", "$TAG 转账 OCR 未命中严格完成页条件")
+                                        scheduleTransferOcrRetry(pkg, winId)
                                     }
                                 }
                                 .addOnFailureListener(mainExecutor) { error ->
                                     logThrottled("ocr-error", "$TAG 转账 OCR 失败：${error.javaClass.simpleName}")
+                                    scheduleTransferOcrRetry(pkg, winId)
                                 }
                                 .addOnCompleteListener(mainExecutor) {
                                     bitmap.recycle()
@@ -818,12 +830,24 @@ class AutoRecordAccessibilityService : AccessibilityService() {
                     override fun onFailure(errorCode: Int) {
                         ocrInFlight = false
                         logThrottled("ocr-capture", "$TAG 转账 OCR 截图失败：$errorCode")
+                        scheduleTransferOcrRetry(pkg, winId)
                     }
                 })
         } catch (error: Throwable) {
             ocrInFlight = false
             logThrottled("ocr-capture", "$TAG 转账 OCR 截图异常：${error.javaClass.simpleName}")
         }
+    }
+
+    private fun scheduleTransferOcrRetry(pkg: String, winId: Int) {
+        if (ocrRetryCount >= 3 || ocrRetryTask != null) return
+        val delay = longArrayOf(2_500L, 4_000L, 6_000L)[ocrRetryCount++]
+        val task = Runnable {
+            ocrRetryTask = null
+            if (activeRoot(pkg, winId) != null) tryWeChatTransferOcr(pkg, winId, retry = true)
+        }
+        ocrRetryTask = task
+        mainHandler.postDelayed(task, delay)
     }
 
     private fun submitOcrTransfer(
