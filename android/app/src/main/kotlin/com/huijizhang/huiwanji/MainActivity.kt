@@ -175,10 +175,14 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 // 自定义分类镜像：Dart 侧写入 filesDir/custom_categories.json，悬浮窗分类网格读取
+                "getOverlayCustomCategories" ->
+                    result.success(AutoRecordOverlay.pendingCustomCategories(this).sorted())
                 "syncCustomCategories" -> {
                     val json = call.argument<String>("json") ?: "[]"
                     try {
                         java.io.File(filesDir, "custom_categories.json").writeText(json)
+                        val imported = call.argument<List<String>>("importedKeys").orEmpty()
+                        AutoRecordOverlay.acknowledgeCustomCategories(this, imported)
                         result.success(true)
                     } catch (e: Exception) {
                         result.error("io", e.message, null)

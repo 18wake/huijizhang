@@ -1,9 +1,12 @@
 package com.huijizhang.huiwanji
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -15,11 +18,11 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
-import android.widget.Button
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 /**
@@ -27,7 +30,7 @@ import android.widget.TextView
  *
  * 0.5.2 体验改版：
  * - 居中卡片式弹窗（不再是顶部横条），四周留白，圆角卡片 + 柔和配色；
- * - 分类分「支出 / 收入」两档切换：支出 4 列 × 3 排、收入 3 列 × 2 排，一点即记；
+ * - 分类分「支出 / 收入」两档，可在悬浮窗新建分类，通过底部按钮确认记账；
  * - 超时延长到 30 秒，且**触摸弹窗即重置倒计时**——用户正在选择时绝不自动消失；
  * - 弹窗排队：连续多条支付通知逐条展示，不再互相顶掉（此前会「突然消失」）。
  *
@@ -318,6 +321,9 @@ object AutoRecordOverlay {
             },
             onWalletSelect = { request.selectedWallet = it; request.walletTouched = true },
             onDecide = { action, category -> settle(request, action, category, "用户决策") },
+            onInteraction = { editing ->
+                if (!request.decided) armTimeout(request, if (editing) TIMEOUT_MS * 2 else TIMEOUT_MS)
+            },
         )
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -328,23 +334,20 @@ object AutoRecordOverlay {
             android.graphics.PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.CENTER
-            // 显式定宽到屏宽 82%：horizontalMargin 在系统级悬浮窗上不生效（实测仍全宽）
-            width = (request.appContext.resources.displayMetrics.widthPixels * 0.82f).toInt()
+            val metrics = request.appContext.resources.displayMetrics
+            width = minOf(metrics.widthPixels - (40 * metrics.density).toInt(), (336 * metrics.density).toInt())
         }
         wm.addView(root, params)
         request.view = root
         request.shown = true
-        // 入场动画：向上位移 + 弹性放大 + 淡入（OvershootInterpolator 轻微回弹，有「弹出」感）
+        // 小卡片轻微上移，避免大幅回弹遮住支付页面。
         val density = request.appContext.resources.displayMetrics.density
-        val slideUp = 90f * density // 起始位置下移 90dp，向终点滑入
         root.alpha = 0f
-        root.scaleX = 0.86f
-        root.scaleY = 0.86f
-        root.translationY = slideUp
+        root.translationY = 12f * density
         root.animate()
-            .alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
-            .setDuration(340)
-            .setInterpolator(android.view.animation.OvershootInterpolator(1.2f))
+            .alpha(1f).translationY(0f)
+            .setDuration(180)
+            .setInterpolator(android.view.animation.DecelerateInterpolator())
             .start()
         NotificationListener.log(
             request.appContext,
@@ -389,7 +392,8 @@ object AutoRecordOverlay {
             val p = root.layoutParams as? WindowManager.LayoutParams ?: return
             if (want) {
                 p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
-                p.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                p.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
+                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             } else {
                 p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 p.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
@@ -420,7 +424,7 @@ object AutoRecordOverlay {
             val density = request.appContext.resources.displayMetrics.density
             try {
                 view.animate()
-                    .alpha(0f).scaleX(0.96f).scaleY(0.96f).translationY(60f * density)
+                    .alpha(0f).scaleX(0.96f).scaleY(0.96f).translationY(12f * density)
                     .setDuration(200)
                     .setInterpolator(android.view.animation.AccelerateInterpolator())
                     .withEndAction {
@@ -510,453 +514,465 @@ object AutoRecordOverlay {
         onSelect: (String?, Boolean) -> Unit,
         onWalletSelect: (String?) -> Unit,
         onDecide: (String?, String?) -> Unit,
+        onInteraction: (Boolean) -> Unit,
     ): View {
-        val density = context.resources.displayMetrics.density
-        fun dp(v: Float): Int = (v * density + 0.5f).toInt()
-
-        val root = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20f), dp(18f), dp(20f), dp(14f))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(20f).toFloat()
-                setColor(Color.WHITE)
+        val metrics = context.resources.displayMetrics
+        fun dp(value: Int) = (value * metrics.density + .5f).toInt()
+        val themeMode = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+            .getString("flutter.settings.theme_mode", null)
+        val dark = when (themeMode) {
+            "dark" -> true
+            "light" -> false
+            else -> context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+                Configuration.UI_MODE_NIGHT_YES
+        }
+        val surface = Color.parseColor(if (dark) "#141B28" else "#F8FAFF")
+        val card = Color.parseColor(if (dark) "#202F4F" else "#E5EEFF")
+        val textColor = Color.parseColor(if (dark) "#F0F4FF" else "#17233A")
+        val secondary = Color.parseColor(if (dark) "#B5C2D8" else "#53627C")
+        val accent = Color.parseColor(if (dark) "#ADC2FF" else "#2150DD")
+        val line = Color.parseColor(if (dark) "#354463" else "#CFDBF2")
+        val warning = Color.parseColor(if (dark) "#FFB5A3" else "#9C3823")
+        val heroStart = Color.parseColor(if (dark) "#172B59" else "#1740C4")
+        val heroEnd = Color.parseColor(if (dark) "#254579" else "#255BDA")
+        fun rounded(color: Int, radius: Int, stroke: Int? = null) = GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+            if (stroke != null) setStroke(dp(1), stroke)
+        }
+        fun label(value: String, size: Float, color: Int, bold: Boolean = false) =
+            TextView(context).apply {
+                text = value
+                includeFontPadding = false
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+                setTextColor(color)
+                if (bold) setTypeface(typeface, Typeface.BOLD)
             }
-            elevation = dp(8f).toFloat()
-        }
-        // 任意触摸重置倒计时（用户正在选择）
-        root.setOnTouchListener { v, event ->
-            if (event.action == MotionEvent.ACTION_DOWN ||
-                event.action == MotionEvent.ACTION_MOVE
-            ) {
-                currentRequest?.let { armTimeout(it) }
-            }
-            v.performClick()
-            false
-        }
-
-        root.addView(TextView(context).apply {
-            text = "自动记账"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(Color.parseColor("#8A93A6"))
-        })
-        root.addView(TextView(context).apply {
-            text = amountText
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor("#1A2233"))
-            setPadding(0, dp(2f), 0, 0)
-        })
-        if (subtitle.isNotBlank()) {
-            root.addView(TextView(context).apply {
-                text = subtitle
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setTextColor(Color.parseColor("#8A93A6"))
-                maxLines = 1
-            })
-        }
-        if (isDuplicate) {
-            root.addView(TextView(context).apply {
-                text = if (requiresReview) "支付页面已切换，请确认是否记账"
-                    else "5 分钟内已记录相同金额，可能是重复支付"
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setTextColor(Color.parseColor("#D64541"))
-                setPadding(0, dp(8f), 0, 0)
-            })
-        }
-        // ==== 钱包选择（默认按支付方式猜：微信 / 支付宝）====
-        val walletNames = loadWalletNames(context)
-        var selectedWallet: String? =
-            if (initialWallet != null && walletNames.contains(initialWallet)) initialWallet
-            else walletNames.firstOrNull()
-        val walletChips = mutableMapOf<String, TextView>()
-        fun styleWallet(tv: TextView, selected: Boolean) {
-            tv.setTextColor(if (selected) Color.WHITE else Color.parseColor("#2E7D6B"))
-            tv.background = GradientDrawable().apply {
-                cornerRadius = dp(9f).toFloat()
-                setColor(if (selected) Color.parseColor("#2E7D6B") else Color.parseColor("#EAF6F1"))
-            }
-        }
-        fun pickWallet(name: String?) {
-            selectedWallet = name
-            walletChips.forEach { (k, v) -> styleWallet(v, k == name) }
-            onWalletSelect(name)
-            currentRequest?.let { armTimeout(it) }
-        }
-        val walletRow = LinearLayout(context).apply {
+        fun vertical() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        fun horizontal() = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(10f), 0, 0)
-        }
-        walletRow.addView(TextView(context).apply {
-            text = "钱包"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(Color.parseColor("#8A93A6"))
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, dp(8f), 0)
-        })
-        val walletScroll = HorizontalScrollView(context).apply {
-            isHorizontalScrollBarEnabled = false
         }
-        val walletInner = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        walletScroll.addView(walletInner)
-        // 命名输入行回调（实现在下方，通过变量前向引用）
-        var openWalletInput: ((String?, String?) -> Unit)? = null
-        fun addWalletChip(name: String) {
-            val tv = TextView(context).apply {
-                text = name
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        fun LinearLayout.gap(height: Int) {
+            addView(View(context), LinearLayout.LayoutParams(1, dp(height)))
+        }
+        fun action(value: String, fill: Int, foreground: Int, run: () -> Unit) =
+            object : TextView(context) {
+                override fun getAccessibilityClassName(): CharSequence = android.widget.Button::class.java.name
+            }.apply {
+                text = value
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(foreground)
+                setTypeface(typeface, Typeface.BOLD)
                 gravity = Gravity.CENTER
-                setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
-                setOnClickListener { pickWallet(name) }
+                minimumHeight = dp(48)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                background = rounded(fill, 13)
+                isFocusable = true
+                setOnClickListener { run() }
+            }
+        var editing = false
+        val root = object : LinearLayout(context) {
+            // 限制整张卡片的高度，给底部操作留出空间，展开后只滚动内容区。
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val cap = minOf(dp(460), (metrics.heightPixels * .60f).toInt().coerceAtLeast(dp(260)))
+                val limit = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) {
+                    cap
+                } else minOf(cap, MeasureSpec.getSize(heightMeasureSpec))
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST))
+            }
+
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN ||
+                    event.actionMasked == MotionEvent.ACTION_MOVE
+                ) onInteraction(editing)
+                return super.dispatchTouchEvent(event)
+            }
+        }.apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = rounded(surface, 22, line)
+            elevation = dp(12).toFloat()
+        }
+
+        val body = vertical()
+        val scroll = ScrollView(context).apply {
+            addView(body)
+        }
+        root.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))
+
+        val source = when {
+            subtitle.startsWith("【无障碍】") -> "无障碍识别"
+            subtitle.startsWith("【通知兜底】") -> "通知识别"
+            else -> "支付识别"
+        }
+        val title = subtitle.removePrefix("【无障碍】").removePrefix("【通知兜底】").trim()
+        val summary = vertical().apply {
+            setPadding(dp(13), dp(10), dp(13), dp(10))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR, intArrayOf(heroStart, heroEnd)
+            ).apply { cornerRadius = dp(14).toFloat() }
+            addView(horizontal().apply {
+                addView(label(amountText, 26f, Color.WHITE, true), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(label(source, 12f, Color.parseColor("#DFE9FF"), true))
+            })
+            if (title.isNotBlank()) {
+                addView(label(title, 12f, Color.parseColor("#DFE9FF")).apply {
+                    setPadding(0, dp(3), 0, 0)
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+            }
+        }
+        body.addView(summary)
+        if (isDuplicate) {
+            body.gap(8)
+            body.addView(label(
+                if (requiresReview) "支付页面已切换，请确认是否记账"
+                else "刚有一笔同金额账单，是否再记一笔？",
+                12f, warning
+            ).apply {
+                setPadding(dp(10), dp(7), dp(10), dp(7))
+                background = rounded(if (dark) Color.parseColor("#3E2527") else Color.parseColor("#FFF0E8"), 10)
+            })
+        }
+
+        // 钱包与分类编辑器共用焦点，同一时间只显示一个输入行。
+        val keyboard = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        var closeEditor: (() -> Unit)? = null
+        fun editor(
+            hint: String,
+            maxLength: Int,
+            onSubmit: (EditText) -> Boolean,
+        ): Pair<LinearLayout, (String) -> Unit> {
+            val input = EditText(context).apply {
+                this.hint = hint
+                setSingleLine(true)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(textColor)
+                setHintTextColor(secondary)
+                filters = arrayOf(android.text.InputFilter.LengthFilter(maxLength))
+                imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                background = rounded(surface, 10, accent)
+                minimumHeight = dp(48)
+                setPadding(dp(9), dp(6), dp(9), dp(6))
+            }
+            val row = horizontal().apply {
+                setPadding(0, dp(6), 0, 0)
+                visibility = View.GONE
+                addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            val close = {
+                keyboard?.hideSoftInputFromWindow(input.windowToken, 0)
+                row.visibility = View.GONE
+                closeEditor = null
+                editing = false
+                setImeFocusable(root, false)
+                onInteraction(false)
+            }
+            val submit = { if (onSubmit(input) && row.visibility == View.VISIBLE) close() }
+            row.addView(action("确定", heroStart, Color.WHITE, submit), LinearLayout.LayoutParams(-2, -2).apply {
+                marginStart = dp(6)
+            })
+            row.addView(action("取消", card, accent, close), LinearLayout.LayoutParams(-2, -2).apply {
+                marginStart = dp(4)
+            })
+            input.setOnEditorActionListener { _, id, _ ->
+                if (id == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                    submit()
+                    true
+                } else false
+            }
+            return row to { initial ->
+                closeEditor?.invoke()
+                closeEditor = close
+                input.error = null
+                input.setText(initial)
+                input.setSelection(input.length())
+                row.visibility = View.VISIBLE
+                editing = true
+                onInteraction(true)
+                setImeFocusable(root, true)
+                input.requestFocus()
+                input.post { if (input.hasFocus()) keyboard?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT) }
+            }
+        }
+
+        // 收起时仅展示当前值。打开选择器不代表已确认，仍沿用原来的超时和去重策略。
+        val walletPanel = vertical()
+        val categoryPanel = vertical()
+        class Picker(title: String, val panel: LinearLayout) : LinearLayout(context) {
+            val caption = label(title, 11f, secondary)
+            val value = label("", 14f, textColor, true).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, dp(2), 0, 0)
+            }
+            private val arrow = object : View(context) {
+                private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = secondary
+                    strokeWidth = 1.7f * metrics.density
+                    strokeCap = Paint.Cap.ROUND
+                }
+                override fun onDraw(canvas: Canvas) {
+                    canvas.drawLine(width * .22f, height * .36f, width * .5f, height * .64f, paint)
+                    canvas.drawLine(width * .5f, height * .64f, width * .78f, height * .36f, paint)
+                }
+            }.apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+
+            init {
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(52)
+                setPadding(dp(11), dp(6), dp(9), dp(6))
+                isFocusable = true
+                addView(vertical().apply {
+                    addView(caption)
+                    addView(value)
+                }, LayoutParams(0, -2, 1f))
+                addView(arrow, LayoutParams(dp(16), dp(16)))
+                panel.setPadding(0, dp(8), 0, 0)
+                expand(false)
+            }
+
+            override fun getAccessibilityClassName(): CharSequence = android.widget.Button::class.java.name
+
+            fun expand(open: Boolean) {
+                panel.visibility = if (open) View.VISIBLE else View.GONE
+                isSelected = open
+                arrow.rotation = if (open) 180f else 0f
+                background = rounded(card, 12, if (open) accent else null)
+            }
+        }
+        val walletPicker = Picker("钱包", walletPanel)
+        val categoryPicker = Picker("支付分类", categoryPanel)
+        fun showPicker(picker: Picker?) {
+            closeEditor?.invoke()
+            walletPicker.expand(picker === walletPicker)
+            categoryPicker.expand(picker === categoryPicker)
+            scroll.scrollTo(0, 0)
+        }
+        body.gap(8)
+        body.addView(horizontal().apply {
+            for (picker in listOf(walletPicker, categoryPicker)) {
+                addView(picker, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (picker === categoryPicker) marginStart = dp(8)
+                })
+            }
+        })
+        body.addView(walletPanel)
+        body.addView(categoryPanel)
+
+        val wallets = loadWalletNames(context)
+        var selectedWallet = initialWallet
+        val walletChips = linkedMapOf<String, TextView>()
+        val walletInner = horizontal()
+        fun refreshWallets() {
+            walletPicker.value.text = selectedWallet ?: "自动匹配"
+            walletChips.forEach { (name, view) ->
+                val selected = selectedWallet == name
+                view.isSelected = selected
+                view.setTextColor(if (selected) accent else secondary)
+                view.background = rounded(if (selected) card else surface, 12, if (selected) accent else line)
+            }
+        }
+        fun pickWallet(name: String) {
+            selectedWallet = name
+            refreshWallets()
+            onWalletSelect(name)
+            showPicker(null)
+        }
+        var walletRenameTarget: String? = null
+        lateinit var openWalletEditor: (String) -> Unit
+        fun addWalletChip(name: String) {
+            val chip = action(name, surface, secondary) { pickWallet(name) }.apply {
                 setOnLongClickListener {
-                    openWalletInput?.invoke(name, name)
+                    walletRenameTarget = name
+                    openWalletEditor(name)
                     true
                 }
             }
-            walletChips[name] = tv
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            )
-            lp.marginEnd = dp(6f)
-            walletInner.addView(tv, lp)
-            styleWallet(tv, name == selectedWallet)
+            walletChips[name] = chip
+            walletInner.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
         }
-        walletNames.forEach { addWalletChip(it) }
-        val newWalletChip = TextView(context).apply {
-            text = "＋新建"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            gravity = Gravity.CENTER
-            setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
-            setTextColor(Color.parseColor("#8A93A6"))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(9f).toFloat()
-                setColor(Color.parseColor("#F2F4F8"))
+        wallets.forEach(::addWalletChip)
+        val (walletEditor, openWallet) = editor("钱包名称", 12) { input ->
+            val name = input.text.toString().trim().ifEmpty {
+                var number = walletChips.size + 1
+                while ("自定义钱包 $number" in walletChips) number++
+                "自定义钱包 $number"
             }
-            setOnClickListener {
-                // 展开命名输入行：自己起名（如「现金」「银行卡」）再确认
-                openWalletInput?.invoke(null, null)
-            }
-        }
-        walletInner.addView(newWalletChip)
-        walletRow.addView(
-            walletScroll,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        root.addView(walletRow)
-
-        // ==== 钱包命名输入行：点「＋新建」展开自己起名；长按已有钱包可改名 ====
-        val walletInput = EditText(context).apply {
-            hint = "输入钱包名称，如：现金"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(Color.parseColor("#1A2233"))
-            setHintTextColor(Color.parseColor("#B7BECB"))
-            maxLines = 1
-            filters = arrayOf(android.text.InputFilter.LengthFilter(12))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(9f).toFloat()
-                setColor(Color.parseColor("#F7F9FC"))
-                setStroke(dp(1f), Color.parseColor("#2E7D6B"))
-            }
-            setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
-        }
-        val walletInputRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(8f), 0, 0)
-            visibility = View.GONE
-        }
-        walletInputRow.addView(
-            walletInput,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        fun walletBtn(label: String, bg: String, fg: String, onClick: () -> Unit): TextView =
-            TextView(context).apply {
-                text = label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                gravity = Gravity.CENTER
-                setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
-                setTextColor(Color.parseColor(fg))
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(9f).toFloat()
-                    setColor(Color.parseColor(bg))
-                }
-                setOnClickListener { onClick() }
-            }
-        var walletRenameTarget: String? = null
-        fun closeWalletInput() {
-            walletInputRow.visibility = View.GONE
-            walletRenameTarget = null
-            setImeFocusable(root, false)
-            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.hideSoftInputFromWindow(walletInput.windowToken, 0)
-            currentRequest?.let { armTimeout(it) }
-        }
-        fun uniqueWalletName(): String {
-            var n = walletChips.size + 1
-            var name = "自定义钱包 " + n
-            while (walletChips.containsKey(name)) {
-                n++
-                name = "自定义钱包 " + n
-            }
-            return name
-        }
-        fun confirmWalletInput() {
-            val raw = walletInput.text.toString().trim()
-            val target = walletRenameTarget
-            if (target != null) {
-                // 改名：移除旧 chip 按新名重建（历史账单的钱包标记可在「资产」页统一改名）
-                walletChips.remove(target)?.let { walletInner.removeView(it) }
-            }
-            val name = if (raw.isNotEmpty()) raw else uniqueWalletName()
-            if (!walletChips.containsKey(name)) addWalletChip(name)
+            walletRenameTarget?.let { old -> walletChips.remove(old)?.let(walletInner::removeView) }
+            if (name !in walletChips) addWalletChip(name)
             pickWallet(name)
-            closeWalletInput()
+            true
         }
-        val okLp = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-        )
-        okLp.marginStart = dp(8f)
-        walletInputRow.addView(
-            walletBtn("确定", "#2E7D6B", "#FFFFFF") { confirmWalletInput() },
-            okLp,
-        )
-        val cancelLp = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-        )
-        cancelLp.marginStart = dp(6f)
-        walletInputRow.addView(
-            walletBtn("取消", "#F2F4F8", "#8A93A6") { closeWalletInput() },
-            cancelLp,
-        )
-        openWalletInput = { prefill, target ->
-            walletRenameTarget = target
-            walletInput.setText(prefill ?: "")
-            walletInputRow.visibility = View.VISIBLE
-            // 输入期间延长倒计时而非无限解除：用户弃走后弹窗仍会自动收起，
-            // 可聚焦窗口绝不永久滞留（修复「点新建输入后弹窗卡死不消失」）
-            currentRequest?.let { armTimeout(it, TIMEOUT_MS * 2) }
-            setImeFocusable(root, true)
-            walletInput.requestFocus()
-            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.showSoftInput(walletInput, InputMethodManager.SHOW_IMPLICIT)
-        }
-        root.addView(walletInputRow)
-
-        // 分类镜像（Dart 同步 filesDir/custom_categories.json + cat_icons/*.png）：
-        // 内置 + 自定义 + AI 分类都带图标，悬浮窗直接渲染；镜像缺失时回退硬编码（无图标）
-        val mirror = loadCategoryMirror(context)
-        val mirrorExpense = mirror.filter { it.type == 0 }
-        val mirrorIncome = mirror.filter { it.type == 1 }
-        val iconOf = mirror.associate { it.key to it.icon }
-        val expenseChips: List<Pair<String, String>> =
-            (if (mirrorExpense.any { !it.key.startsWith("custom:") }) {
-                mirrorExpense.map { it.key to it.name }
-            } else {
-                expenseCategories
-            }) + mirrorExpense.filter { it.key.startsWith("custom:") }
-                .map { it.key to it.name }
-        val incomeChips: List<Pair<String, String>> =
-            (if (mirrorIncome.any { !it.key.startsWith("custom:") }) {
-                mirrorIncome.map { it.key to it.name }
-            } else {
-                incomeCategories
-            }) + mirrorIncome.filter { it.key.startsWith("custom:") }
-                .map { it.key to it.name }
-        val iconDir = java.io.File(context.filesDir, "cat_icons")
-        NotificationListener.log(
-            context,
-            "悬浮窗分类网格：支出 " + expenseChips.size + " 项 / 收入 " + incomeChips.size +
-                " 项（镜像 " + mirror.size + " 条，图标 " + (iconDir.listFiles()?.size ?: 0) + " 个）",
-        )
-
-        // 问题①：把「目前选的是什么」明示出来，杜绝盲选
-        val initialName = (incomeChips + expenseChips)
-            .firstOrNull { it.first == initialCategory }?.second
-        if (initialName != null) {
-            root.addView(TextView(context).apply {
-                text = "已自动识别分类：" + initialName + "（点其他分类可修改）"
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setTextColor(Color.parseColor("#2F6BFF"))
-                setPadding(0, dp(8f), 0, 0)
+        openWalletEditor = openWallet
+        walletPanel.addView(horizontal().apply {
+            addView(HorizontalScrollView(context).apply {
+                addView(walletInner)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(action("＋新建", card, accent) {
+                walletRenameTarget = null
+                openWallet("")
             })
-        }
+        })
+        walletPanel.addView(walletEditor)
+        refreshWallets()
 
-        // 分类点选仅高亮，需点「记账」确认（问题③：修复「点了分类弹窗直接消失」）
-        val chipViews = mutableMapOf<String, View>()
-        val chipTexts = mutableMapOf<String, TextView>()
-        var selectedKey: String? = null
-        fun styleChip(v: View, tv: TextView?, selected: Boolean) {
-            v.background = GradientDrawable().apply {
-                cornerRadius = dp(10f).toFloat()
-                setColor(if (selected) Color.parseColor("#2F6BFF") else Color.parseColor("#EEF3FF"))
+        val categories = loadCategoryMirror(context).toMutableList()
+        val builtInCategories = listOf(expenseCategories, incomeCategories)
+        var currentType = categories.firstOrNull { it.key == initialCategory }?.type
+            ?: if (incomeCategories.any { it.first == initialCategory }) 1 else 0
+        fun choices(type: Int): List<MirrorCat> {
+            val mirrored = categories.filter { it.type == type }
+            val builtIn = mirrored.filterNot { it.key.startsWith("custom:") }
+                .ifEmpty { builtInCategories[type].map { (key, name) -> MirrorCat(key, name, type, "") } }
+            return (builtIn + mirrored.filter { it.key.startsWith("custom:") }).distinctBy { it.key }
+        }
+        var selectedKey = initialCategory
+        val grid = vertical()
+        val tabRow = horizontal().apply {
+            background = rounded(card, 13)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
+        val tabs = mutableListOf<TextView>()
+        var refreshSelection: () -> Unit = {}
+        fun updateSelection(category: MirrorCat?, touched: Boolean) {
+            selectedKey = category?.key
+            categoryPicker.caption.text = when (category?.type) {
+                0 -> "支出分类"
+                1 -> "收入分类"
+                else -> "支付分类"
             }
-            tv?.setTextColor(if (selected) Color.WHITE else Color.parseColor("#2F6BFF"))
+            categoryPicker.value.text = category?.name ?: "自动分类"
+            onSelect(selectedKey, touched)
+            refreshSelection()
+            if (touched) showPicker(null)
         }
-        fun applySelection(key: String?, touched: Boolean) {
-            selectedKey = key
-            chipViews.forEach { (k, v) -> styleChip(v, chipTexts[k], k == key) }
-            onSelect(key, touched)
-        }
-        fun onTapChip(key: String) {
-            applySelection(if (selectedKey == key) null else key, true)
-            currentRequest?.let { armTimeout(it) }
-        }
-
-        // 支出 / 收入 两档切换
-        val tabRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(14f), 0, dp(4f))
-        }
-        val expenseGrid = buildChipGrid(context, expenseChips, 4, iconOf, chipViews, chipTexts, ::onTapChip)
-        val incomeGrid = buildChipGrid(context, incomeChips, 3, iconOf, chipViews, chipTexts, ::onTapChip)
-        var currentTab = "expense"
-        val tabs = mutableMapOf<String, TextView>()
-        fun styleTab(tv: TextView, selected: Boolean) {
-            tv.setTextColor(
-                if (selected) Color.parseColor("#2F6BFF") else Color.parseColor("#8A93A6"),
-            )
-            tv.setTypeface(tv.typeface, if (selected) Typeface.BOLD else Typeface.NORMAL)
-            tv.background = GradientDrawable().apply {
-                cornerRadius = 999f
-                setColor(if (selected) Color.parseColor("#E8EFFD") else Color.TRANSPARENT)
+        fun renderCategories() {
+            tabs.forEachIndexed { index, tab ->
+                val selected = index == currentType
+                tab.isSelected = selected
+                tab.setTextColor(if (selected) accent else secondary)
+                tab.background = rounded(if (selected) surface else Color.TRANSPARENT, 10)
             }
-        }
-        fun switchTab(key: String) {
-            currentTab = key
-            expenseGrid.visibility =
-                if (key == "expense") View.VISIBLE else View.GONE
-            incomeGrid.visibility =
-                if (key == "income") View.VISIBLE else View.GONE
-            tabs.forEach { (k, v) -> styleTab(v, k == key) }
-        }
-        fun addTab(label: String, key: String) {
-            val tv = TextView(context).apply {
-                text = label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                gravity = Gravity.CENTER
-                setPadding(dp(18f), dp(6f), dp(18f), dp(6f))
-                setOnClickListener {
-                    switchTab(key)
-                    currentRequest?.let { armTimeout(it) }
+            grid.removeAllViews()
+            val cells = mutableListOf<Pair<MirrorCat, LinearLayout>>()
+            val items = choices(currentType)
+            fun addCells(group: List<MirrorCat>) {
+                for (chunk in group.chunked(4)) {
+                    val row = horizontal().apply { gravity = Gravity.TOP }
+                    for (category in chunk) {
+                        val bitmap = loadIconBitmap(context, category.icon)
+                        val cell = vertical().apply {
+                            gravity = Gravity.CENTER
+                            minimumHeight = dp(54)
+                            setPadding(dp(3), dp(4), dp(3), dp(4))
+                            isFocusable = true
+                            setOnClickListener {
+                                updateSelection(category.takeUnless { it.key == selectedKey }, true)
+                            }
+                            if (bitmap != null) {
+                                addView(ImageView(context).apply {
+                                    setImageBitmap(bitmap)
+                                    scaleType = ImageView.ScaleType.FIT_CENTER
+                                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                                }, LinearLayout.LayoutParams(dp(22), dp(22)))
+                            }
+                            addView(label(category.name, if (bitmap == null) 13f else 11f, textColor).apply {
+                                gravity = Gravity.CENTER
+                                maxLines = 2
+                                ellipsize = android.text.TextUtils.TruncateAt.END
+                            }, LinearLayout.LayoutParams(-1, -2))
+                        }
+                        cells.add(category to cell)
+                        row.addView(cell, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) })
+                    }
+                    repeat(4 - chunk.size) {
+                        row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply { marginEnd = dp(4) })
+                    }
+                    grid.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
                 }
             }
-            tabs[key] = tv
-            tabRow.addView(tv)
-        }
-        addTab("支出", "expense")
-        addTab("收入", "income")
-        root.addView(tabRow)
-        root.addView(expenseGrid)
-        root.addView(incomeGrid)
-
-        // 问题①：预选识别分类——高亮 + 自动切到对应档（预选不算用户点选，
-        // 超时时仍按「识别分类」记录、去重照常生效）
-        if (initialCategory != null && chipViews.containsKey(initialCategory)) {
-            switchTab(if (incomeChips.any { it.first == initialCategory }) "income" else "expense")
-            applySelection(initialCategory, false)
-        } else {
-            switchTab("expense")
-        }
-
-        // 按钮行
-        val buttons = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-            setPadding(0, dp(12f), 0, 0)
-        }
-        buttons.addView(Button(context).apply {
-            text = "跳过"
-            textSize = 13f
-            isAllCaps = false
-            setTextColor(Color.parseColor("#8A93A6"))
-            setBackgroundColor(Color.TRANSPARENT)
-            setOnClickListener { onDecide("skip", null) }
-        })
-        buttons.addView(Button(context).apply {
-            text = if (requiresReview) "确认记账" else if (isDuplicate) "再记一笔" else "记账"
-            textSize = 13f
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12f).toFloat()
-                setColor(Color.parseColor("#2F6BFF"))
+            addCells(items.filterNot { it.key.startsWith("custom:") })
+            val custom = items.filter { it.key.startsWith("custom:") }
+            if (custom.isNotEmpty()) {
+                grid.addView(label("我的分类", 12f, secondary, true).apply {
+                    setPadding(0, dp(5), 0, dp(5))
+                })
+                addCells(custom)
             }
-            setOnClickListener { onDecide(if (isDuplicate) "record" else "confirm", selectedKey) }
+            refreshSelection = {
+                cells.forEach { (category, cell) ->
+                    val selected = category.key == selectedKey
+                    cell.isSelected = selected
+                    cell.background = rounded(if (selected) card else surface, 11, if (selected) accent else line)
+                }
+            }
+            refreshSelection()
+        }
+        val (categoryEditor, openCategory) = editor("输入分类名称", 16) { input ->
+            val name = input.text.toString().trim()
+            val existing = choices(currentType).firstOrNull { it.name == name }
+            when {
+                name.isEmpty() || '|' in name -> {
+                    input.error = if (name.isEmpty()) "请输入分类名称" else "分类名称不能包含竖线"
+                    false
+                }
+                existing != null -> {
+                    updateSelection(existing, true)
+                    true
+                }
+                else -> {
+                    val key = "custom:$currentType:$name"
+                    if (!saveCustomCategory(context, key)) {
+                        input.error = "未能保存，请重试"
+                        false
+                    } else {
+                        val category = MirrorCat(key, name, currentType, "star")
+                        categories.add(category)
+                        renderCategories()
+                        updateSelection(category, true)
+                        true
+                    }
+                }
+            }
+        }
+        listOf("支出", "收入").forEachIndexed { index, title ->
+            val tab = action(title, Color.TRANSPARENT, secondary) {
+                closeEditor?.invoke()
+                currentType = index
+                renderCategories()
+            }
+            tabs.add(tab)
+            tabRow.addView(tab, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        categoryPanel.addView(horizontal().apply {
+            addView(tabRow, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
+            addView(action("＋新建分类", card, accent) { openCategory("") })
         })
-        root.addView(buttons)
+        categoryPanel.addView(categoryEditor)
+        categoryPanel.gap(6)
+        categoryPanel.addView(grid)
+        val suggested = choices(currentType).firstOrNull { it.key == initialCategory }
+        updateSelection(suggested, false)
+        walletPicker.setOnClickListener { showPicker(if (walletPicker.isSelected) null else walletPicker) }
+        categoryPicker.setOnClickListener {
+            if (!categoryPicker.isSelected && grid.childCount == 0) renderCategories()
+            showPicker(if (categoryPicker.isSelected) null else categoryPicker)
+        }
+
+        root.gap(8)
+        root.addView(horizontal().apply {
+            addView(action("跳过", card, secondary) { onDecide("skip", null) }, LinearLayout.LayoutParams(0, -2, 1f))
+            val confirm = if (requiresReview) "确认记账" else if (isDuplicate) "再记一笔" else "记账"
+            addView(action(confirm, heroStart, Color.WHITE) {
+                onDecide(if (isDuplicate) "record" else "confirm", selectedKey)
+            }, LinearLayout.LayoutParams(0, -2, 2f).apply { marginStart = dp(8) })
+        })
         return root
-    }
-
-    /** 分类网格：[perRow] 列 × N 排，图标 + 文字竖排（图标来自 cat_icons PNG 镜像，
-     *  缺图标时回退纯文字），点选仅高亮，需「记账」确认（问题③）。 */
-    private fun buildChipGrid(
-        context: Context,
-        chips: List<Pair<String, String>>,
-        perRow: Int,
-        iconOf: Map<String, String>,
-        chipViews: MutableMap<String, View>,
-        chipTexts: MutableMap<String, TextView>,
-        onTap: (String) -> Unit,
-    ): View {
-        val density = context.resources.displayMetrics.density
-        fun dp(v: Float): Int = (v * density + 0.5f).toInt()
-
-        val grid = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(8f), 0, 0)
-        }
-        var row: LinearLayout? = null
-        for ((i, chip) in chips.withIndex()) {
-            if (i % perRow == 0) {
-                row = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, dp(3f), 0, dp(3f))
-                }
-                grid.addView(row)
-            }
-            val (key, name) = chip
-            val bitmap = loadIconBitmap(context, iconOf[key])
-            val label = TextView(context).apply {
-                text = name
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (bitmap != null) 11f else 13f)
-                setTextColor(Color.parseColor("#2F6BFF"))
-                gravity = Gravity.CENTER
-                maxLines = 1
-                if (bitmap != null) {
-                    setPadding(0, dp(3f), 0, 0)
-                } else {
-                    setPadding(dp(6f), dp(9f), dp(6f), dp(9f))
-                }
-            }
-            val cell = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setPadding(dp(2f), dp(7f), dp(2f), dp(7f))
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(10f).toFloat()
-                    setColor(Color.parseColor("#EEF3FF"))
-                }
-                setOnClickListener { onTap(key) }
-            }
-            if (bitmap != null) {
-                cell.addView(
-                    ImageView(context).apply {
-                        setImageBitmap(bitmap)
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                    },
-                    LinearLayout.LayoutParams(dp(24f), dp(24f)),
-                )
-            }
-            cell.addView(label)
-            chipViews[key] = cell
-            chipTexts[key] = label
-            val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            lp.marginEnd = dp(6f)
-            val target = row ?: continue
-            target.addView(cell, lp)
-        }
-        return grid
     }
 
     /** PNG 图标缓存（cat_icons/<safe>.png，Dart 栅格化写入），避免弹窗重建时反复解码。 */
@@ -1017,13 +1033,30 @@ object AutoRecordOverlay {
         val icon: String,
     )
 
+    private fun categoryPreferences(context: Context) =
+        context.getSharedPreferences("overlay_categories", Context.MODE_PRIVATE)
+
+    internal fun pendingCustomCategories(context: Context): Set<String> =
+        categoryPreferences(context).getStringSet("pending", emptySet()).orEmpty().toSet()
+
+    private fun saveCustomCategory(context: Context, key: String): Boolean =
+        categoryPreferences(context).edit()
+            .putStringSet("pending", pendingCustomCategories(context) + key)
+            .commit()
+
+    internal fun acknowledgeCustomCategories(context: Context, keys: List<String>) {
+        if (keys.isEmpty()) return
+        categoryPreferences(context).edit()
+            .putStringSet("pending", pendingCustomCategories(context) - keys.toSet())
+            .apply()
+    }
+
     /** 读取 Dart 侧同步的分类镜像（内置 + 自定义 + AI，{key,name,type,icon}）；
      *  type 0=支出 1=收入；缺失/异常返回空（回退硬编码分类）。 */
     private fun loadCategoryMirror(context: Context): List<MirrorCat> {
-        return try {
+        val mirrored = try {
             val file = java.io.File(context.filesDir, "custom_categories.json")
-            if (!file.exists()) return emptyList()
-            val arr = org.json.JSONArray(file.readText())
+            val arr = org.json.JSONArray(if (file.exists()) file.readText() else "[]")
             val out = mutableListOf<MirrorCat>()
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
@@ -1039,5 +1072,14 @@ object AutoRecordOverlay {
         } catch (_: Throwable) {
             emptyList()
         }
+        val pending = pendingCustomCategories(context).sorted().mapNotNull { key ->
+            val parts = key.split(':', limit = 3)
+            val type = parts.getOrNull(1)?.toIntOrNull()
+            val name = parts.getOrNull(2)
+            if (parts.firstOrNull() == "custom" && (type == 0 || type == 1) && !name.isNullOrBlank()) {
+                MirrorCat(key, name, type, "star")
+            } else null
+        }
+        return (mirrored + pending).distinctBy { it.key }
     }
 }

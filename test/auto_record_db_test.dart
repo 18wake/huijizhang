@@ -205,6 +205,21 @@ void main() {
     expect((await txRepo.all()).length, 2);
   });
 
+  test('支付确认选择自定义分类时保留完整名称和方向', () async {
+    final count = await AutoRecordService.resolvePendingReview(
+      item(id: 'custom-category', action: 'review'),
+      record: true,
+      selectedCategory: 'custom:1:报销:交通',
+      transactions: txRepo,
+      books: bookRepo,
+    );
+    expect(count, 1);
+    final row = (await txRepo.all()).single;
+    expect(row.categoryIcon, 'custom:1:报销:交通');
+    expect(row.categoryName, '报销:交通');
+    expect(row.type, TxType.income);
+  });
+
   test('悬浮窗「跳过」（action=skip）不入账', () async {
     final count = await AutoRecordService.recordItems(
       [item(id: 'skipped', action: 'skip')],

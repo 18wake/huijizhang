@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_miuix/miuix.dart';
+import 'settings_kit.dart';
 
 import '../../data/services/auto_record_service.dart';
 
@@ -15,8 +15,7 @@ class SilentRecordPreference extends StatefulWidget {
   final bool masterEnabled;
 
   @override
-  State<SilentRecordPreference> createState() =>
-      _SilentRecordPreferenceState();
+  State<SilentRecordPreference> createState() => _SilentRecordPreferenceState();
 }
 
 class _SilentRecordPreferenceState extends State<SilentRecordPreference> {
@@ -36,36 +35,17 @@ class _SilentRecordPreferenceState extends State<SilentRecordPreference> {
   @override
   Widget build(BuildContext context) {
     final active = widget.masterEnabled && _value;
-    return AbsorbPointer(
-      absorbing: !widget.masterEnabled,
-      child: Opacity(
-        opacity: widget.masterEnabled ? 1.0 : 0.45,
-        child: MiuixSwitchPreference(
-          startAction: Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: const Color(0xFF10B981).withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(9),
-            ),
-            child: const Icon(
-              Icons.flash_off_outlined,
-              size: 18,
-              color: Color(0xFF10B981),
-            ),
-          ),
-          title: '静默记账（关闭确认弹窗）',
-          summary: widget.masterEnabled
-              ? '开启后直接入账不弹窗；疑似重复（短时间内同金额）仍会弹窗确认'
-              : '需先开启「无障碍自动记账」',
-          value: active,
-          onChanged: (value) async {
-            if (!widget.masterEnabled) return;
-            setState(() => _value = value);
-            await AutoRecordService.setSilentRecordEnabled(value);
-          },
-        ),
-      ),
+    return SettingSwitch(
+      icon: Icons.notifications_off_outlined,
+      title: '静默记账',
+      subtitle: widget.masterEnabled ? '直接入账，疑似重复时仍弹窗' : '请先开启自动记账',
+      value: active,
+      onChanged: !widget.masterEnabled
+          ? null
+          : (value) async {
+              setState(() => _value = value);
+              await AutoRecordService.setSilentRecordEnabled(value);
+            },
     );
   }
 }

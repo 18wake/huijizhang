@@ -91,6 +91,19 @@ abstract class AppCategories {
     if (hit != null) {
       return hit;
     }
+    if (key != null && key.startsWith('custom:')) {
+      final separator = key.indexOf(':', 'custom:'.length);
+      if (separator != -1) {
+        final type = int.tryParse(key.substring('custom:'.length, separator));
+        final label = key.substring(separator + 1);
+        if (type != null &&
+            type >= TxType.expense &&
+            type <= TxType.transfer &&
+            label.trim().isNotEmpty) {
+          return CategoryDef(key, label, Icons.label_outline_rounded, type);
+        }
+      }
+    }
     for (final def in <CategoryDef>[...expense, ...income, ...transfer]) {
       if (def.name == name) {
         return def;

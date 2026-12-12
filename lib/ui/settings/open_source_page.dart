@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../state/settings_controller.dart';
+import '../home/home_palette.dart';
+import 'settings_kit.dart';
 
 /// 关于 · 开源与致谢（第三级内容）。
 ///
@@ -24,64 +26,51 @@ class OpenSourcePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: AppBar(title: const Text('开源与致谢')),
-      body: ListView(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
-        children: <Widget>[
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    '汇记账 ${SettingsController.appVersion} 以 MIT 协议开源',
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '本项目基于以下开源项目构建，谨向各项目作者致谢：',
-                    style: TextStyle(
-                      fontSize: 13,
-                      height: 1.5,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Card(
-            child: Column(
-              children: <Widget>[
-                for (int i = 0; i < _entries.length; i++) ...<Widget>[
-                  if (i > 0) const Divider(height: 1, indent: 16, endIndent: 16),
-                  ListTile(
-                    title: Text(
-                      _entries[i].name,
-                      style: const TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    subtitle: Text(
-                      '${_entries[i].purpose} · ${_entries[i].license}',
-                      style: const TextStyle(fontSize: 12.5, height: 1.4),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-        ],
-      ),
-    );
+    return SettingsScreen(
+        title: '开源与致谢',
+        body: ListView(padding: settingsInsets, children: [
+          SettingsNotice(Icons.code_rounded,
+              '汇记账 ${SettingsController.appVersion} 以 MIT 协议开源。感谢以下项目的贡献者。'),
+          SettingsGroup(title: '开源项目', indent: 16, children: [
+            for (final entry in _entries)
+              Padding(
+                  padding: const EdgeInsets.all(15),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            runSpacing: 5,
+                            children: [
+                              Text(entry.name,
+                                  style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w600)),
+                              DecoratedBox(
+                                  decoration: BoxDecoration(
+                                      color: HomePalette.tint(context),
+                                      borderRadius: BorderRadius.circular(7)),
+                                  child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 7, vertical: 3),
+                                      child: Text(entry.license,
+                                          style: TextStyle(
+                                              color:
+                                                  HomePalette.accent(context),
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600)))),
+                            ]),
+                        const SizedBox(height: 5),
+                        Text(entry.purpose,
+                            style: TextStyle(
+                                color: scheme.onSurfaceVariant,
+                                fontSize: 13,
+                                height: 1.4)),
+                      ])),
+          ]),
+        ]));
   }
 }
 

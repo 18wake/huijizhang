@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'settings_kit.dart';
+import '../home/home_palette.dart';
 
 import '../../core/constants/categories.dart';
 import '../../data/db/database_helper.dart';
@@ -20,8 +22,7 @@ class ScreenshotAiRecordPage extends StatefulWidget {
   const ScreenshotAiRecordPage({super.key});
 
   @override
-  State<ScreenshotAiRecordPage> createState() =>
-      _ScreenshotAiRecordPageState();
+  State<ScreenshotAiRecordPage> createState() => _ScreenshotAiRecordPageState();
 }
 
 class _ScreenshotAiRecordPageState extends State<ScreenshotAiRecordPage> {
@@ -49,6 +50,7 @@ class _ScreenshotAiRecordPageState extends State<ScreenshotAiRecordPage> {
     if (paths == null || paths.isEmpty || !mounted) return;
     setState(() {
       _imagePath = paths.first;
+      _textCtrl.clear();
       _bill = null;
       _error = null;
       _showTextFallback = false;
@@ -73,6 +75,7 @@ class _ScreenshotAiRecordPageState extends State<ScreenshotAiRecordPage> {
       _hint('请先在「设置 → AI 增强」开启并配置大模型');
       return;
     }
+    if (!mounted) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -156,173 +159,170 @@ class _ScreenshotAiRecordPageState extends State<ScreenshotAiRecordPage> {
 
   void _hint(String text) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(text)));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final bill = _bill;
-    return Scaffold(
-      appBar: AppBar(title: const Text('截图 AI 识别记账')),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Text(
-              '选择一张支付 / 收款结果截图，由你配置的多模态模型识别文字并生成账单。'
-              '识别结果需你确认后才入账，截图会作为账单图片保存。',
-              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-            ),
-            const SizedBox(height: 14),
-            if (_imagePath != null)
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Image.file(
-                  File(_imagePath!),
-                  height: 220,
-                  fit: BoxFit.contain,
-                ),
-              ),
-            const SizedBox(height: 12),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _busy ? null : _pickImage,
-                    icon: const Icon(Icons.photo_library_outlined),
-                    label: const Text('选择截图'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: _busy ? null : _recognize,
-                    icon: _busy
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.auto_awesome_outlined),
-                    label: const Text('开始识别'),
-                  ),
-                ),
-              ],
-            ),
-            if (_error != null) ...<Widget>[
-              const SizedBox(height: 10),
-              Text(_error!,
-                  style: TextStyle(fontSize: 12, color: scheme.error)),
-            ],
-            if (_showTextFallback) ...<Widget>[
-              const SizedBox(height: 14),
-              TextField(
-                controller: _textCtrl,
-                maxLines: 4,
-                decoration: const InputDecoration(
-                  labelText: '手动录入截图文字',
-                  hintText: '例如：付款成功 ¥30.00 收款方 星巴克咖啡',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: _busy ? null : _recognizeText,
-                  icon: const Icon(Icons.text_fields),
-                  label: const Text('用文字解析'),
-                ),
-              ),
-            ],
-            if (bill != null) ...<Widget>[
-              const SizedBox(height: 16),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      const Text('识别结果',
-                          style: TextStyle(
-                              fontSize: 15, fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 4),
-                      Text(
-                        '置信度 ${bill.confidence.toStringAsFixed(2)}'
-                        '${bill.usable ? '' : '（偏低，请仔细核对）'}'
-                        ' · ${_directionName(bill.type)}',
-                        style: TextStyle(
-                            fontSize: 12, color: scheme.onSurfaceVariant),
-                      ),
-                      if (bill.reason.isNotEmpty) ...<Widget>[
-                        const SizedBox(height: 4),
-                        Text(bill.reason,
-                            style: TextStyle(
-                                fontSize: 12,
-                                color: scheme.onSurfaceVariant)),
-                      ],
-                      if (bill.ocrText.isNotEmpty) ...<Widget>[
-                        const SizedBox(height: 8),
-                        Text('识别文字：${bill.ocrText}',
-                            style: TextStyle(
-                                fontSize: 11,
-                                color: scheme.onSurfaceVariant)),
-                      ],
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _amountCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: '金额',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: _merchantCtrl,
-                        decoration: const InputDecoration(
-                          labelText: '商户 / 对方',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      DropdownButtonFormField<String>(
-                        initialValue: _categoryKey,
-                        decoration: const InputDecoration(
-                          labelText: '分类',
-                          border: OutlineInputBorder(),
-                        ),
-                        items: <DropdownMenuItem<String>>[
-                          for (final def in AppCategories.of(bill.type))
-                            DropdownMenuItem<String>(
-                              value: def.key,
-                              child: Text(def.name),
-                            ),
+    return SettingsScreen(
+      title: '截图 AI 识别记账',
+      body: ListView(
+        padding: settingsInsets,
+        children: [
+          Material(
+              borderRadius: BorderRadius.circular(22),
+              clipBehavior: Clip.antiAlias,
+              color: HomePalette.tint(context),
+              child: InkWell(
+                  onTap: _busy ? null : _pickImage,
+                  child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(children: [
+                        if (_imagePath != null)
+                          ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Image.file(File(_imagePath!),
+                                  height: 220, fit: BoxFit.contain))
+                        else ...[
+                          const SizedBox(height: 14),
+                          CircleAvatar(
+                              radius: 34,
+                              backgroundColor: HomePalette.surface(context),
+                              foregroundColor: HomePalette.accent(context),
+                              child: const Icon(
+                                  Icons.add_photo_alternate_outlined,
+                                  size: 32)),
+                          const SizedBox(height: 14),
+                          const Text('添加支付或收款截图',
+                              style: TextStyle(
+                                  fontSize: 17, fontWeight: FontWeight.w700)),
                         ],
-                        onChanged: (value) {
-                          if (value != null) {
-                            setState(() => _categoryKey = value);
-                          }
-                        },
-                      ),
-                      const SizedBox(height: 14),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton(
-                          onPressed: _busy ? null : _save,
-                          child: const Text('确认入账'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+                        const SizedBox(height: 14),
+                        FilledButton.icon(
+                            onPressed: _busy ? null : _pickImage,
+                            icon: const Icon(Icons.photo_library_outlined,
+                                size: 19),
+                            label: Text(_imagePath == null ? '选择截图' : '更换截图')),
+                      ])))),
+          const SizedBox(height: 14),
+          const SettingsNotice(Icons.privacy_tip_outlined,
+              '截图会发送给你配置的多模态模型。核对金额、商户和分类后再确认入账，截图会随账单保存。'),
+          if (_imagePath != null) ...[
+            const SizedBox(height: 14),
+            FilledButton.icon(
+                onPressed: _busy ? null : _recognize,
+                icon: _busy
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.auto_awesome_outlined),
+                label: Text(bill == null ? '开始识别' : '重新识别')),
           ],
-        ),
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            SettingsNotice(Icons.error_outline, _error!, error: true)
+          ],
+          if (_showTextFallback) ...<Widget>[
+            const SizedBox(height: 14),
+            TextField(
+              controller: _textCtrl,
+              maxLines: 4,
+              decoration: const InputDecoration(
+                labelText: '手动录入截图文字',
+                hintText: '例如：付款成功 ¥30.00 收款方 星巴克咖啡',
+              ),
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: _busy ? null : _recognizeText,
+                icon: const Icon(Icons.text_fields),
+                label: const Text('用文字解析'),
+              ),
+            ),
+          ],
+          if (bill != null) ...<Widget>[
+            const SizedBox(height: 16),
+            SettingsGroup(children: [
+              Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    const Text('识别结果',
+                        style: TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 4),
+                    Text(
+                      '置信度 ${bill.confidence.toStringAsFixed(2)}'
+                      '${bill.usable ? '' : '（偏低，请仔细核对）'}'
+                      ' · ${_directionName(bill.type)}',
+                      style: TextStyle(
+                          fontSize: 12, color: scheme.onSurfaceVariant),
+                    ),
+                    if (bill.reason.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 4),
+                      Text(bill.reason,
+                          style: TextStyle(
+                              fontSize: 12, color: scheme.onSurfaceVariant)),
+                    ],
+                    if (bill.ocrText.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 8),
+                      Text('识别文字：${bill.ocrText}',
+                          style: TextStyle(
+                              fontSize: 11, color: scheme.onSurfaceVariant)),
+                    ],
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _amountCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: '金额',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _merchantCtrl,
+                      decoration: const InputDecoration(
+                        labelText: '商户 / 对方',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      initialValue: _categoryKey,
+                      decoration: const InputDecoration(
+                        labelText: '分类',
+                      ),
+                      items: <DropdownMenuItem<String>>[
+                        for (final def in AppCategories.of(bill.type))
+                          DropdownMenuItem<String>(
+                            value: def.key,
+                            child: Text(def.name),
+                          ),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) {
+                          setState(() => _categoryKey = value);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: _busy ? null : _save,
+                        child: const Text('确认入账'),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            ]),
+          ],
+        ],
       ),
     );
   }

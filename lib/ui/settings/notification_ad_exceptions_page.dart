@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_miuix/miuix.dart';
 
 import '../../data/services/notification_ad_exceptions.dart';
-import '../common/hero_kit.dart';
+import '../home/home_palette.dart';
+import 'settings_kit.dart';
 
 /// 管理“来源应用 + 例外词”组合。
 ///
@@ -86,7 +86,9 @@ class _NotificationAdExceptionsPageState
   Future<void> _remove(String packageName) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => SettingsDialog(
+        danger: true,
+        icon: Icons.delete_outline_rounded,
         title: const Text('删除这条例外？'),
         content: Text(
           '${_appLabel(packageName)}将恢复普通营销词过滤。',
@@ -98,6 +100,8 @@ class _NotificationAdExceptionsPageState
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(context).colorScheme.error),
             child: const Text('删除'),
           ),
         ],
@@ -113,153 +117,73 @@ class _NotificationAdExceptionsPageState
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final packages = _rules.keys.toList()
       ..sort((a, b) => _appLabel(a).compareTo(_appLabel(b)));
-    return Scaffold(
-      appBar: AppBar(title: const Text('应用识别例外')),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-              children: <Widget>[
-                const HeroCard(
-                  padding: EdgeInsets.fromLTRB(18, 16, 18, 17),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      _HeroIcon(),
-                      SizedBox(width: 13),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              '让真实账单绕过营销词',
+    return SettingsScreen(
+        title: '应用识别例外',
+        body: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : ListView(padding: settingsInsets, children: [
+                const SettingsNotice(Icons.filter_alt_outlined,
+                    '为指定应用放行含例外词的通知。金额和交易状态仍需通过检查，待支付和失败的交易不会入账。'),
+                if (packages.isEmpty) ...[
+                  const SizedBox(height: 18),
+                  SettingsGroup(children: [
+                    Padding(
+                        padding: const EdgeInsets.all(26),
+                        child: Column(children: [
+                          CircleAvatar(
+                              radius: 32,
+                              backgroundColor: HomePalette.tint(context),
+                              foregroundColor: HomePalette.accent(context),
+                              child: const Icon(Icons.rule_folder_outlined,
+                                  size: 30)),
+                          const SizedBox(height: 12),
+                          const Text('还没有应用例外',
                               style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 17,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            SizedBox(height: 5),
-                            Text(
-                              '仅对指定应用生效。金额、待支付提醒和交易状态仍按原规则判断。',
-                              style: TextStyle(
-                                color: Color(0xD9FFFFFF),
-                                fontSize: 12.5,
-                                height: 1.45,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 20),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        '已配置 ${packages.length} 个应用',
+                                  fontSize: 16, fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 16),
+                          FilledButton.icon(
+                              onPressed: () => _edit(),
+                              icon: const Icon(Icons.add),
+                              label: const Text('添加第一条')),
+                        ]))
+                  ]),
+                ] else ...[
+                  Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 12, 0, 4),
+                      child: Row(children: [
+                        Expanded(
+                            child: Text('已配置 ${packages.length} 个应用',
+                                style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600))),
+                        TextButton.icon(
+                            onPressed: () => _edit(),
+                            icon: const Icon(Icons.add, size: 18),
+                            label: const Text('添加例外')),
+                      ])),
+                  SettingsGroup(children: [
+                    for (final package in packages)
+                      _ExceptionTile(
+                          packageName: package,
+                          appName: _appLabel(package),
+                          keywords: _rules[package] ?? const [],
+                          onEdit: () => _edit(package),
+                          onDelete: () => _remove(package)),
+                  ]),
+                ],
+                Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Text(
+                        '例如，给支付宝添加“积分”后，含金额和“积分”的通知即使出现“限时”等营销词，也会继续解析。',
                         style: TextStyle(
-                          color: scheme.onSurfaceVariant,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    TextButton.icon(
-                      onPressed: () => _edit(),
-                      icon: const Icon(Icons.add, size: 18),
-                      label: const Text('添加例外'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                if (packages.isEmpty)
-                  _EmptyState(onAdd: () => _edit())
-                else
-                  MiuixCard(
-                    cornerRadius: 16,
-                    child: Column(
-                      children: <Widget>[
-                        for (var i = 0; i < packages.length; i++) ...<Widget>[
-                          _ExceptionTile(
-                            packageName: packages[i],
-                            appName: _appLabel(packages[i]),
-                            keywords: _rules[packages[i]] ?? const <String>[],
-                            onEdit: () => _edit(packages[i]),
-                            onDelete: () => _remove(packages[i]),
-                          ),
-                          if (i != packages.length - 1)
-                            Divider(
-                              height: 1,
-                              indent: 58,
-                              color:
-                                  scheme.outlineVariant.withValues(alpha: 0.55),
-                            ),
-                        ],
-                      ],
-                    ),
-                  ),
-                const SizedBox(height: 14),
-                Text(
-                  '示例：为支付宝添加“积分”后，含金额和“积分”的通知即使同时出现“限时”等营销词，也会继续进入解析。',
-                  style: TextStyle(
-                    color: scheme.onSurfaceVariant,
-                    fontSize: 12,
-                    height: 1.55,
-                  ),
-                ),
-              ],
-            ),
-    );
-  }
-}
-
-class _HeroIcon extends StatelessWidget {
-  const _HeroIcon();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 38,
-      height: 38,
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.17),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: const Icon(Icons.filter_alt_off_outlined,
-          color: Colors.white, size: 21),
-    );
-  }
-}
-
-class _EmptyState extends StatelessWidget {
-  const _EmptyState({required this.onAdd});
-
-  final VoidCallback onAdd;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return MiuixCard(
-      cornerRadius: 16,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 30),
-        child: Column(
-          children: <Widget>[
-            Icon(Icons.tune, size: 32, color: scheme.onSurfaceVariant),
-            const SizedBox(height: 10),
-            Text('还没有应用例外', style: TextStyle(color: scheme.onSurface)),
-            const SizedBox(height: 10),
-            OutlinedButton(onPressed: onAdd, child: const Text('添加第一条')),
-          ],
-        ),
-      ),
-    );
+                            fontSize: 13,
+                            height: 1.55,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant))),
+              ]));
   }
 }
 
@@ -293,11 +217,11 @@ class _ExceptionTile extends StatelessWidget {
               width: 34,
               height: 34,
               decoration: BoxDecoration(
-                color: const Color(0xFFF59E0B).withValues(alpha: 0.14),
+                color: HomePalette.tint(context),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: const Icon(Icons.apps_rounded,
-                  size: 19, color: Color(0xFFF59E0B)),
+              child: Icon(Icons.apps_rounded,
+                  size: 19, color: HomePalette.accent(context)),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -360,13 +284,13 @@ class _KeywordChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: const Color(0xFFF59E0B).withValues(alpha: 0.11),
+        color: HomePalette.tint(context),
         borderRadius: BorderRadius.circular(7),
       ),
       child: Text(
         word,
-        style: const TextStyle(
-          color: Color(0xFFB86A00),
+        style: TextStyle(
+          color: HomePalette.accent(context),
           fontSize: 11.5,
           fontWeight: FontWeight.w600,
         ),
@@ -453,83 +377,84 @@ class _RuleEditorDialogState extends State<_RuleEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return SettingsDialog(
       title: Text(widget.initialPackage == null ? '添加应用例外' : '编辑应用例外'),
       content: Form(
         key: _formKey,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              DropdownButtonFormField<String>(
-                initialValue: _selectedApp,
-                decoration: const InputDecoration(
-                  labelText: '来源应用',
-                  border: OutlineInputBorder(),
-                ),
-                items: <DropdownMenuItem<String>>[
-                  for (final entry in widget.knownApps.entries)
-                    DropdownMenuItem(
-                        value: entry.key, child: Text(entry.value)),
-                  const DropdownMenuItem(
-                    value: _custom,
-                    child: Text('自定义应用（填写包名）'),
-                  ),
-                ],
-                validator: (value) =>
-                    value == _custom ? null : _packageConflict(value),
-                onChanged: (value) {
-                  if (value == null) return;
-                  setState(() => _selectedApp = value);
-                },
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            DropdownButtonFormField<String>(
+              initialValue: _selectedApp,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: '来源应用',
+                helperMaxLines: 3,
               ),
-              if (_selectedApp == _custom) ...<Widget>[
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _packageController,
-                  keyboardType: TextInputType.url,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: const InputDecoration(
-                    labelText: '应用包名',
-                    hintText: '例如 com.example.wallet',
-                    helperText: '可在应用的“应用信息”中查看包名',
-                    border: OutlineInputBorder(),
-                  ),
-                  validator: (value) {
-                    final package = value?.trim() ?? '';
-                    if (!package.contains('.')) return '请输入有效的应用包名';
-                    if (package.contains(RegExp(r'\s'))) return '包名不能包含空格';
-                    return _packageConflict(package);
-                  },
+              items: <DropdownMenuItem<String>>[
+                for (final entry in widget.knownApps.entries)
+                  DropdownMenuItem(
+                      value: entry.key,
+                      child:
+                          Text(entry.value, overflow: TextOverflow.ellipsis)),
+                const DropdownMenuItem(
+                  value: _custom,
+                  child: Text('自定义应用', overflow: TextOverflow.ellipsis),
                 ),
               ],
-              const SizedBox(height: 14),
-              TextFormField(
-                controller: _keywordsController,
-                minLines: 1,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: '例外词',
-                  hintText: '例如：积分，到账',
-                  helperText: '用逗号或空格分隔，命中任意一个即可放行',
-                  border: OutlineInputBorder(),
-                ),
-                validator: (value) =>
-                    (value?.trim().isEmpty ?? true) ? '请填写例外词' : null,
-              ),
+              validator: (value) =>
+                  value == _custom ? null : _packageConflict(value),
+              onChanged: (value) {
+                if (value == null) return;
+                setState(() => _selectedApp = value);
+              },
+            ),
+            if (_selectedApp == _custom) ...<Widget>[
               const SizedBox(height: 12),
-              Text(
-                '例外词只绕过营销词过滤。待支付、失败、处理中等状态不会被强制入账。',
-                style: TextStyle(
-                  fontSize: 12,
-                  height: 1.45,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+              TextFormField(
+                controller: _packageController,
+                keyboardType: TextInputType.url,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: const InputDecoration(
+                  labelText: '应用包名',
+                  hintText: '例如 com.example.wallet',
+                  helperText: '可在应用的“应用信息”中查看包名',
+                  helperMaxLines: 3,
                 ),
+                validator: (value) {
+                  final package = value?.trim() ?? '';
+                  if (!package.contains('.')) return '请输入有效的应用包名';
+                  if (package.contains(RegExp(r'\s'))) return '包名不能包含空格';
+                  return _packageConflict(package);
+                },
               ),
             ],
-          ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _keywordsController,
+              minLines: 1,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                labelText: '例外词',
+                hintText: '例如：积分，到账',
+                helperText: '用逗号或空格分隔，命中任意一个即可放行',
+                helperMaxLines: 3,
+              ),
+              validator: (value) =>
+                  (value?.trim().isEmpty ?? true) ? '请填写例外词' : null,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '例外词只绕过营销词过滤。待支付、失败、处理中等状态不会被强制入账。',
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.45,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
         ),
       ),
       actions: <Widget>[

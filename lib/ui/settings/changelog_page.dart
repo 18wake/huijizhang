@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'settings_kit.dart';
+import '../home/home_palette.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/services/changelog_service.dart';
 
@@ -40,25 +42,24 @@ class _ChangelogPageState extends State<ChangelogPage> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final data = _data;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('更新日志'),
-        actions: <Widget>[
-          IconButton(
-            tooltip: '从 GitHub 刷新',
-            onPressed: _loading ? null : _load,
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
+    return SettingsScreen(
+      title: '更新日志',
+      actions: <Widget>[
+        IconButton(
+          tooltip: '从 GitHub 刷新',
+          onPressed: _loading ? null : _load,
+          icon: const Icon(Icons.refresh),
+        ),
+      ],
       body: _loading && data == null
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+                padding: settingsInsets,
+                physics: const AlwaysScrollableScrollPhysics(),
                 children: <Widget>[
-                  _sourceBanner(context, data, scheme),
+                  _sourceBanner(data),
                   const SizedBox(height: 10),
                   if (data != null) ..._render(data.text, scheme),
                 ],
@@ -67,8 +68,7 @@ class _ChangelogPageState extends State<ChangelogPage> {
     );
   }
 
-  Widget _sourceBanner(
-      BuildContext context, ChangelogData? data, ColorScheme scheme) {
+  Widget _sourceBanner(ChangelogData? data) {
     final String label;
     if (data == null) {
       label = '读取中';
@@ -82,70 +82,64 @@ class _ChangelogPageState extends State<ChangelogPage> {
     } else {
       label = '当前无法连接 GitHub · 显示随包内置版本';
     }
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: scheme.primary.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: <Widget>[
-          Icon(
-            data?.online == true ? Icons.cloud_done_outlined : Icons.cloud_off,
-            size: 16,
-            color: scheme.primary,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-            ),
-          ),
-          if (_loading)
-            const SizedBox(
-              width: 14,
-              height: 14,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-        ],
-      ),
-    );
+    return SettingsNotice(
+        data?.online == true
+            ? Icons.cloud_done_outlined
+            : Icons.cloud_off_outlined,
+        label);
   }
 
-  /// 轻量排版：`## ` 行作版本标题，其余按正文渲染（不引入 Markdown 依赖）。
   List<Widget> _render(String text, ColorScheme scheme) {
-    final widgets = <Widget>[];
+    final groups = <Widget>[];
+    String? title;
+    var lines = <Widget>[];
+    void commit() {
+      if (title == null && lines.isEmpty) return;
+      groups.add(Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: SettingsGroup(children: [
+            Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (title != null)
+                        Padding(
+                            padding: const EdgeInsets.only(bottom: 7),
+                            child: Text(title,
+                                style: TextStyle(
+                                    color: HomePalette.accent(context),
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700))),
+                      ...lines,
+                    ]))
+          ])));
+      lines = [];
+    }
+
     for (final raw in text.split('\n')) {
       final line = raw.trimRight();
-      if (line.trim().isEmpty) {
-        widgets.add(const SizedBox(height: 6));
-      } else if (line.startsWith('## ')) {
-        widgets.add(const SizedBox(height: 10));
-        widgets.add(Text(
-          line.substring(3).trim(),
-          style: TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w700,
-            color: scheme.primary,
-          ),
-        ));
-        widgets.add(const SizedBox(height: 4));
-      } else if (line.startsWith('# ')) {
-        // 文档一级标题不重复展示
-        continue;
+      if (line.startsWith('# ') || line.trim().isEmpty) continue;
+      if (line.startsWith('## ')) {
+        commit();
+        title = line.substring(3).trim();
       } else {
-        widgets.add(Text(
-          line,
-          style: TextStyle(
-            fontSize: 13,
-            height: 1.6,
-            color: scheme.onSurfaceVariant,
-          ),
-        ));
+        final heading = line.startsWith('### ');
+        lines.add(Padding(
+            padding: EdgeInsets.only(top: heading ? 8 : 4),
+            child: Text(
+                heading
+                    ? line.substring(4)
+                    : line.replaceFirst(RegExp(r'^- '), '• '),
+                style: TextStyle(
+                    fontSize: 13.5,
+                    height: 1.55,
+                    color: heading ? scheme.onSurface : scheme.onSurfaceVariant,
+                    fontWeight:
+                        heading ? FontWeight.w700 : FontWeight.normal))));
       }
     }
-    return widgets;
+    commit();
+    return groups;
   }
 }

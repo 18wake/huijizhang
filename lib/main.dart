@@ -36,6 +36,11 @@ Future<void> main() async {
     debugPrint('订阅提醒初始化失败：$error');
   }
 
+  // 先恢复自定义分类，再解析上次退出后收到的支付通知。
+  await AiIconRegistry.load();
+  final customCategories = await CustomCategories.load();
+  await customCategories.importOverlayCategories();
+
   // 通知自动记账：把暂存的支付通知解析入账（含上次退出后收到的通知）
   AutoRecordService.ensureCaptureHandler();
   await AutoRecordService.processPending(
@@ -45,15 +50,11 @@ Future<void> main() async {
 
   // 钱包镜像同步给原生悬浮窗（filesDir/wallets.json），供弹窗钱包行展示
   unawaited(WalletRepository.instance.syncMirror());
-  // 先等 AI 图标注册表载入，再镜像分类/图标（避免把 AI 图标漏给悬浮窗）
-  await AiIconRegistry.load();
   unawaited(BackupService.ensureHuijiDir());
 
   // 本地设置（暗黑模式、密码锁等）
   final settings = await SettingsController.load();
 
-  // 用户自定义分类（本机 SharedPreferences）
-  final customCategories = await CustomCategories.load();
   unawaited(customCategories.syncMirror()); // 悬浮窗分类网格镜像
 
   // 「一言」短语：先读缓存/内置句立即展示，后台拉取新句（唯一的一处网络请求，失败不影响使用）

@@ -13,7 +13,9 @@ import '../data/services/auto_record_service.dart';
 /// 1. Kotlin 捕获通知入队后经 MethodChannel 实时回调 → syncNow；
 /// 2. App 回前台（WidgetsBindingObserver resumed）→ syncNow。
 class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
-  AutoRecordController(this._transactions, this._books) {
+  AutoRecordController(this._transactions, this._books,
+      {Future<void> Function()? syncOverlayCategories})
+      : _syncOverlayCategories = syncOverlayCategories {
     _enabled = true;
     AutoRecordService.onNotificationCaptured = _handleCaptured;
     WidgetsBinding.instance.addObserver(this);
@@ -25,6 +27,7 @@ class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
 
   final TransactionRepository _transactions;
   final AccountBookRepository _books;
+  final Future<void> Function()? _syncOverlayCategories;
 
   /// 同步后回调（如刷新首页账单列表），由 App 装配层注入。
   Future<void> Function()? afterSync;
@@ -317,6 +320,7 @@ class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
       var count = 0;
       do {
         _syncAgain = false;
+        await _syncOverlayCategories?.call();
         count += await AutoRecordService.processPending(
             transactions: _transactions, books: _books);
       } while (_syncAgain);

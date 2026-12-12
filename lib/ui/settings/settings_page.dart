@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:excel/excel.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_miuix/miuix.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
@@ -28,17 +27,11 @@ import '../../state/books_controller.dart';
 import '../../state/home_controller.dart';
 import '../../state/settings_controller.dart';
 import '../common/app_toast.dart';
-import '../common/app_dialog.dart';
-import '../common/hero_kit.dart';
-import '../home/home_palette.dart';
+import 'settings_kit.dart';
+import 'record_log_page.dart';
 import 'about_page.dart';
 import '../onboarding/onboarding_page.dart';
 
-/// 设置：大标题 + 渐变品牌 Hero 卡 + 彩色图标分组列表。
-///
-/// 设计语言与全 app 同族（IconTile / MiuixCard / 16 圆角），
-/// 顶部用与预算页一致的渐变 Hero，其余分组保持「彩色小方块图标 + 分组卡」，
-/// 保持信息密度与可扫读性。
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
 
@@ -66,344 +59,120 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsController>();
-    // 订阅自动记账控制器变更：开关拨动 / 授权状态刷新时本页立即重建。
-    context.watch<AutoRecordController>();
-    final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      backgroundColor: HomePalette.background(context),
-      appBar: AppBar(
-        title: const Text(''),
-        backgroundColor: Colors.transparent,
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
-        children: <Widget>[
-          Text(
-            '设置',
-            style: TextStyle(
-              fontSize: 28,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.5,
-              color: scheme.onSurface,
-            ),
+    final auto = context.watch<AutoRecordController>();
+    return SettingsScreen(
+        title: '设置',
+        body: ListView(padding: settingsInsets, children: [
+          AutoRecordSwitchPreference(
+            auto: auto,
+            onChanged: (value) => _toggleAutoRecord(context, auto, value),
+            onAccessibility: () => _openAccessibilitySettings(context, auto),
+            onOverlay: () => _openOverlaySettings(context, auto),
           ),
-          const SizedBox(height: 18),
-          HeroCard(
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const AboutPage()),
-            ),
-            child: Row(
-              children: <Widget>[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: Image.asset(
-                    'assets/icons/app_icon.png',
-                    width: 46,
-                    height: 46,
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      const Text(
-                        '汇记账',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '版本 ${SettingsController.appVersion} · 开源与致谢',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.white.withValues(alpha: 0.78),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Icon(
-                  Icons.chevron_right,
-                  color: Colors.white.withValues(alpha: 0.7),
-                ),
-              ],
-            ),
-          ),
-          _gap(),
-          _group(context, '使用引导', <Widget>[
-            _Row(
-                icon: Icons.explore_outlined,
-                tint: scheme.primary,
-                title: '权限与图标设置',
-                subtitle: '重新查看授权说明，选择图标风格',
-                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                      builder: (guideContext) => OnboardingPage(
-                          onComplete: () => Navigator.of(guideContext).pop()),
-                    ))),
-          ]),
-          _gap(),
-          _group(context, '外观', <Widget>[
-            MiuixSwitchPreference(
-              startAction: _tintedIcon(
-                  context, Icons.dark_mode_outlined, const Color(0xFF6366F1)),
-              title: '暗黑模式',
-              summary: '切换深色配色（也可跟随系统）',
-              value: settings.isDarkModeOn,
-              onChanged: settings.toggleDarkMode,
-            ),
-            _divider(),
+          SettingsGroup(title: '外观与安全', indent: 16, children: [
+            const AppearancePicker(),
             const IconPackPicker(),
+            SettingSwitch(
+                icon: Icons.lock_outline_rounded,
+                title: '密码锁',
+                subtitle: '启动时验证 4 位数字密码',
+                value: settings.lockEnabled,
+                onChanged: (value) => _toggleLock(context, settings, value)),
           ]),
-          _gap(),
-          _group(context, '安全', <Widget>[
-            MiuixSwitchPreference(
-              startAction: _tintedIcon(
-                  context, Icons.lock_outline, const Color(0xFFF59E0B)),
-              title: '密码锁',
-              summary: settings.lockEnabled ? '已启用 · 启动时需输入 4 位数字密码' : '未启用',
-              value: settings.lockEnabled,
-              onChanged: (value) => _toggleLock(context, settings, value),
-            ),
+          SettingsGroup(title: '记账偏好', children: [
+            SilentRecordPreference(masterEnabled: auto.enabled),
+            SettingRow(
+                icon: Icons.sync_rounded,
+                title: '立即同步',
+                subtitle: auto.lastSyncAt == null
+                    ? '将暂存的支付记录同步到账本'
+                    : '上次同步 ${_fmtTime(auto.lastSyncAt!)} · 新增 ${auto.lastSyncCount} 笔',
+                trailing: auto.busy
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : null,
+                onTap: auto.busy ? null : () => _syncNow(context, auto)),
+            SettingRow(
+                icon: Icons.filter_alt_outlined,
+                title: '应用识别例外',
+                subtitle: '按应用设置营销词过滤例外',
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (_) => const NotificationAdExceptionsPage()))),
           ]),
-          _gap(),
-          _group(context, '自动记账', <Widget>[
-            AutoRecordSwitchPreference(
-              startAction: _tintedIcon(
-                  context, Icons.accessibility_new, const Color(0xFF10B981)),
-              onChanged: (value) =>
-                  _toggleAutoRecord(context, autoOf(context), value),
-            ),
-            _divider(),
-            SilentRecordPreference(masterEnabled: autoOf(context).enabled),
-            _divider(),
-            _Row(
-              icon: Icons.accessibility,
-              tint: const Color(0xFF10B981),
-              title: '无障碍服务',
-              subtitle: switch ((
-                autoOf(context).a11yEnabled,
-                autoOf(context).a11yConnected
-              )) {
-                (false, _) => '未授权 · 需在系统无障碍设置中开启「汇记账无障碍自动记账」',
-                (true, true) => '已授权 · 服务运行中，支付完成页将自动抓取入账',
-                (true, false) => '已授权 · 服务未连接，可在系统设置中关闭再重新开启',
-              },
-              trailing: autoOf(context).a11yEnabled
-                  ? (autoOf(context).a11yConnected
-                      ? const Icon(Icons.check_circle,
-                          color: Colors.green, size: 20)
-                      : const Icon(Icons.error_outline,
-                          color: Colors.orange, size: 20))
-                  : TextButton(
-                      onPressed: () =>
-                          _openAccessibilitySettings(context, autoOf(context)),
-                      child: const Text('去授权'),
-                    ),
-              onTap: autoOf(context).a11yEnabled
-                  ? () => _openAccessibilitySettings(context, autoOf(context))
-                  : null,
-            ),
-            _divider(),
-            _Row(
-              icon: Icons.picture_in_picture_alt_outlined,
-              tint: const Color(0xFF3B82F6),
-              title: '悬浮窗权限',
-              subtitle: autoOf(context).overlayEnabled
-                  ? '已授权，支付时弹窗选择消费用途 / 重复确认'
-                  : '未授权 · 弹窗选分类与重复提醒不可用',
-              trailing: autoOf(context).overlayEnabled
-                  ? null
-                  : TextButton(
-                      onPressed: () =>
-                          _openOverlaySettings(context, autoOf(context)),
-                      child: const Text('去授权'),
-                    ),
-              onTap: autoOf(context).overlayEnabled
-                  ? () => _openOverlaySettings(context, autoOf(context))
-                  : null,
-            ),
-            _divider(),
-            _Row(
-              icon: Icons.sync_outlined,
-              tint: const Color(0xFF06B6D4),
-              title: '立即同步',
-              subtitle: autoOf(context).lastSyncAt == null
-                  ? '手动拉取暂存的支付页面并入账'
-                  : '上次同步：${_fmtTime(autoOf(context).lastSyncAt!)}'
-                      ' · 新增 ${autoOf(context).lastSyncCount} 笔',
-              trailing: autoOf(context).busy
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.chevron_right, size: 18),
-              onTap: autoOf(context).busy
-                  ? null
-                  : () => _syncNow(context, autoOf(context)),
-            ),
-            _divider(),
-            _Row(
-              icon: Icons.rule_folder_outlined,
-              tint: const Color(0xFFF97316),
-              title: '跳过记录',
-              subtitle: '查看未入账的页面（解析失败 / 重复），用于排查漏记',
-              onTap: () => _showSkipLog(context),
-            ),
-            _divider(),
-            _Row(
-              icon: Icons.filter_alt_off_outlined,
-              tint: const Color(0xFFF59E0B),
-              title: '应用识别例外',
-              subtitle: '按应用设置营销词例外，例如“支付宝 + 积分”',
-              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                builder: (_) => const NotificationAdExceptionsPage(),
-              )),
-            ),
-            _divider(),
-            _Row(
-              icon: Icons.bug_report_outlined,
-              tint: const Color(0xFF64748B),
-              title: '诊断日志',
-              subtitle: '捕获 / 弹窗 / 入账全链路日志，排查漏记与弹窗问题',
-              onTap: () => _showDiagLog(context),
-            ),
-          ]),
-          _gap(),
-          _group(context, '数据', <Widget>[
-            _Row(
-              icon: Icons.save_alt_outlined,
-              tint: const Color(0xFF2F6BFF),
-              title: '导出本地备份（CSV）',
-              subtitle: '保存到内部存储 /huiji 文件夹（需存储权限），可另存为 Excel',
-              onTap: () => _exportCsv(context),
-            ),
-            _divider(),
-            _Row(
-              icon: Icons.file_open_outlined,
-              tint: const Color(0xFF8B5CF6),
-              title: '导入数据',
-              subtitle: '把备份或随手记 / 钱迹 CSV 放进 /huiji 文件夹，自动识别类型',
-              onTap: () => _importData(context),
-            ),
-            _divider(),
-            _Row(
-              icon: Icons.delete_outline,
-              tint: scheme.error,
-              title: '清除本地数据',
-              titleColor: scheme.error,
-              subtitle: '物理删除全部账单、账本、周期账单与存钱计划',
-              onTap: () => _clearData(context),
-            ),
-          ]),
-          _gap(),
-          _group(context, 'AI 增强', <Widget>[
-            GestureDetector(
-              onLongPress: () => _showAiScenes(context),
-              child: MiuixSwitchPreference(
-                startAction: _tintedIcon(context, Icons.auto_awesome_outlined,
-                    const Color(0xFF8B5CF6)),
+          SettingsGroup(title: '智能辅助', children: [
+            SettingSwitch(
+                icon: Icons.auto_awesome_outlined,
                 title: 'AI 增强',
-                summary: '用你接入的大模型精析支付页面、生成图标（长按查看 AI 生效场景）',
+                subtitle: '解析支付、生成图标，长按了解',
+                onLongPress: () => _showAiScenes(context),
                 value: _aiConfig.enabled,
-                onChanged: (value) => _toggleAi(context, value),
-              ),
-            ),
-            _divider(),
-            _Row(
-              icon: Icons.smart_toy_outlined,
-              tint: const Color(0xFFEC4899),
-              title: 'AI 服务配置',
-              subtitle: _aiConfigSummary,
-              onTap: () => _showAiConfig(context),
-            ),
-            _divider(),
+                onChanged: (value) => _toggleAi(context, value)),
+            SettingRow(
+                icon: Icons.tune_rounded,
+                title: 'AI 服务配置',
+                subtitle: _aiConfigSummary,
+                onTap: () => _showAiConfig(context)),
             AiSmartMatchPreference(masterEnabled: _aiConfig.enabled),
-            _divider(),
             ScreenshotAiEntry(masterEnabled: _aiConfig.enabled),
           ]),
-          const SizedBox(height: 16),
-        ],
-      ),
-    );
+          SettingsGroup(title: '数据管理', children: [
+            SettingRow(
+                icon: Icons.file_download_outlined,
+                title: '导出本地备份（CSV）',
+                subtitle: '保存账单到本机，支持用 Excel 打开',
+                onTap: () => _exportCsv(context)),
+            SettingRow(
+                icon: Icons.upload_file_outlined,
+                title: '导入数据',
+                subtitle: '恢复备份或导入随手记、钱迹账单',
+                onTap: () => _importData(context)),
+            SettingRow(
+                icon: Icons.delete_outline_rounded,
+                title: '清除本地数据',
+                danger: true,
+                subtitle: '删除全部账单、账本、周期账单和存钱计划',
+                onTap: () => _clearData(context)),
+          ]),
+          SettingsGroup(title: '使用帮助', children: [
+            SettingRow(
+                icon: Icons.explore_outlined,
+                title: '权限与图标设置',
+                subtitle: '重新查看使用引导',
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (guideContext) => OnboardingPage(
+                        onComplete: () => Navigator.of(guideContext).pop())))),
+            SettingRow(
+                icon: Icons.history_rounded,
+                title: '跳过记录',
+                subtitle: '查看重复或未能识别的账单',
+                onTap: () => _showSkipLog(context)),
+            SettingRow(
+                icon: Icons.bug_report_outlined,
+                title: '诊断日志',
+                subtitle: '排查支付捕获、弹窗和入账问题',
+                onTap: () => _showDiagLog(context)),
+            SettingRow(
+                icon: Icons.info_outline_rounded,
+                title: '关于汇记账',
+                subtitle: SettingsController.appVersion,
+                onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => const AboutPage()))),
+          ]),
+        ]));
   }
-
-  AutoRecordController autoOf(BuildContext context) =>
-      context.read<AutoRecordController>();
-
-  Widget _gap() => const SizedBox(height: 22);
-
-  Widget _divider() => Divider(
-        height: 1,
-        indent: 60,
-        endIndent: 16,
-        color: Theme.of(context).brightness == Brightness.dark
-            ? const Color(0x0FFFFFFF)
-            : const Color(0xFFEDF0F4),
-      );
-
-  Widget _group(BuildContext context, String title, List<Widget> children) {
-    final scheme = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
-          child: Text(
-            title,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-        Card(
-          color: Color.alphaBlend(
-            HomePalette.tint(context).withValues(alpha: .35),
-            HomePalette.surface(context),
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: BorderSide(
-                color: HomePalette.border(context).withValues(alpha: .6)),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(children: children),
-        ),
-      ],
-    );
-  }
-
-  /// 彩色小方块图标（设置行统一视觉，与列表 IconTile 同族但带分类色）。
-  Widget _tintedIcon(BuildContext context, IconData icon, Color tint) =>
-      Container(
-        width: 32,
-        height: 32,
-        decoration: BoxDecoration(
-          color: HomePalette.tint(context),
-          borderRadius: BorderRadius.circular(9),
-        ),
-        child: Icon(icon, size: 18, color: HomePalette.accent(context)),
-      );
 
   /// 长按「AI 增强」查看 AI 生效场景说明。
   void _showAiScenes(BuildContext context) {
     showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => SettingsDialog(
+        icon: Icons.auto_awesome_outlined,
         title: const Text('AI 生效场景'),
         content: const Text(
-          '①自动记账精析：无障碍抓取支付完成页后，用你接入的大模型修正金额 / 分类 / 钱包，'
-          '改了结果的账单备注会标「· AI 精析」\n\n'
-          '②AI 生成图标：记一笔长按分类换图标、添加自定义分类、资产图标'
-          '三处选择器里的「AI 生成图标」按钮，输入描述即时生成\n\n'
-          '③页面文本只会发送给你配置的模型，凭据仅存本机',
+          '自动记账时，模型可以核对金额、分类和钱包。修正过的账单会在备注中标注“AI 精析”。\n\n'
+          '在分类或资产的图标选择器里，可以输入描述生成图标。\n\n'
+          '支付页面文本会发送到你配置的模型，凭据仅保存在本机。',
         ),
         actions: <Widget>[
           TextButton(
@@ -424,7 +193,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   String get _aiConfigSummary {
-    if (!_aiConfig.configured) return '未配置 · 填写提供商名称与 Token 后可用';
+    if (!_aiConfig.configured) return '设置接口地址、Token 和模型';
     final provider = _aiConfig.provider.isEmpty ? '自定义' : _aiConfig.provider;
     final status = _aiConfig.enabled ? '已开启' : '已配置 · 未开启';
     return '$status · $provider（${_aiConfig.model}）';
@@ -461,69 +230,79 @@ class _SettingsPageState extends State<SettingsPage> {
           baseUrl: baseUrl.text.trim(),
           model: model.text.trim(),
         );
-    final saved = await showAppDialog<bool>(
-      context,
-      title: 'AI 服务配置',
-      subtitle: 'OpenAI 兼容接口，凭据仅存本机',
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          TextField(
-            controller: provider,
-            decoration: const InputDecoration(
-              hintText: '提供商名称，如 DeepSeek / OpenAI / 智谱',
-            ),
-            onChanged: (value) {
-              // 常见提供商自动补接口地址与推荐模型
-              final preset = AiConfig.presetOf(value);
-              if (preset != null) {
-                if (baseUrl.text.isEmpty) baseUrl.text = preset['base']!;
-                if (model.text.isEmpty) model.text = preset['model']!;
-              }
-            },
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: token,
-            obscureText: true,
-            decoration: const InputDecoration(hintText: 'API Token（sk-…）'),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: baseUrl,
-            decoration: const InputDecoration(
-              hintText: '接口地址，如 https://api.deepseek.com/v1',
-            ),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: model,
-            decoration: const InputDecoration(hintText: '模型名，如 deepseek-chat'),
-          ),
-        ],
-      ),
-      actions: (dialogContext) => [
-        TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(false),
-          child: const Text('取消'),
-        ),
-        TextButton(
-          onPressed: () async {
-            // 用输入框当前内容即测即验，不改动已保存配置。
-            AppToast.show(context, '正在测试连接…');
-            final msg = await AiService.testConnection(buildConfig());
-            if (context.mounted) {
-              AppToast.show(context, msg);
-            }
-          },
-          child: const Text('测试连接'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(dialogContext).pop(true),
-          child: const Text('保存'),
-        ),
-      ],
-    );
+    final saved = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => SettingsDialog(
+              icon: Icons.tune_rounded,
+              title: const Text('AI 服务配置'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  const SettingsNotice(Icons.shield_outlined,
+                      '支持 OpenAI 兼容接口。凭据仅存本机，开启后支付内容会发送给所选模型。'),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: provider,
+                    decoration: const InputDecoration(
+                      labelText: '提供商',
+                      hintText: 'DeepSeek / OpenAI / 智谱',
+                    ),
+                    onChanged: (value) {
+                      // 常见提供商自动补接口地址与推荐模型
+                      final preset = AiConfig.presetOf(value);
+                      if (preset != null) {
+                        if (baseUrl.text.isEmpty) {
+                          baseUrl.text = preset['base']!;
+                        }
+                        if (model.text.isEmpty) model.text = preset['model']!;
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: token,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                        labelText: 'API Token', hintText: 'sk-…'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: baseUrl,
+                    decoration: const InputDecoration(
+                      labelText: '接口地址',
+                      hintText: 'https://api.deepseek.com/v1',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: model,
+                    decoration: const InputDecoration(
+                        labelText: '模型名称', hintText: 'deepseek-chat'),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(false),
+                  child: const Text('取消'),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    // 用输入框当前内容即测即验，不改动已保存配置。
+                    AppToast.show(context, '正在测试连接…');
+                    final msg = await AiService.testConnection(buildConfig());
+                    if (context.mounted) {
+                      AppToast.show(context, msg);
+                    }
+                  },
+                  child: const Text('测试连接'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(true),
+                  child: const Text('保存'),
+                ),
+              ],
+            ));
     if (saved != true) return;
     final config = buildConfig();
     final missing = <String>[
@@ -564,103 +343,56 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<String?> _askPin(BuildContext context) {
     final controller = TextEditingController();
-    return showAppDialog<String>(
-      context,
-      title: '设置 4 位数字密码',
-      subtitle: '仅存本机，用于启动时解锁',
-      content: TextField(
-        controller: controller,
-        autofocus: true,
-        obscureText: true,
-        maxLength: 4,
-        keyboardType: TextInputType.number,
-        decoration: const InputDecoration(
-          counterText: '',
-          hintText: '例如 1234',
-          prefixIcon: Icon(Icons.lock_outline, size: 20),
-        ),
-      ),
-      actions: (dialogContext) => [
-        TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: () {
-            final pin = controller.text.trim();
-            if (pin.length == 4) {
-              Navigator.of(dialogContext).pop(pin);
-            }
-          },
-          child: const Text('确定'),
-        ),
-      ],
-    );
+    return showDialog<String>(
+        context: context,
+        builder: (dialogContext) => SettingsDialog(
+              icon: Icons.lock_outline_rounded,
+              title: const Text('设置 4 位数字密码'),
+              content: TextField(
+                controller: controller,
+                autofocus: true,
+                obscureText: true,
+                maxLength: 4,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  counterText: '',
+                  hintText: '输入 4 位数字',
+                  helperText: '仅存本机，用于启动时解锁',
+                  helperMaxLines: 2,
+                  prefixIcon: Icon(Icons.lock_outline, size: 20),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('取消'),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    final pin = controller.text.trim();
+                    if (pin.length == 4) {
+                      Navigator.of(dialogContext).pop(pin);
+                    }
+                  },
+                  child: const Text('确定'),
+                ),
+              ],
+            ));
   }
 
-  /// 诊断日志查看器（0.5.2）：全链路日志，可复制 / 清空。
   Future<void> _showDiagLog(BuildContext context) async {
     final auto = context.read<AutoRecordController>();
-    final text = await auto.loadDiagLog();
+    final entries = RecordLogEntry.diagnostics(await auto.loadDiagLog());
     if (!context.mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('诊断日志'),
-        content: SizedBox(
-          width: double.maxFinite,
-          height: 360,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Text(
-                '日志按时间记录自动记账过程。重点看「命中」确认识别到支付，'
-                '「过滤」说明未弹窗的原因，「入账」表示已保存。'
-                '遇到问题时复制日志并附上发生时间。',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Theme.of(dialogContext).colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Expanded(
-                child: SingleChildScrollView(
-                  child: SelectableText(
-                    text.isEmpty ? '暂无日志' : text,
-                    style:
-                        const TextStyle(fontSize: 12, fontFamily: 'monospace'),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () async {
-              await auto.clearDiagLog();
-              if (dialogContext.mounted) {
-                Navigator.of(dialogContext).pop();
-              }
-            },
-            child: const Text('清空'),
-          ),
-          TextButton(
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: text));
-              if (dialogContext.mounted) {
-                Navigator.of(dialogContext).pop();
-              }
-            },
-            child: const Text('复制'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('关闭'),
-          ),
-        ],
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => RecordLogPage(
+        title: '诊断日志',
+        entries: entries,
+        clear: auto.clearDiagLog,
+        hint: '跨天后首次写入会清空前一天的日志。“过滤”说明跳过原因，“入账”表示已保存。',
       ),
-    );
+    ));
   }
 
   Future<void> _toggleAutoRecord(
@@ -668,7 +400,6 @@ class _SettingsPageState extends State<SettingsPage> {
     AutoRecordController auto,
     bool value,
   ) async {
-    await AutoRecordService.logEvent('设置开关：toggle 处理器进入 value=$value');
     await auto.setEnabled(value);
     await AutoRecordService.logEvent('设置开关：控制器落盘完成');
     if (value) {
@@ -684,84 +415,16 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _showSkipLog(BuildContext context) async {
-    final log = await AutoRecordService.loadSkipLog();
+    final entries = RecordLogEntry.skipped(await AutoRecordService.loadSkipLog());
     if (!context.mounted) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (sheetContext) => SafeArea(
-        child: SizedBox(
-          height: MediaQuery.of(sheetContext).size.height * 0.6,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
-                child: Row(
-                  children: <Widget>[
-                    const Expanded(
-                      child: Text(
-                        '跳过记录',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () async {
-                        await AutoRecordService.clearSkipLog();
-                        if (sheetContext.mounted) {
-                          Navigator.of(sheetContext).pop();
-                        }
-                      },
-                      child: const Text('清空'),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: log.isEmpty
-                    ? const Center(child: Text('暂无跳过记录'))
-                    : ListView.separated(
-                        itemCount: log.length,
-                        separatorBuilder: (_, __) => const Divider(height: 1),
-                        itemBuilder: (itemContext, index) {
-                          final entry = log[index];
-                          final time = entry['time'] is int
-                              ? DateTime.fromMillisecondsSinceEpoch(
-                                  entry['time'] as int,
-                                )
-                              : null;
-                          return ListTile(
-                            dense: true,
-                            leading: const Icon(
-                              Icons.error_outline,
-                              size: 20,
-                            ),
-                            title: Text(
-                              '${entry['reason'] ?? ''}',
-                              style: const TextStyle(fontSize: 13),
-                            ),
-                            subtitle: Text(
-                              [
-                                if (time != null) _fmtTime(time),
-                                '${entry['title'] ?? ''}',
-                                '${entry['text'] ?? ''}',
-                              ].where((s) => s.isNotEmpty).join('\n'),
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                          );
-                        },
-                      ),
-              ),
-            ],
-          ),
-        ),
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => RecordLogPage(
+        title: '跳过记录',
+        entries: entries,
+        clear: AutoRecordService.clearSkipLog,
+        hint: '最多保留最近的 ${AutoRecordService.maxSkipLog} 条跳过记录。',
       ),
-    );
+    ));
   }
 
   Future<void> _openAccessibilitySettings(
@@ -859,7 +522,7 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!context.mounted) return;
       final confirmed = await showDialog<bool>(
         context: context,
-        builder: (dialogContext) => AlertDialog(
+        builder: (dialogContext) => SettingsDialog(
           title: Text('恢复 ${rows.length} 条账单？'),
           content: const Text('备份中的账单会全部追加进当前账本。'),
           actions: [
@@ -984,7 +647,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (files.isEmpty) {
       await showDialog<void>(
         context: context,
-        builder: (dialogContext) => AlertDialog(
+        builder: (dialogContext) => SettingsDialog(
           title: const Text('把数据文件放进 /huiji 文件夹'),
           content: const Text(
             '请先把备份或账单文件放进：\n\n'
@@ -1004,9 +667,17 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     final pickedIdx = await showDialog<int>(
       context: context,
-      builder: (dialogContext) => SimpleDialog(
-        title: const Text('选择要导入的文件（内部存储 /huiji）'),
-        children: [
+      builder: (dialogContext) => SettingsDialog(
+        icon: Icons.folder_open_rounded,
+        title: const Text('选择导入文件'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('取消'))
+        ],
+        content:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const SettingsNotice(Icons.folder_outlined, '内部存储 /huiji'),
           for (var i = 0; i < files.length; i++)
             SimpleDialogOption(
               onPressed: () => Navigator.of(dialogContext).pop(i),
@@ -1015,7 +686,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 style: const TextStyle(fontSize: 14),
               ),
             ),
-        ],
+        ]),
       ),
     );
     if (pickedIdx == null) return;
@@ -1084,43 +755,41 @@ class _SettingsPageState extends State<SettingsPage> {
     final sample = result.entries.take(5).toList();
     return showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => SettingsDialog(
         title: Text('导入 ${result.entries.length} 条账单？'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                '$fileName\n'
-                '共 ${result.totalRows} 行 · 支出 '
-                '${result.countOfType(TxType.expense)} · 收入 '
-                '${result.countOfType(TxType.income)} · 转账 '
-                '${result.countOfType(TxType.transfer)}',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              '$fileName\n'
+              '共 ${result.totalRows} 行 · 支出 '
+              '${result.countOfType(TxType.expense)} · 收入 '
+              '${result.countOfType(TxType.income)} · 转账 '
+              '${result.countOfType(TxType.transfer)}',
+            ),
+            if (result.guessedCount > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  '其中 ${result.guessedCount} 条未识别分类，将归入「其他」',
+                ),
               ),
-              if (result.guessedCount > 0)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    '其中 ${result.guessedCount} 条未识别分类，将归入「其他」',
-                  ),
+            if (result.skipped.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  '${result.skipped.length} 行无法识别将跳过，'
+                  '例如：${result.skipped.first}',
                 ),
-              if (result.skipped.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    '${result.skipped.length} 行无法识别将跳过，'
-                    '例如：${result.skipped.first}',
-                  ),
-                ),
-              const SizedBox(height: 8),
-              for (final CsvImportEntry e in sample)
-                Text(
-                  '· ${Fmt.ymdhm(e.billTime)}  '
-                  '${Fmt.signed(e.type, e.amount)}  ${e.categoryName}',
-                ),
-            ],
-          ),
+              ),
+            const SizedBox(height: 8),
+            for (final CsvImportEntry e in sample)
+              Text(
+                '· ${Fmt.ymdhm(e.billTime)}  '
+                '${Fmt.signed(e.type, e.amount)}  ${e.categoryName}',
+              ),
+          ],
         ),
         actions: <Widget>[
           TextButton(
@@ -1141,7 +810,9 @@ class _SettingsPageState extends State<SettingsPage> {
     final toastOverlay = Overlay.of(context, rootOverlay: true);
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => SettingsDialog(
+        danger: true,
+        icon: Icons.delete_forever_rounded,
         title: const Text('清除全部本地数据？'),
         content: const Text(
           '将物理删除所有账单、周期账单、存钱计划与账本（保留一个默认「日常账本」）。\n'
@@ -1154,6 +825,8 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error),
             child: const Text('清除'),
           ),
         ],
@@ -1165,90 +838,5 @@ class _SettingsPageState extends State<SettingsPage> {
     await DatabaseHelper.instance.clearAllData();
     await home.refresh();
     AppToast.showIn(toastOverlay, '本地数据已全部清除');
-  }
-}
-
-/// 设置行：彩色小方块图标 + 标题 + 副标题 + 尾部（值 / 开关 / 箭头）。
-class _Row extends StatelessWidget {
-  const _Row({
-    required this.tint,
-    required this.title,
-    this.subtitle,
-    this.trailing,
-    this.onTap,
-    this.titleColor,
-    this.icon,
-  });
-
-  final Color tint;
-  final String title;
-  final String? subtitle;
-  final Widget? trailing;
-  final VoidCallback? onTap;
-  final Color? titleColor;
-  final IconData? icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final iconColor = titleColor ?? HomePalette.accent(context);
-    final leading = Container(
-      width: 36,
-      height: 36,
-      decoration: BoxDecoration(
-        color: titleColor == null
-            ? HomePalette.tint(context)
-            : titleColor!.withValues(alpha: .12),
-        borderRadius: BorderRadius.circular(11),
-      ),
-      child: Icon(icon, size: 19, color: iconColor),
-    );
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-        child: Row(
-          children: <Widget>[
-            leading,
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
-                      color: titleColor ?? scheme.onSurface,
-                    ),
-                  ),
-                  if (subtitle != null && subtitle!.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle!,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            if (trailing != null) ...<Widget>[
-              const SizedBox(width: 8),
-              trailing!,
-            ] else
-              Icon(
-                Icons.chevron_right,
-                size: 18,
-                color: scheme.onSurfaceVariant.withValues(alpha: 0.5),
-              ),
-          ],
-        ),
-      ),
-    );
   }
 }

@@ -1,68 +1,83 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_miuix/miuix.dart';
 
-import '../../data/services/auto_record_service.dart';
+import '../../state/auto_record_controller.dart';
+import '../home/home_palette.dart';
+import 'settings_kit.dart';
 
-/// 设置 → 自动记账 → 「无障碍自动记账」总开关行。
-///
-/// 开关视觉状态采用与静默记账 / AI 智能匹配行相同的「本地 state 即时翻转」模式：
-/// miuix 开关 thumb 动画由 value 属性变化（didUpdateWidget）驱动，此前主开关
-/// 直接绑定控制器值、依赖 Provider 重建传播——链路上任一环节延迟就表现为
-/// 「点击后开关不动、退出页面才生效」。本地 setState 保证点击那一刻立刻翻转；
-/// 落盘 / 申请通知权限 / 控制器状态刷新由回调异步完成。
-class AutoRecordSwitchPreference extends StatefulWidget {
-  const AutoRecordSwitchPreference({
-    super.key,
-    required this.startAction,
-    required this.onChanged,
-  });
-
-  /// 行首图标（沿用设置页现有配色）。
-  final Widget startAction;
-
-  /// 切换回调（异步：落盘 / 申请通知权限 / toast）。开关视觉已先行翻转。
-  final Future<void> Function(bool value) onChanged;
-
-  @override
-  State<AutoRecordSwitchPreference> createState() =>
-      _AutoRecordSwitchPreferenceState();
-}
-
-class _AutoRecordSwitchPreferenceState
-    extends State<AutoRecordSwitchPreference> {
-  bool _value = true;
-
-  @override
-  void initState() {
-    super.initState();
-    // 全链路核查插桩：组件挂载 / 初始值 / 点击 / 本地翻转，逐环落诊断日志
-    AutoRecordService.logEvent('设置开关：组件挂载');
-    _load();
-  }
-
-  Future<void> _load() async {
-    final value = await AutoRecordService.isEnabled();
-    if (mounted) {
-      setState(() => _value = value);
-      AutoRecordService.logEvent('设置开关：初始值=$_value（prefs 回读）');
-    }
-  }
+/// 总开关与权限状态分开展示，避免把授权成功误认为记账已开启。
+class AutoRecordSwitchPreference extends StatelessWidget {
+  const AutoRecordSwitchPreference(
+      {super.key,
+      required this.auto,
+      required this.onChanged,
+      required this.onAccessibility,
+      required this.onOverlay});
+  final AutoRecordController auto;
+  final ValueChanged<bool> onChanged;
+  final VoidCallback onAccessibility, onOverlay;
 
   @override
   Widget build(BuildContext context) {
-    return MiuixSwitchPreference(
-      startAction: widget.startAction,
-      title: '无障碍自动记账',
-      summary:
-          '读取微信 / 支付宝支付完成页面，自动抓取金额与商户入账（已启用 AI 精析时会用大模型修正识别结果）',
-      value: _value,
-      onChanged: (value) async {
-        AutoRecordService.logEvent('设置开关：点击 value=$value（翻转前）');
-        // 点击那一刻立刻翻转（本地 state，与静默记账行同模式），再异步落盘
-        setState(() => _value = value);
-        AutoRecordService.logEvent('设置开关：本地 state 已翻转 → $_value');
-        await widget.onChanged(value);
-      },
-    );
+    final ready = auto.a11yEnabled && auto.a11yConnected;
+    final summary =
+        switch ((auto.enabled, auto.a11yEnabled, auto.a11yConnected)) {
+      (false, _, _) => '已关闭，使用手动记账',
+      (true, false, _) => '请先开启无障碍服务',
+      (true, true, false) => '服务未连接，请尝试重新开启',
+      _ => '识别微信和支付宝的支付结果',
+    };
+    return SettingsGroup(children: [
+      SettingSwitch(
+        icon: Icons.receipt_long_outlined,
+        title: '自动记账',
+        subtitle: summary,
+        value: auto.enabled,
+        onChanged: onChanged,
+      ),
+      SettingRow(
+        icon: Icons.accessibility_new_rounded,
+        title: '无障碍服务',
+        onTap: onAccessibility,
+        trailing: _PermissionStatus(
+          !auto.a11yEnabled
+              ? '去授权'
+              : ready
+                  ? '运行中'
+                  : '未连接',
+          ready: ready,
+        ),
+      ),
+      SettingRow(
+        icon: Icons.picture_in_picture_alt_outlined,
+        title: '悬浮窗权限',
+        onTap: onOverlay,
+        trailing: _PermissionStatus(
+          auto.overlayEnabled ? '已授权' : '去授权',
+          ready: auto.overlayEnabled,
+        ),
+      ),
+    ]);
+  }
+}
+
+class _PermissionStatus extends StatelessWidget {
+  const _PermissionStatus(this.label, {required this.ready});
+
+  final String label;
+  final bool ready;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Text(label,
+          style: TextStyle(
+              color: ready ? muted : HomePalette.accent(context),
+              fontSize: 13,
+              fontWeight: ready ? FontWeight.normal : FontWeight.w600)),
+      const SizedBox(width: 4),
+      Icon(Icons.chevron_right_rounded,
+          size: 20, color: muted.withValues(alpha: .7)),
+    ]);
   }
 }

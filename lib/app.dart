@@ -270,6 +270,7 @@ class QianjiApp extends StatelessWidget {
           create: (context) => AutoRecordController(
             context.read<TransactionRepository>(),
             context.read<AccountBookRepository>(),
+            syncOverlayCategories: customCategories.importOverlayCategories,
           ),
         ),
         ChangeNotifierProvider<HomeController>(

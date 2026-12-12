@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_miuix/miuix.dart';
+import 'settings_kit.dart';
 
 import '../../data/services/ai_match_service.dart';
 
@@ -14,8 +14,7 @@ class AiSmartMatchPreference extends StatefulWidget {
   final bool masterEnabled;
 
   @override
-  State<AiSmartMatchPreference> createState() =>
-      _AiSmartMatchPreferenceState();
+  State<AiSmartMatchPreference> createState() => _AiSmartMatchPreferenceState();
 }
 
 class _AiSmartMatchPreferenceState extends State<AiSmartMatchPreference> {
@@ -35,36 +34,17 @@ class _AiSmartMatchPreferenceState extends State<AiSmartMatchPreference> {
   @override
   Widget build(BuildContext context) {
     final active = widget.masterEnabled && _enabled;
-    return AbsorbPointer(
-      absorbing: !widget.masterEnabled,
-      child: Opacity(
-        opacity: widget.masterEnabled ? 1.0 : 0.45,
-        child: MiuixSwitchPreference(
-          startAction: Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: const Color(0xFF0EA5E9).withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(9),
-            ),
-            child: const Icon(
-              Icons.psychology_outlined,
-              size: 18,
-              color: Color(0xFF0EA5E9),
-            ),
-          ),
-          title: 'AI 智能匹配',
-          summary: widget.masterEnabled
-              ? '本地识别没把握时才调用大模型；结果需过置信度校验，失败自动回退'
-              : '需先开启「AI 增强」主开关',
-          value: active,
-          onChanged: (value) async {
-            if (!widget.masterEnabled) return;
-            setState(() => _enabled = value);
-            await AiMatchService.setEnabled(value);
-          },
-        ),
-      ),
+    return SettingSwitch(
+      icon: Icons.psychology_outlined,
+      title: 'AI 智能匹配',
+      subtitle: widget.masterEnabled ? '本地识别不确定时再调用模型' : '请先开启 AI 增强',
+      value: active,
+      onChanged: !widget.masterEnabled
+          ? null
+          : (value) async {
+              setState(() => _enabled = value);
+              await AiMatchService.setEnabled(value);
+            },
     );
   }
 }

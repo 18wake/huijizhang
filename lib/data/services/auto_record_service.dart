@@ -45,14 +45,16 @@ class RawNotificationItem {
   final String? captureId;
   final String? captureAttempt;
 
-  RawNotificationItem withAction(String? nextAction) => RawNotificationItem(
+  RawNotificationItem withAction(String? nextAction,
+          {String? selectedCategory}) =>
+      RawNotificationItem(
         id: id,
         packageName: packageName,
         title: title,
         text: text,
         time: time,
         action: nextAction,
-        category: category,
+        category: selectedCategory ?? category,
         wallet: wallet,
         shown: shown,
         silent: silent,
@@ -518,6 +520,7 @@ class AutoRecordService {
   static Future<int> resolvePendingReview(
     RawNotificationItem item, {
     required bool record,
+    String? selectedCategory,
     required TransactionRepository transactions,
     required AccountBookRepository books,
   }) async {
@@ -525,7 +528,8 @@ class AutoRecordService {
       await _ackCapture(item, 'skipped');
       return 0;
     }
-    return recordItems([item.withAction('record')],
+    return recordItems(
+        [item.withAction('record', selectedCategory: selectedCategory)],
         transactions: transactions, books: books);
   }
 
@@ -948,24 +952,15 @@ class AutoRecordService {
     AutoRecordCandidate c,
     String categoryKey,
   ) {
-    for (final type in const [TxType.expense, TxType.income, TxType.transfer]) {
-      for (final d in AppCategories.of(type)) {
-        if (d.key == categoryKey) {
-          return AutoRecordCandidate(
-            amount: c.amount,
-            type: d.type,
-            categoryKey: d.key,
-            merchant: c.merchant,
-            source: c.source,
-            time: c.time,
-            raw: c.raw,
+    final category = AppCategories.find(categoryKey, null);
+    return category == null
+        ? c
+        : c.copyWith(
+            type: category.type,
+            categoryKey: category.key,
             needsConfirm: false,
-            aiWalletHint: c.aiWalletHint,
+            billMark: '',
           );
-        }
-      }
-    }
-    return c;
   }
 
   /// 5 分钟内是否已有同金额、同方向、同分类账单。
@@ -1259,23 +1254,16 @@ class AutoRecordService {
     String? captureId,
   }) {
     final defs = AppCategories.of(c.type);
-    CategoryDef? def;
-    for (final d in defs) {
-      if (d.key == c.categoryKey) {
-        def = d;
-        break;
-      }
-    }
-    def ??= AppCategories.find(
-      c.type == TxType.income ? 'other_income' : 'other_expense',
-      null,
-    );
+    final matched = AppCategories.find(c.categoryKey, null);
+    final def = matched?.type == c.type
+        ? matched!
+        : AppCategories.find(_defaultRuleCategory(c.type), null) ?? defs.first;
     final baseNote = noteOverride ?? c.note;
     return Transaction(
       amount: c.amount,
       type: c.type,
-      categoryIcon: (def ?? defs.first).key,
-      categoryName: (def ?? defs.first).name,
+      categoryIcon: def.key,
+      categoryName: def.name,
       note: aiRefined ? '$baseNote · AI 精析' : baseNote,
       sourcePlatform: sourcePlatform,
       captureId: captureId,

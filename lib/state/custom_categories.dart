@@ -26,7 +26,10 @@ class CustomCategories extends ChangeNotifier {
 
   /// 把分类清单（内置 + 自定义，含图标名）镜像到 filesDir/custom_categories.json，
   /// 并把全部图标栅格化成 PNG 镜像到 filesDir/cat_icons/（支付悬浮窗渲染图标按钮）。
-  Future<void> syncMirror() async {
+  Future<void> syncMirror() => _syncMirror(const []);
+
+  Future<void> _syncMirror(List<String> importedKeys,
+      {bool syncIcons = true}) async {
     try {
       final list = <Map<String, Object>>[];
       for (final def in const <CategoryDef>[
@@ -42,7 +45,8 @@ class CustomCategories extends ChangeNotifier {
         });
       }
       for (final type in const <int>[0, 1, 2]) {
-        final entries = _prefs.getStringList('$_prefix$type') ?? const <String>[];
+        final entries =
+            _prefs.getStringList('$_prefix$type') ?? const <String>[];
         for (final entry in entries) {
           final (name, icon) = _split(entry);
           list.add(<String, Object>{
@@ -53,11 +57,60 @@ class CustomCategories extends ChangeNotifier {
           });
         }
       }
-      await _channel.invokeMethod('syncCustomCategories',
-          <String, Object?>{'json': jsonEncode(list)});
-      await CategoryIconMirror.sync(list.map((e) => e['icon']! as String));
+      await _channel.invokeMethod('syncCustomCategories', <String, Object?>{
+        'json': jsonEncode(list),
+        'importedKeys': importedKeys
+      });
+      if (syncIcons) {
+        await CategoryIconMirror.sync(list.map((e) => e['icon']! as String));
+      }
     } catch (_) {}
   }
+
+  /// 导入支付悬浮窗离线创建的分类。原生侧收到新镜像后才移除待同步条目。
+  Future<void> importOverlayCategories() async {
+    try {
+      final pending =
+          await _channel.invokeListMethod<String>('getOverlayCustomCategories');
+      if (pending == null || pending.isEmpty) return;
+      final imported = <String>[];
+      var changed = false;
+      for (final type in const [TxType.expense, TxType.income]) {
+        final storageKey = '$_prefix$type';
+        final entries = [...?_prefs.getStringList(storageKey)];
+        final names = entries.map((entry) => _split(entry).$1).toSet();
+        final additions = pending
+            .map((key) => AppCategories.find(key, null))
+            .whereType<CategoryDef>()
+            .where((def) =>
+                isCustomKey(def.key) &&
+                def.type == type &&
+                !def.name.contains('|'))
+            .toList();
+        final originalLength = entries.length;
+        for (final def in additions) {
+          if (names.add(def.name)) {
+            entries.add('${def.name}|${AppIcons.fallback}');
+          }
+        }
+        if (entries.length != originalLength) {
+          if (!await _prefs.setStringList(storageKey, entries)) continue;
+          changed = true;
+        }
+        imported.addAll(additions.map((def) => def.key));
+      }
+      if (changed) {
+        _rebuildRegistry();
+        notifyListeners();
+      }
+      if (imported.isNotEmpty) {
+        await _syncMirror(imported, syncIcons: false);
+      }
+    } catch (_) {
+      // 原生待同步列表保留，下次回到应用或捕获支付时重试。
+    }
+  }
+
   static const String _overridePrefix = 'category_icon_override.';
 
   /// custom key → 图标名（全局静态注册表，供账单列表等只知道 key 的场景查图标）。
@@ -134,7 +187,8 @@ class CustomCategories extends ChangeNotifier {
   static bool isCustomKey(String? key) => (key ?? '').startsWith('custom:');
 
   /// 新增自定义分类（重名则更新其图标）。
-  Future<void> add(int type, String name, [String icon = AppIcons.fallback]) async {
+  Future<void> add(int type, String name,
+      [String icon = AppIcons.fallback]) async {
     final trimmed = name.trim();
     if (trimmed.isEmpty) {
       return;
