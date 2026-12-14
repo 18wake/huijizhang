@@ -36,6 +36,8 @@ class MainActivity : FlutterActivity() {
         CapturePipeline.recover(this)
         methodChannel.setMethodCallHandler { call, result ->
             when (call.method) {
+                "receiptOcr" -> ReceiptOcr.read(applicationContext, call.argument<String>("path"), result)
+                "pendingReceiptImage" -> CapturePipeline.pendingImage(call.argument<String>("attempt").orEmpty()) { result.success(it) }
                 "openUrl" -> {
                     try {
                         val url = call.arguments as? String
@@ -340,7 +342,7 @@ class MainActivity : FlutterActivity() {
                             val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
                                 addCategory(Intent.CATEGORY_OPENABLE)
                                 type = "image/*"
-                                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, call.argument<Boolean>("single") != true)
                                 putExtra(
                                     Intent.EXTRA_MIME_TYPES,
                                     arrayOf(

@@ -196,8 +196,8 @@ class _SummaryStackState extends State<SummaryStack> {
   Color _cardColor(BuildContext context, int id) => switch (id) {
         StackCardsConfig.income => HomePalette.summary(context),
         StackCardsConfig.daily => HomePalette.chart(context),
-        StackCardsConfig.budget => HomePalette.tint(context),
-        StackCardsConfig.asset => HomePalette.tint(context),
+        StackCardsConfig.budget => HomePalette.budget(context),
+        StackCardsConfig.asset => HomePalette.asset(context),
         _ => HomePalette.surface(context),
       };
 

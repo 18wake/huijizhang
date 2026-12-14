@@ -18,6 +18,7 @@ class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
       : _syncOverlayCategories = syncOverlayCategories {
     _enabled = true;
     AutoRecordService.onNotificationCaptured = _handleCaptured;
+    AutoRecordService.onClassified = () async => afterSync?.call();
     WidgetsBinding.instance.addObserver(this);
     _load();
     unawaited(_handleCaptured());
@@ -102,6 +103,7 @@ class AutoRecordController extends ChangeNotifier with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     AutoRecordService.onNotificationCaptured = null;
+    AutoRecordService.onClassified = null;
     super.dispose();
   }
 

@@ -19,6 +19,7 @@ Future<void> showWheelDatePicker({
 }) {
   return showModalBottomSheet<void>(
     context: context,
+    isScrollControlled: !showDay,
     backgroundColor: Colors.transparent,
     builder: (_) => _WheelDatePickerSheet(
       initial: initial,
@@ -284,7 +285,7 @@ class _WheelDatePickerSheetState extends State<_WheelDatePickerSheet> {
         _day = maxDay;
       }
     });
-    if (_day - 1 != _dayController.selectedItem) {
+    if (widget.showDay && _day - 1 != _dayController.selectedItem) {
       _dayController.jumpToItem(_day - 1);
     }
   }
@@ -298,6 +299,6 @@ class _WheelDatePickerSheetState extends State<_WheelDatePickerSheet> {
     });
     _yearController.jumpToItem(_year - _minYear);
     _monthController.jumpToItem(_month - 1);
-    _dayController.jumpToItem(_day - 1);
+    if (widget.showDay) _dayController.jumpToItem(_day - 1);
   }
 }

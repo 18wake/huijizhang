@@ -91,8 +91,8 @@ void main() {
       sqfliteFfiInit();
       db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
       await db.execute('PRAGMA foreign_keys = ON');
-      await DatabaseHelper.instance.executeScript(
-          db, File('assets/db/schema.sql').readAsStringSync());
+      await DatabaseHelper.instance
+          .executeScript(db, File('assets/db/schema.sql').readAsStringSync());
       txRepo = TransactionRepository(db);
       bookRepo = AccountBookRepository(db);
     });
@@ -109,6 +109,64 @@ void main() {
           'shown': false,
           'silent': silent,
         });
+
+    for (final scenario in [
+      '商户',
+      '备注',
+      '方向修正',
+      '尚未授权',
+      '拒绝',
+      '通知拒绝',
+      '通知兜底',
+      '无障碍',
+      '匹配关闭',
+      '手动分类'
+    ]) {
+      test('静默分类：$scenario', () async {
+        await AiService.save(aiConfig());
+        await AutoRecordService.setSilentRecordEnabled(true);
+        if (scenario != '尚未授权') {
+          await AutoRecordService.setSilentAiConsent(!scenario.endsWith('拒绝'));
+        }
+        if (scenario == '匹配关闭') await AiMatchService.setEnabled(false);
+        final notification = scenario.startsWith('通知');
+        final event = RawNotificationItem(
+          id: 'silent',
+          packageName: 'com.tencent.mm',
+          title: '微信支付',
+          text: '支付成功30.00元',
+          time: t,
+          shown: false,
+          silent: true,
+          pageType: notification ? null : 'WeChatPaySuccess',
+          ruleAmount: notification ? null : 30,
+          ruleType: scenario == '方向修正' ? 1 : 0,
+          ruleMerchant: scenario == '商户' ? '星巴克' : null,
+          ruleRemark: scenario == '备注'
+              ? '地铁'
+              : scenario == '方向修正'
+                  ? '工资'
+                  : null,
+          category: scenario == '手动分类' ? 'other_expense' : null,
+          ruleSuccessPage: !notification,
+        );
+        await AutoRecordService.recordItems([event],
+            transactions: txRepo, books: bookRepo);
+        await AutoRecordService.waitForClassification();
+        final row = (await txRepo.all()).single;
+        final ai = scenario == '通知兜底' || scenario == '无障碍';
+        expect(requests, ai ? 1 : 0);
+        expect(row.aiAssisted, ai);
+        expect(
+            row.categoryIcon,
+            switch (scenario) {
+              '商户' || '通知兜底' || '无障碍' => 'restaurant',
+              '备注' => 'bus',
+              '方向修正' => 'salary',
+              _ => 'other_expense'
+            });
+      });
+    }
 
     test('弹窗未展示且非静默 → 记待补分类', () async {
       await AutoRecordService.recordItems(
@@ -146,8 +204,7 @@ void main() {
       expect(requests, 0);
       await AiService.save(aiConfig(enabled: true));
       expect(await ScreenshotAiService.isEffectiveEnabled(), isTrue);
-      expect(await ScreenshotAiService.recognizeText('付款成功30.00元'),
-          isNotNull);
+      expect(await ScreenshotAiService.recognizeText('付款成功30.00元'), isNotNull);
       expect(requests, 1);
     });
 

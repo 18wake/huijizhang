@@ -16,9 +16,11 @@ class ImagePickService {
   static const String dirName = 'savings_images';
 
   /// 打开系统图片选择器（支持多选）。返回持久化后的绝对路径列表。
-  static Future<List<String>?> pickImages() async {
+  static Future<List<String>?> pickImages(
+      {bool single = false, void Function(String)? onError}) async {
     try {
-      final raw = await _channel.invokeMethod<List<Object?>>('pickImageFiles');
+      final raw = await _channel
+          .invokeMethod<List<Object?>>('pickImageFiles', {'single': single});
       if (raw == null || raw.isEmpty) {
         return null;
       }
@@ -29,7 +31,7 @@ class ImagePickService {
       }
       final paths = <String>[];
       var seq = DateTime.now().millisecondsSinceEpoch;
-      for (final item in raw) {
+      for (final item in raw.take(single ? 1 : raw.length)) {
         if (item is! Map) {
           continue;
         }
@@ -48,8 +50,13 @@ class ImagePickService {
       }
       return paths.isEmpty ? null : paths;
     } on PlatformException {
+      onError?.call('未能读取图片，请重新选择本机截图');
       return null;
     } on MissingPluginException {
+      onError?.call('当前设备不支持图片选择');
+      return null;
+    } on FileSystemException {
+      onError?.call('截图保存失败，请检查可用空间');
       return null;
     }
   }

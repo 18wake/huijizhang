@@ -230,7 +230,7 @@ object AutoRecordOverlay {
                         context,
                         "静默记账：跳过确认弹窗直接入账 $amountText（duplicate=$isDuplicate）",
                     )
-                    callback.onDecide(null, null, false, null)
+                    callback.onDecide(if (captureId != null) "silent" else null, null, false, null)
                 } catch (t: Throwable) {
                     NotificationListener.log(
                         context, "静默记账回调异常：" + t.javaClass.simpleName
@@ -320,7 +320,7 @@ object AutoRecordOverlay {
                 if (touched) request.userTouched = true
             },
             onWalletSelect = { request.selectedWallet = it; request.walletTouched = true },
-            onDecide = { action, category -> settle(request, action, category, "用户决策") },
+            onDecide = { action, category -> settle(request, action, category.takeIf { request.userTouched }, "用户决策") },
             onInteraction = { editing ->
                 if (!request.decided) armTimeout(request, if (editing) TIMEOUT_MS * 2 else TIMEOUT_MS)
             },

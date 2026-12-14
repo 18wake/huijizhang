@@ -245,173 +245,138 @@ class AiService {
 
   static Future<bool> get enabled async => (await config()).enabled;
 
-  /// 测试连通：用给定配置（不传则用已保存配置）发一条最小消息，
-  /// 返回中文结果说明（成功 / 失败原因），不改动任何已保存配置。
+  static Future<void> reload() async {
+    await (await SharedPreferences.getInstance()).reload();
+    _cached = null;
+  }
+
+  static Uri _endpoint(String address) {
+    final uri = Uri.parse(address.trim());
+    if (!const ['http', 'https'].contains(uri.scheme) || uri.host.isEmpty) {
+      throw const FormatException('接口地址无效');
+    }
+    final path = uri.path.replaceFirst(RegExp(r'/+$'), '');
+    return uri.replace(
+        path: path.endsWith('/chat/completions')
+            ? path
+            : '$path/chat/completions');
+  }
+
   static Future<String> testConnection([AiConfig? override]) async {
     final c = override ?? await config();
-    final missing = <String>[
+    final missing = [
       if (c.baseUrl.isEmpty) '接口地址',
       if (c.token.isEmpty) 'Token',
       if (c.model.isEmpty) '模型名',
     ];
-    if (missing.isNotEmpty) {
-      return '配置未填完整：缺少 ${missing.join('、')}';
-    }
-    HttpClient? client;
-    try {
-      client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
-      final base = c.baseUrl.endsWith('/')
-          ? c.baseUrl.substring(0, c.baseUrl.length - 1)
-          : c.baseUrl;
-      final req = await client
-          .postUrl(Uri.parse('$base/chat/completions'))
-          .timeout(const Duration(seconds: 15));
-      req.headers.set('Content-Type', 'application/json');
-      req.headers.set('Authorization', 'Bearer ${c.token}');
-      req.add(utf8.encode(jsonEncode(<String, Object?>{
-        'model': c.model,
-        'messages': <Map<String, String>>[
-          <String, String>{'role': 'user', 'content': '请只回复两个字母：OK'},
-        ],
-        'max_tokens': 5,
-      })));
-      final resp = await req.close().timeout(const Duration(seconds: 15));
-      final body = await resp.transform(utf8.decoder).join();
-      if (resp.statusCode == 200) {
-        return '连接成功，模型 ${c.model} 响应正常';
-      }
-      if (resp.statusCode == 401 || resp.statusCode == 403) {
-        return '连接失败：Token 无效或没有权限（HTTP ${resp.statusCode}）';
-      }
-      if (resp.statusCode == 404) {
-        return '连接失败：接口地址或模型名不对（HTTP 404）';
-      }
-      // 尽量带上服务端错误信息
-      String hint = '';
-      try {
-        final json = jsonDecode(body) as Map<String, dynamic>;
-        final err = json['error'];
-        if (err is Map && err['message'] != null) {
-          hint = '：${err['message']}';
-        }
-      } catch (_) {}
-      return '连接失败：HTTP ${resp.statusCode}$hint';
-    } on TimeoutException {
-      return '连接超时：接口 15 秒内没响应（网络慢或服务未启动）';
-    } catch (e) {
-      // 带上原始异常便于定位（如 SocketException/HandshakeException），
-      // 并给最常见的三类原因提示：未联网 / 地址写错 / 系统省电限制。
-      return '连接失败：$e（请检查：①手机已联网 ②接口地址以 http(s):// 开头且无多余空格 ③系统省电设置未限制本应用联网）';
-    } finally {
-      client?.close(force: true);
-    }
+    if (missing.isNotEmpty) return '配置未填完整：缺少 ${missing.join('、')}';
+    String? error;
+    final response = await _request(c, '请只回复 OK', const Duration(seconds: 15),
+        maxTokens: 128, onError: (reason) => error = reason);
+    return response == null ? '连接失败：$error' : '连接成功，模型 ${c.model} 文本响应正常';
   }
 
-  /// 通用对话调用（模板提示词入口）：返回首个回复文本，失败返回 null。
   static Future<String?> chat(
     String prompt, {
     Duration timeout = const Duration(seconds: 15),
     int? maxTokens,
     String? systemInstruction,
+    void Function(String)? onError,
   }) async {
     final c = await config();
     if (!c.usable) return null;
-    HttpClient? client;
-    try {
-      client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
-      final base = c.baseUrl.endsWith('/')
-          ? c.baseUrl.substring(0, c.baseUrl.length - 1)
-          : c.baseUrl;
-      final req = await client
-          .postUrl(Uri.parse('$base/chat/completions'))
-          .timeout(timeout);
-      req.headers.set('Content-Type', 'application/json');
-      req.headers.set('Authorization', 'Bearer ${c.token}');
-      final payload = <String, Object?>{
-        'model': c.model,
-        'messages': <Map<String, String>>[
-          if (systemInstruction != null)
-            <String, String>{'role': 'system', 'content': systemInstruction},
-          <String, String>{'role': 'user', 'content': prompt},
-        ],
-        'temperature': 0.2,
-      };
-      if (maxTokens != null) payload['max_tokens'] = maxTokens;
-      req.add(utf8.encode(jsonEncode(payload)));
-      final resp = await req.close().timeout(timeout);
-      final body = await resp.transform(utf8.decoder).join();
-      if (resp.statusCode != 200) return null;
-      final json = jsonDecode(body) as Map<String, dynamic>;
-      final choices = json['choices'] as List<dynamic>?;
-      if (choices == null || choices.isEmpty) return null;
-      final message = (choices.first as Map<String, dynamic>)['message']
-          as Map<String, dynamic>?;
-      final content = message?['content'];
-      return content is String && content.trim().isNotEmpty ? content : null;
-    } catch (_) {
-      return null;
-    } finally {
-      client?.close(force: true);
-    }
+    return _request(c, prompt, timeout,
+        maxTokens: maxTokens,
+        systemInstruction: systemInstruction,
+        onError: onError);
   }
 
-  /// 多模态对话：把一张图片连同提示词发给「截图 AI 识别记账」用。
-  ///
-  /// 采用 OpenAI 兼容的 `image_url` + data URL 格式，不内置任何本地 OCR 模型，
-  /// 因此 APK 体积不变；模型不支持视觉时会返回 null，调用方需降级到手动文本输入。
   static Future<String?> chatWithImage(
     String prompt,
     Uint8List imageBytes, {
     String mimeType = 'image/jpeg',
     Duration timeout = const Duration(seconds: 30),
+    void Function(String)? onError,
   }) async {
     final c = await config();
     if (!c.usable) return null;
-    HttpClient? client;
-    try {
-      client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
-      final base = c.baseUrl.endsWith('/')
-          ? c.baseUrl.substring(0, c.baseUrl.length - 1)
-          : c.baseUrl;
-      final req = await client
-          .postUrl(Uri.parse('$base/chat/completions'))
-          .timeout(timeout);
-      req.headers.set('Content-Type', 'application/json');
-      req.headers.set('Authorization', 'Bearer ${c.token}');
-      final payload = <String, Object?>{
-        'model': c.model,
-        'messages': <Map<String, Object?>>[
-          <String, Object?>{
-            'role': 'user',
-            'content': <Object>[
-              <String, Object?>{'type': 'text', 'text': prompt},
-              <String, Object?>{
-                'type': 'image_url',
-                'image_url': <String, Object?>{
-                  'url': 'data:$mimeType;base64,${base64Encode(imageBytes)}',
-                },
-              },
-            ],
+    return _request(
+        c,
+        [
+          {'type': 'text', 'text': prompt},
+          {
+            'type': 'image_url',
+            'image_url': {
+              'url': 'data:$mimeType;base64,${base64Encode(imageBytes)}'
+            }
           },
         ],
-        'temperature': 0.1,
-        'max_tokens': 600,
-      };
-      req.add(utf8.encode(jsonEncode(payload)));
-      final resp = await req.close().timeout(timeout);
-      final body = await resp.transform(utf8.decoder).join();
-      if (resp.statusCode != 200) return null;
-      final json = jsonDecode(body) as Map<String, dynamic>;
-      final choices = json['choices'] as List<dynamic>?;
-      if (choices == null || choices.isEmpty) return null;
-      final message = (choices.first as Map<String, dynamic>)['message']
-          as Map<String, dynamic>?;
-      final content = message?['content'];
-      return content is String && content.trim().isNotEmpty ? content : null;
-    } catch (_) {
+        timeout,
+        maxTokens: 1024,
+        onError: onError);
+  }
+
+  static Future<String?> _request(AiConfig c, Object content, Duration timeout,
+      {int? maxTokens,
+      String? systemInstruction,
+      void Function(String)? onError}) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    String? fail(String reason) {
+      onError?.call(reason);
       return null;
+    }
+
+    Future<String?> send() async {
+      final req = await client.postUrl(_endpoint(c.baseUrl));
+      req.headers.contentType = ContentType.json;
+      req.headers.set('Authorization', 'Bearer ${c.token.trim()}');
+      req.add(utf8.encode(jsonEncode({
+        'model': c.model.trim(),
+        'messages': [
+          if (systemInstruction != null)
+            {'role': 'system', 'content': systemInstruction},
+          {'role': 'user', 'content': content},
+        ],
+        if (maxTokens != null) 'max_tokens': maxTokens,
+      })));
+      final resp = await req.close();
+      final body = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode != 200) {
+        return fail(switch (resp.statusCode) {
+          401 || 403 => 'Token 无效或没有权限（HTTP ${resp.statusCode}）',
+          404 => '请检查接口地址和模型名（HTTP 404）',
+          429 => '请求过多或额度不足（HTTP 429）',
+          _ => '模型请求失败（HTTP ${resp.statusCode}）',
+        });
+      }
+      final json = jsonDecode(body);
+      final choices = json is Map ? json['choices'] : null;
+      final first =
+          choices is List && choices.isNotEmpty ? choices.first : null;
+      final message = first is Map ? first['message'] : null;
+      final value = message is Map ? message['content'] : null;
+      final text = value is List
+          ? value
+              .whereType<Map>()
+              .map((part) => part['text'])
+              .whereType<String>()
+              .join()
+          : value;
+      return text is String && text.trim().isNotEmpty
+          ? text.trim()
+          : fail('模型未返回有效内容');
+    }
+
+    try {
+      return await send().timeout(timeout);
+    } on TimeoutException {
+      return fail('模型响应超时');
+    } on FormatException {
+      return fail('接口地址或返回格式有误');
+    } catch (_) {
+      return fail('请检查网络和接口地址');
     } finally {
-      client?.close(force: true);
+      client.close(force: true);
     }
   }
 

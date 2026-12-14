@@ -48,6 +48,10 @@ class AiMatchService {
   /// 智能匹配开关（独立于「AI 增强」总开关，默认开启）。
   static const String enabledKey = 'ai_smart_match_enabled';
 
+  static const imageKey = 'ai_auto_receipt_image';
+  static Future<bool> imagesEnabled() async =>
+      (await SharedPreferences.getInstance()).getBool(imageKey) ?? false;
+
   /// 本地置信度达到此值即跳过 AI。
   static const double localSkipThreshold = 0.8;
 
@@ -131,6 +135,7 @@ class AiMatchService {
     required String pageText,
     String? pageType,
     bool userChoseCategory = false,
+    bool fromNotification = false,
     List<String> walletNames = const [],
     Future<List<String>> Function()? loadWalletNames,
     void Function(String)? log,
@@ -146,7 +151,9 @@ class AiMatchService {
       skipReason = 'AI 增强未开启';
     } else if (!await isEffectiveEnabled()) {
       skipReason = '智能匹配已关闭';
-    } else if (local >= localSkipThreshold) {
+    } else if (local >= localSkipThreshold &&
+        !const {'other_expense', 'other_income'}
+            .contains(fallback.categoryKey)) {
       skipReason = '本地置信度 $local 已足够';
     }
     if (skipReason != null) {
@@ -173,6 +180,7 @@ class AiMatchService {
     };
     final reply = await AiService.chat(
       AiPrompts.smartMatch(
+        fromNotification: fromNotification,
         title: title,
         pageText:
             pageText.length > 4096 ? pageText.substring(0, 4096) : pageText,
@@ -216,8 +224,8 @@ class AiMatchService {
       final map =
           jsonDecode(text.substring(start, end + 1)) as Map<String, dynamic>;
 
-      final amount = (map['amount'] as num?)?.toDouble();
-      final confidence = (map['confidence'] as num?)?.toDouble() ?? 0;
+      final amount = double.tryParse('${map['amount']}');
+      final confidence = double.tryParse('${map['confidence']}') ?? 0;
       if (!confidence.isFinite || confidence < 0 || confidence > 1) {
         throw const FormatException('bad amount');
       }

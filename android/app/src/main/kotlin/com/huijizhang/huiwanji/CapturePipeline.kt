@@ -42,6 +42,17 @@ internal object CapturePipeline {
             persist(app); dispatch(app)
         }
     }
+    // 极快确认或静默入账时，PNG 可能还在写入。只查同一候选，不延迟弹窗或入账。
+    fun pendingImage(token: String, callback: (String?) -> Unit) {
+        val image = screenshots[token] ?: return callback(null)
+        fun poll(left: Int) {
+            val path = image()
+            if (path != null || left == 0) callback(path)
+            else handler.postDelayed({ poll(left - 1) }, 100L)
+        }
+        poll(20)
+    }
+
     fun recover(context: Context) { handler.post { ensureLoaded(context.applicationContext); dispatch(context.applicationContext) } }
     fun clear(context: Context) { handler.post {
         ensureLoaded(context.applicationContext)
@@ -99,7 +110,11 @@ internal object CapturePipeline {
             val item = payloads[candidate.token]
             if (item == null) { center.finish(entry.id, "failed", System.currentTimeMillis()); continue }
             val body = item.optString("text")
-            val category = AutoRecordOverlay.guessCategory(body)
+            val category = AutoRecordOverlay.guessCategory(body) ?: when (candidate.type) {
+                0 -> "other_expense"
+                1 -> "other_income"
+                else -> null
+            }
             val duplicate = duplicates.getOrPut(entry.id) {
                 NotificationListener.markRecentAndGetDuplicate(app, candidate.amount, "${candidate.pkg}|type:${candidate.type ?: "unknown"}")
             }
@@ -120,12 +135,12 @@ internal object CapturePipeline {
                 val decided = JSONObject((payloads[best.token] ?: item).toString())
                 decided.put("id", "capture:${entry.id}"); decided.put("captureId", entry.id)
                 decided.put("captureAttempt", best.token)
-                if (action != null) decided.put("action", action)
+                if (action != null && action != "silent") decided.put("action", action)
                 if (selectedCategory != null) decided.put("category", selectedCategory)
                 if (wallet != null) decided.put("wallet", wallet)
                 screenshots[best.token]?.invoke()?.let { decided.put("screenshotPath", it) }
                 decided.put("shown", shown)
-                decided.put("silent", AutoRecordOverlay.shouldSilence(app, amountText, duplicate))
+                decided.put("silent", action == "silent")
                 center.pendingCommit(entry.id); deliveries[entry.id] = decided; persist(app)
                 deliver(app, decided)
                 dispatch(app)

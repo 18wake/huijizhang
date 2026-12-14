@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:fluid_glass/fluid_glass.dart';
 
 import '../../../core/utils/formatters.dart';
 import '../../../state/home_controller.dart';
@@ -7,6 +8,7 @@ import '../../calendar/calendar_ledger_page.dart';
 import '../../common/wheel_date_picker.dart';
 import '../../savings/savings_plans_page.dart';
 import '../../search/search_page.dart';
+import '../../settings/screenshot_ai_record_page.dart';
 import '../../transaction/monthly_stats_sheet.dart';
 import '../home_palette.dart';
 
@@ -17,7 +19,6 @@ class HomeTopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final month = controller.month;
     final now = DateTime.now();
     return Padding(
@@ -35,6 +36,19 @@ class HomeTopBar extends StatelessWidget {
                   Navigator.of(context).push(MaterialPageRoute<void>(
                 builder: (_) => const SearchPage(),
               )),
+            ),
+            IconButton(
+              tooltip: '截图 AI 记账',
+              icon: const Icon(Icons.document_scanner_outlined),
+              onPressed: () async {
+                final saved = await Navigator.of(context).push<bool>(
+                  MaterialPageRoute(
+                      builder: (_) => const ScreenshotAiRecordPage()),
+                );
+                if (saved == true && context.mounted) {
+                  await controller.refresh();
+                }
+              },
             ),
             const Spacer(),
             IconButton(
@@ -79,40 +93,52 @@ class HomeTopBar extends StatelessWidget {
             ),
           ]),
           const SizedBox(height: 5),
-          Padding(
-            padding: EdgeInsets.zero,
-            child: Row(children: [
-              const Expanded(
-                  child: Text('账单概览',
-                      style: TextStyle(
-                          fontSize: 26, fontWeight: FontWeight.w700))),
-              const SizedBox(width: 6),
-              Flexible(
-                  child: Align(
-                      alignment: Alignment.centerRight,
-                      child: OutlinedButton(
-                        onPressed: () => showWheelMonthPicker(
-                            context: context,
-                            initial: month,
-                            onPicked: controller.pickMonth),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: scheme.onSurface,
-                          backgroundColor: HomePalette.surface(context),
-                          side: BorderSide(color: HomePalette.border(context)),
-                          minimumSize: const Size(0, 44),
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(11)),
-                        ),
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          Flexible(
-                              child: Text(Fmt.monthCN(month),
-                                  textAlign: TextAlign.center)),
-                          const Icon(Icons.expand_more, size: 17),
-                        ]),
-                      ))),
-            ]),
-          ),
+          Row(children: [
+            const Expanded(
+              child: FittedBox(
+                alignment: Alignment.centerLeft,
+                fit: BoxFit.scaleDown,
+                child: Text('账单概览',
+                    style:
+                        TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: LiquidButton(
+                  tooltip: '切换月份',
+                  // 此按钮位于底栏的采样层内，使用标题区底色以免自身参与采样。
+                  backdrop: ColorBackdrop(HomePalette.background(context)),
+                  surfaceColor:
+                      HomePalette.tint(context).withValues(alpha: .52),
+                  isInteractive: !MediaQuery.disableAnimationsOf(context),
+                  height: 44,
+                  padding: const EdgeInsets.symmetric(horizontal: 13),
+                  onPressed: () => showWheelMonthPicker(
+                    context: context,
+                    initial: month,
+                    onPicked: controller.pickMonth,
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Flexible(
+                        child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(Fmt.monthCN(month),
+                                style: TextStyle(
+                                    color:
+                                        Theme.of(context).colorScheme.onSurface,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 14)))),
+                    const SizedBox(width: 4),
+                    Icon(Icons.keyboard_arrow_down_rounded,
+                        size: 18, color: HomePalette.accent(context)),
+                  ]),
+                ),
+              ),
+            ),
+          ]),
         ],
       ),
     );

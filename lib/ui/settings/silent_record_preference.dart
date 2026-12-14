@@ -20,6 +20,8 @@ class SilentRecordPreference extends StatefulWidget {
 
 class _SilentRecordPreferenceState extends State<SilentRecordPreference> {
   bool _value = false;
+  bool? _consent;
+  bool _busy = true;
 
   @override
   void initState() {
@@ -29,23 +31,77 @@ class _SilentRecordPreferenceState extends State<SilentRecordPreference> {
 
   Future<void> _load() async {
     final value = await AutoRecordService.isSilentRecordEnabled();
-    if (mounted) setState(() => _value = value);
+    final consent = await AutoRecordService.silentAiConsent();
+    if (!mounted) return;
+    setState(() {
+      _value = value;
+      _consent = consent;
+      _busy = false;
+    });
+  }
+
+  Future<void> _toggle(bool value) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      if (value && _consent == null) {
+        final allowed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => SettingsDialog(
+            icon: Icons.auto_awesome_outlined,
+            title: const Text('允许 AI 为静默账单补分类？'),
+            content: const Text(
+                '本地无法分类时，先按“其他”入账，再将交易金额、商户及支付页面或通知文本发送给你配置的模型。仅在另行开启“截图辅助分类”后才发送支付截图。\n\n需要开启 AI 增强和智能匹配。选择会保存，以后记账不再询问，可随时在这里更改。'),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('仅本地分类')),
+              FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('允许 AI 补分类')),
+            ],
+          ),
+        );
+        if (!mounted || allowed == null || !widget.masterEnabled) return;
+        await AutoRecordService.setSilentAiConsent(allowed);
+        _consent = allowed;
+      }
+      await AutoRecordService.setSilentRecordEnabled(value);
+      _value = value;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final active = widget.masterEnabled && _value;
-    return SettingSwitch(
-      icon: Icons.notifications_off_outlined,
-      title: '静默记账',
-      subtitle: widget.masterEnabled ? '直接入账，疑似重复时仍弹窗' : '请先开启自动记账',
-      value: active,
-      onChanged: !widget.masterEnabled
-          ? null
-          : (value) async {
-              setState(() => _value = value);
-              await AutoRecordService.setSilentRecordEnabled(value);
-            },
-    );
+    return Column(children: [
+      SettingSwitch(
+        icon: Icons.notifications_off_outlined,
+        title: '静默记账',
+        subtitle: widget.masterEnabled ? '优先按商户和备注分类，疑似重复时仍弹窗' : '请先开启自动记账',
+        value: active,
+        onChanged: !widget.masterEnabled || _busy ? null : _toggle,
+      ),
+      if (active)
+        SettingSwitch(
+          icon: Icons.auto_awesome_outlined,
+          title: '静默记账 AI 补分类',
+          subtitle: '仅“其他”账单会发送交易文本给已配置的模型，需开启 AI 智能匹配。截图需另行授权。',
+          value: _consent == true,
+          onChanged: _busy
+              ? null
+              : (value) async {
+                  setState(() => _busy = true);
+                  try {
+                    await AutoRecordService.setSilentAiConsent(value);
+                    _consent = value;
+                  } finally {
+                    if (mounted) setState(() => _busy = false);
+                  }
+                },
+        ),
+    ]);
   }
 }

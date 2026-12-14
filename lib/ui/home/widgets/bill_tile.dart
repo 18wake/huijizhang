@@ -99,6 +99,25 @@ class BillTile extends StatelessWidget {
 
   List<Widget> _tags(bool isDark) {
     final tags = <Widget>[];
+    if (tx.aiAssisted) {
+      tags.add(Semantics(
+          label: 'AI 辅助记账',
+          excludeSemantics: true,
+          child: Container(
+              decoration: BoxDecoration(
+                  color: isDark
+                      ? const Color(0xff233659)
+                      : const Color(0xffeaf0ff),
+                  borderRadius: BorderRadius.circular(5)),
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              child: Text('AI',
+                  style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: isDark
+                          ? const Color(0xffb7ccff)
+                          : const Color(0xff2855c5))))));
+    }
     if (tx.reimburseStatus == 1) {
       tags.add(_tag('可报销', isDark));
     } else if (tx.reimburseStatus == 2) {

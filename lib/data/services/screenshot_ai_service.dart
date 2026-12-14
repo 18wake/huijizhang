@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
+
 import '../../core/constants/categories.dart';
 import 'ai_prompts.dart';
 import 'ai_service.dart';
@@ -30,15 +32,7 @@ class ScreenshotBill {
   bool get usable => confidence >= ScreenshotAiService.minConfidence;
 }
 
-/// 截图 AI 识别记账（**独立功能**）。
-///
-/// 与「AI 智能匹配」是两条不同链路：
-/// - AI 智能匹配：无障碍自动记账内，直接把节点文本发给模型，不截图、不 OCR；
-/// - 本功能：用户主动选/截一张支付结果图 → 识别文字 → 结构化账单 → 确认入账。
-///
-/// 识别采用用户已配置的多模态大模型（OpenAI 兼容 `image_url`），
-/// **不内置本地 OCR 模型、不增加 APK 体积**；模型不支持视觉时可由
-/// [recognizeText] 走「手动录入截图文字」兜底。
+/// 图片模型无法解析时，在设备上提取文字，兼容纯文本模型。
 class ScreenshotAiService {
   ScreenshotAiService._();
 
@@ -49,14 +43,17 @@ class ScreenshotAiService {
   static Future<bool> isEffectiveEnabled() async =>
       AiService.enabled; // 本功能没有独立开关，主开关即总闸
 
-  static final Set<String> _validCategoryKeys = <String>{
-    for (final type in const <int>[
-      TxType.expense,
-      TxType.income,
-      TxType.transfer,
-    ])
-      for (final def in AppCategories.of(type)) def.key,
-  };
+  static const _channel = MethodChannel('com.huijizhang.huiwanji/auto_record');
+
+  static Future<String?> localText(String path) async {
+    try {
+      final text = await _channel.invokeMethod<String>(
+          'receiptOcr', {'path': path}).timeout(const Duration(seconds: 8));
+      return text?.trim();
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// 解析模型回复（公开便于单测）；非法结果返回 null。
   static ScreenshotBill? parseReply(String reply) {
@@ -67,26 +64,32 @@ class ScreenshotAiService {
       if (start < 0 || end <= start) return null;
       final map =
           jsonDecode(text.substring(start, end + 1)) as Map<String, dynamic>;
-      final amount = (map['amount'] as num?)?.toDouble();
-      if (amount == null || amount <= 0) return null;
-      final typeText = '${map['type'] ?? ''}'.toLowerCase();
-      final type = typeText.contains('income')
-          ? TxType.income
-          : typeText.contains('transfer')
-              ? TxType.transfer
-              : TxType.expense;
-      var category = '${map['category'] ?? ''}'.trim();
-      if (!_validCategoryKeys.contains(category)) {
-        category = type == TxType.income ? 'other_income' : 'other_expense';
-      }
+      final amount = double.tryParse(
+          '${map['amount']}'.replaceAll(RegExp(r'[¥￥,元\s]'), ''));
+      if (amount == null || !amount.isFinite || amount <= 0) return null;
+      final type = switch ('${map['type']}'.trim().toLowerCase()) {
+        'income' || '收入' || '1' => TxType.income,
+        'transfer' || '转账' || '2' => TxType.transfer,
+        'expense' || '支出' || '0' => TxType.expense,
+        _ => null,
+      };
+      if (type == null) return null;
+      final key = '${map['category'] ?? ''}'.trim();
+      final defs = AppCategories.of(type);
+      final category = defs
+          .firstWhere((def) => def.key == key || def.name == key,
+              orElse: () => type == TxType.transfer ? defs.first : defs.last)
+          .key;
+      final confidence = double.tryParse('${map['confidence']}') ?? 0;
       return ScreenshotBill(
         amount: amount,
         type: type,
         categoryKey: category,
         merchant: '${map['merchant'] ?? ''}'.trim(),
         ocrText: '${map['ocrText'] ?? ''}'.trim(),
-        confidence: ((map['confidence'] as num?)?.toDouble() ?? 0)
-            .clamp(0.0, 1.0),
+        confidence: confidence.isFinite && confidence >= 0 && confidence <= 1
+            ? confidence
+            : 0,
         reason: '${map['reason'] ?? ''}'.trim(),
       );
     } catch (_) {
@@ -94,37 +97,56 @@ class ScreenshotAiService {
     }
   }
 
-  static String _mimeOf(String path) {
-    final lower = path.toLowerCase();
-    if (lower.endsWith('.png')) return 'image/png';
-    if (lower.endsWith('.webp')) return 'image/webp';
-    return 'image/jpeg';
-  }
-
-  /// 识别一张本地图片；未开启 AI / 文件不存在 / 模型不支持视觉 → null。
-  static Future<ScreenshotBill?> recognize(String imagePath) async {
-    if (!await isEffectiveEnabled()) return null;
+  static Future<ScreenshotBill?> recognize(String imagePath,
+      {void Function(String)? onError,
+      Future<bool> Function()? stillAllowed,
+      Future<String?> Function(String) extractText = localText}) async {
+    if (!(await AiService.config()).usable) return null;
+    final file = File(imagePath);
+    String? error;
     try {
-      final file = File(imagePath);
       if (!await file.exists()) return null;
-      final bytes = await file.readAsBytes();
-      final reply = await AiService.chatWithImage(
-        AiPrompts.screenshotBill(),
-        bytes,
-        mimeType: _mimeOf(imagePath),
-      );
-      if (reply == null) return null;
-      return parseReply(reply);
+      if (await file.length() <= 8 * 1024 * 1024) {
+        final bytes = await file.readAsBytes();
+        final mime = bytes.length >= 4 && bytes[0] == 137 && bytes[1] == 80
+            ? 'image/png'
+            : bytes.length >= 12 &&
+                    ascii.decode(bytes.sublist(8, 12), allowInvalid: true) ==
+                        'WEBP'
+                ? 'image/webp'
+                : bytes.isNotEmpty && bytes.first == 71
+                    ? 'image/gif'
+                    : 'image/jpeg';
+        if (stillAllowed != null && !await stillAllowed()) return null;
+        final reply = await AiService.chatWithImage(
+            AiPrompts.screenshotBill(), bytes,
+            mimeType: mime, onError: (reason) => error = reason);
+        final bill = reply == null ? null : parseReply(reply);
+        if (bill != null) return bill;
+      }
+      final text = await extractText(imagePath);
+      if (text != null && text.isNotEmpty) {
+        if (stillAllowed != null && !await stillAllowed()) return null;
+        final result =
+            await recognizeText(text, onError: (reason) => error = reason);
+        if (result != null) return result;
+      }
     } catch (_) {
-      return null;
+      error = '读取截图失败';
     }
+    onError?.call(error ?? '未识别到有效的交易金额和方向');
+    return null;
   }
 
   /// 手动录入截图文字的兜底解析（模型不支持视觉时用）。
-  static Future<ScreenshotBill?> recognizeText(String text) async {
+  static Future<ScreenshotBill?> recognizeText(String text,
+      {void Function(String)? onError}) async {
     if (text.trim().isEmpty || !await isEffectiveEnabled()) return null;
-    final reply =
-        await AiService.chat(AiPrompts.screenshotBillFromText(text.trim()));
+    final trimmed = text.trim();
+    final reply = await AiService.chat(
+        AiPrompts.screenshotBillFromText(
+            trimmed.length > 4096 ? trimmed.substring(0, 4096) : trimmed),
+        onError: onError);
     if (reply == null) return null;
     return parseReply(reply);
   }

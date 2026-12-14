@@ -15,6 +15,7 @@ internal object BackgroundCaptureRuntime {
     private const val CHANNEL = "com.huijizhang.huiwanji/auto_record"
     private var engine: FlutterEngine? = null
     private var channel: MethodChannel? = null
+    private var idleGeneration = 0L
     private var ready = false
     private var processing = false
     private var pending = false
@@ -52,6 +53,12 @@ internal object BackgroundCaptureRuntime {
 
     private fun handle(app: Context, call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "receiptOcr" -> ReceiptOcr.read(app, call.argument<String>("path"), result)
+            "pendingReceiptImage" -> CapturePipeline.pendingImage(call.argument<String>("attempt").orEmpty()) { result.success(it) }
+            "categoryUpdated" -> {
+                MainActivity.channel?.invokeMethod("categoryUpdated", null)
+                result.success(null)
+            }
             "backgroundReady" -> {
                 ready = true
                 result.success(null)
@@ -100,7 +107,19 @@ internal object BackgroundCaptureRuntime {
     private fun finish() {
         processing = false
         if (pending) dispatch()
-        else handler.postDelayed({ if (!processing && !pending) stop() }, 500L)
+        else {
+            // 新交易可以立即进入；只有销毁引擎需要等后台分类完成。
+            val bridge = channel ?: return
+            val generation = ++idleGeneration
+            fun release() {
+                if (generation == idleGeneration && channel === bridge && !processing && !pending) stop()
+            }
+            bridge.invokeMethod("awaitClassification", null, object : MethodChannel.Result {
+                override fun success(value: Any?) = release()
+                override fun error(code: String, message: String?, details: Any?) = release()
+                override fun notImplemented() = release()
+            })
+        }
     }
 
     private fun stop() {

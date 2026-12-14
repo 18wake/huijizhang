@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -20,6 +21,9 @@ void main() {
   late HttpServer server;
   String reply = '';
   String lastBody = '';
+  String lastPath = '';
+  Completer<void>? pause;
+  Completer<void>? received;
 
   const okReply = '{"amount":30.00,"type":"expense","category":"restaurant",'
       '"merchant":"星巴克","ocrText":"付款成功 ¥30.00 星巴克",'
@@ -28,11 +32,15 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await AiService.save(const AiConfig()); // 重置静态配置缓存
+    pause = received = null;
     reply = okReply;
     lastBody = '';
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((req) async {
       lastBody = await utf8.decoder.bind(req).join();
+      lastPath = req.uri.path;
+      if (received?.isCompleted == false) received!.complete();
+      await pause?.future;
       req.response.statusCode = 200;
       req.response.headers.contentType = ContentType.json;
       req.response.write(jsonEncode(<String, Object>{
@@ -95,8 +103,8 @@ void main() {
     });
 
     test('非法分类 key 回落兜底分类', () {
-      final bill = ScreenshotAiService.parseReply(okReply.replaceAll(
-          '"category":"restaurant"', '"category":"HACKED"'));
+      final bill = ScreenshotAiService.parseReply(
+          okReply.replaceAll('"category":"restaurant"', '"category":"HACKED"'));
       expect(bill?.categoryKey, 'other_expense');
     });
 
@@ -142,6 +150,57 @@ void main() {
       await dir.delete(recursive: true);
     });
 
+    test('图片模型不支持时，提取本机文字再请求纯文本模型', () async {
+      await configureAi();
+      final dir = await Directory.systemTemp.createTemp('ocr_test');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/shot.img');
+      await file.writeAsBytes([137, 80, 78, 71, 13, 10, 26, 10]);
+      reply = '不支持图片';
+      var called = false;
+      final bill = await ScreenshotAiService.recognize(file.path,
+          extractText: (path) async {
+        called = true;
+        expect(path, file.path);
+        expect(lastBody, contains('data:image/png;base64,'));
+        reply = okReply;
+        return '本机文字：星巴克 30.00';
+      });
+      expect(called, isTrue);
+      expect(bill?.categoryKey, 'restaurant');
+      expect(lastBody, contains('本机文字'));
+      expect(lastBody, isNot(contains('image_url')));
+    });
+
+    test('完整地址不重复拼接，连接测试拒绝空回复，图标可生成并渲染', () async {
+      await configureAi();
+      final c = await AiService.config();
+      await AiService.save(
+          c.copyWith(baseUrl: '${c.baseUrl}/chat/completions/'));
+      reply = '';
+      expect(await AiService.testConnection(), contains('失败'));
+      expect(lastPath, '/v1/chat/completions');
+      reply =
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>';
+      expect(await AiService.generateIcon('圆形'), contains('<circle'));
+    });
+
+    test('转账和跨方向分类只能落到当前方向，兼容金额字符串', () {
+      final transfer = ScreenshotAiService.parseReply(
+          '{"type":"转账","amount":"￥1,234.50","category":"restaurant"}');
+      expect(transfer?.categoryKey, 'transfer');
+      expect(transfer?.amount, 1234.5);
+      expect(
+          ScreenshotAiService.parseReply(
+                  '{"type":"income","amount":4,"category":"restaurant"}')
+              ?.categoryKey,
+          'other_income');
+      expect(
+          ScreenshotAiService.parseReply(
+              '{"type":"income","amount":"Infinity"}'),
+          isNull);
+    });
+
     test('未开启 AI 时不发请求', () async {
       final bill = await ScreenshotAiService.recognize('/not/exist.png');
       expect(bill, isNull);
@@ -150,8 +209,8 @@ void main() {
 
     test('手动文字兜底解析', () async {
       await configureAi();
-      final bill = await ScreenshotAiService.recognizeText(
-          '付款成功 ¥30.00 收款方 星巴克咖啡');
+      final bill =
+          await ScreenshotAiService.recognizeText('付款成功 ¥30.00 收款方 星巴克咖啡');
       expect(bill, isNotNull);
       expect(bill!.amount, 30.0);
       expect(lastBody, contains('截图文字'));
@@ -174,8 +233,8 @@ void main() {
       sqfliteFfiInit();
       db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
       await db.execute('PRAGMA foreign_keys = ON');
-      await DatabaseHelper.instance.executeScript(
-          db, File('assets/db/schema.sql').readAsStringSync());
+      await DatabaseHelper.instance
+          .executeScript(db, File('assets/db/schema.sql').readAsStringSync());
       txRepo = TransactionRepository(db);
       bookRepo = AccountBookRepository(db);
     });
@@ -198,9 +257,96 @@ void main() {
       expect(saved.type, TxType.expense);
       expect(saved.categoryIcon, 'restaurant');
       expect(saved.imagePath, '/tmp/shot.png');
+      expect(saved.aiAssisted, isTrue);
       expect(saved.note, contains('截图识别'));
       expect(saved.note, contains('AI 精析'));
     });
+
+    for (final scenario in [
+      '正常',
+      '用户编辑',
+      '已删除',
+      '金额不符',
+      '关闭开关',
+      '手选其他',
+      '低置信度',
+      '仅文字'
+    ]) {
+      test('自动记账先入账再分类：$scenario', () async {
+        await configureAi();
+        final prefs = await SharedPreferences.getInstance();
+        if (scenario != '仅文字') {
+          await prefs.setBool('ai_auto_receipt_image', true);
+        }
+        final dir = await Directory.systemTemp.createTemp('hjz_receipt');
+        final file = File('${dir.path}/receipt.png');
+        await file.writeAsBytes([137, 80, 78, 71, 13, 10, 26, 10]);
+        pause = Completer<void>();
+        received = Completer<void>();
+        addTearDown(() async {
+          if (!pause!.isCompleted) pause!.complete();
+          await AutoRecordService.waitForClassification();
+          await dir.delete(recursive: true);
+        });
+        final item = RawNotificationItem(
+            id: 'id',
+            captureId: 'receipt-1',
+            packageName: 'com.tencent.mm',
+            title: '微信支付',
+            text: '支付成功 ¥30.00',
+            time: DateTime(2026, 12, 14, 10),
+            pageType: 'WeChatPaySuccess',
+            ruleSuccessPage: true,
+            ruleAmount: 30,
+            ruleType: 0,
+            screenshotPath: file.path,
+            category: scenario == '手选其他' ? 'other_expense' : null);
+        final count = await AutoRecordService.recordItems([item],
+                transactions: txRepo, books: bookRepo)
+            .timeout(const Duration(seconds: 3));
+        expect(count, 1);
+        final row = (await txRepo.all()).single;
+        expect(row.categoryIcon, 'other_expense');
+        expect(row.aiAssisted, false);
+        if (scenario == '手选其他') {
+          await AutoRecordService.waitForClassification();
+          expect(lastBody, isEmpty);
+          return;
+        }
+        await received!.future.timeout(const Duration(seconds: 3));
+        expect(lastBody.contains('image_url'), scenario != '仅文字');
+        if (scenario == '用户编辑') {
+          await txRepo
+              .update(row.copyWith(categoryIcon: 'bus', categoryName: '交通'));
+        }
+        if (scenario == '已删除') await txRepo.softDelete(row.id!);
+        if (scenario == '金额不符') reply = okReply.replaceFirst('30.00', '31.00');
+        if (scenario == '低置信度') reply = okReply.replaceFirst('0.93', '0.40');
+        if (scenario == '关闭开关') {
+          await prefs.setBool('ai_auto_receipt_image', false);
+        }
+        pause!.complete();
+        await AutoRecordService.waitForClassification();
+        final saved = await txRepo.byId(row.id!);
+        if (scenario == '已删除') {
+          expect(saved, isNull);
+          return;
+        }
+        final success = scenario == '正常' || scenario == '仅文字';
+        expect(
+            saved!.categoryIcon,
+            success
+                ? 'restaurant'
+                : scenario == '用户编辑'
+                    ? 'bus'
+                    : 'other_expense');
+        expect(saved.aiAssisted, success);
+        expect(saved.amount, row.amount);
+        expect(saved.note, row.note);
+        expect(saved.wallet, row.wallet);
+        expect(saved.billTime, row.billTime);
+      });
+    }
 
     test('独立功能不走防重复：同金额可连续入账两笔', () async {
       final bill = ScreenshotAiService.parseReply(okReply)!;

@@ -10,7 +10,7 @@ import 'app_toast.dart';
 /// 共用同一套「输入描述 → 大模型生成 SVG → 注册并返回图标名」流程。
 Future<String?> pickAiIcon(BuildContext context,
     {String hint = '描述你想要的图标，如：一只戴帽子的猫'}) async {
-  if (!await AiService.enabled) {
+  if (!(await AiService.config()).usable) {
     if (context.mounted) {
       AppToast.show(context, '请先在 设置 → AI 增强 里开启并配置大模型');
     }

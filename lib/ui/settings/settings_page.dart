@@ -11,7 +11,6 @@ import 'notification_ad_exceptions_page.dart';
 import 'ai_smart_match_preference.dart';
 import 'auto_record_switch_preference.dart';
 import 'silent_record_preference.dart';
-import 'screenshot_ai_entry.dart';
 import '../../core/constants/categories.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/db/database_helper.dart';
@@ -40,7 +39,7 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  /// AI 增强配置（凭据仅存本机，只把支付页面文本发给用户自己配置的大模型）。
+  /// AI 增强配置（凭据仅存本机，支付截图辅助分类需另行开启）。
   AiConfig _aiConfig = const AiConfig();
 
   @override
@@ -113,8 +112,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: 'AI 服务配置',
                 subtitle: _aiConfigSummary,
                 onTap: () => _showAiConfig(context)),
-            AiSmartMatchPreference(masterEnabled: _aiConfig.enabled),
-            ScreenshotAiEntry(masterEnabled: _aiConfig.enabled),
+            AiSmartMatchPreference(
+                masterEnabled: _aiConfig.usable, model: _aiConfig.model),
           ]),
           SettingsGroup(title: '数据管理', children: [
             SettingRow(
@@ -156,8 +155,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 icon: Icons.info_outline_rounded,
                 title: '关于汇记账',
                 subtitle: SettingsController.appVersion,
-                onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(builder: (_) => const AboutPage()))),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (_) => const AboutPage()))),
           ]),
         ]));
   }
@@ -170,7 +169,7 @@ class _SettingsPageState extends State<SettingsPage> {
         icon: Icons.auto_awesome_outlined,
         title: const Text('AI 生效场景'),
         content: const Text(
-          '自动记账时，模型可以核对金额、分类和钱包。修正过的账单会在备注中标注“AI 精析”。\n\n'
+          '自动记账时，模型可以核对金额、分类和钱包。采用模型结果的账单会显示 AI 标记。首页左上角可导入截图记账。\n\n'
           '在分类或资产的图标选择器里，可以输入描述生成图标。\n\n'
           '支付页面文本会发送到你配置的模型，凭据仅保存在本机。',
         ),
@@ -312,7 +311,7 @@ class _SettingsPageState extends State<SettingsPage> {
     ];
     // 缺项：照存已填内容，明确指出缺哪项，不开开关。
     // 齐全：保存并自动开启「AI 增强」——填配置就是要用，不必再开一次开关。
-    final toSave = missing.isEmpty ? config.copyWith(enabled: true) : config;
+    final toSave = config.copyWith(enabled: missing.isEmpty);
     await AiService.save(toSave);
     if (!context.mounted) return;
     setState(() {
@@ -415,7 +414,8 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _showSkipLog(BuildContext context) async {
-    final entries = RecordLogEntry.skipped(await AutoRecordService.loadSkipLog());
+    final entries =
+        RecordLogEntry.skipped(await AutoRecordService.loadSkipLog());
     if (!context.mounted) return;
     await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => RecordLogPage(

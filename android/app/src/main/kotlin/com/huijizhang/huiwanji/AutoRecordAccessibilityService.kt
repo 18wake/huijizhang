@@ -588,15 +588,16 @@ class AutoRecordAccessibilityService : AccessibilityService() {
 
             // 账单图片：Android 11+ 用无障碍 takeScreenshot 截支付完成页
             // 异步触发，不阻塞主线程；截图在用户决策前完成即写入 holder，enqueue 时读取
-            val screenshotHolder = arrayOfNulls<String>(1)
-            captureScreenshotAsync(screenshotHolder)
+            val screenshotHolder = java.util.concurrent.atomic.AtomicReference<String?>()
+            captureScreenshotAsync(screenshotHolder, winId)
 
             val item = JSONObject().apply {
+                put("ruleSuccessPage", true)
                 put("id", "a11y:$pkg:${amountText.hashCode()}:$winId:$now")
                 put("package", pkg); put("title", sourceLabel); put("text", body.take(4000))
                 put("time", now); put("channel", "a11y"); put("pageType", pageType)
             }
-            CapturePipeline.submit(applicationContext, item, amountNum, CapturePipeline.direction(body), { stillOnReceipt(pkg, winId, body) }) { screenshotHolder[0] }
+            CapturePipeline.submit(applicationContext, item, amountNum, CapturePipeline.direction(body), { stillOnReceipt(pkg, winId, body) }) { screenshotHolder.get() }
         } catch (t: Throwable) {
             // 任何异常都不让无障碍服务崩溃（崩溃会被系统解绑）
             try {
@@ -693,8 +694,8 @@ class AutoRecordAccessibilityService : AccessibilityService() {
                 "type=${bill.type} remark=$remarkText time=${bill.timeText}",
         )
 
-        val screenshotHolder = arrayOfNulls<String>(1)
-        captureScreenshotAsync(screenshotHolder)
+        val screenshotHolder = java.util.concurrent.atomic.AtomicReference<String?>()
+        captureScreenshotAsync(screenshotHolder, winId)
         val captureTime = if (bill.timeMillis > 0L) bill.timeMillis else now
         val item = JSONObject().apply {
             put("id", "a11y:$pkg:${bill.pageType}:${bill.amount}:$winId:$captureTime")
@@ -709,7 +710,7 @@ class AutoRecordAccessibilityService : AccessibilityService() {
             bill.timeMillis.takeIf { it > 0L }?.let { put("ruleTime", it) }
             if (bill.isSuccessPage) put("ruleSuccessPage", true)
         }
-        CapturePipeline.submit(applicationContext, item, amountNum, bill.type, { stillOnReceipt(pkg, winId, body) }) { screenshotHolder[0] }
+        CapturePipeline.submit(applicationContext, item, amountNum, bill.type, { stillOnReceipt(pkg, winId, body) }) { screenshotHolder.get() }
     }
 
     override fun onInterrupt() {
@@ -757,6 +758,7 @@ class AutoRecordAccessibilityService : AccessibilityService() {
             NotificationListener.log(this, "$TAG 无障碍服务销毁（onDestroy）")
         } catch (_: Throwable) {
         }
+        receiptWriter.shutdown()
         super.onDestroy()
     }
 
@@ -942,25 +944,24 @@ class AutoRecordAccessibilityService : AccessibilityService() {
 
     /**
      * 异步截图支付完成页（Android 11+ AccessibilityService.takeScreenshot），存 PNG 到
-     * filesDir/bill_screenshots/，完成后写入 [holder][0]。不阻塞主线程，
+     * filesDir/bill_screenshots/，完成后写入 [holder]。不阻塞主线程，
      * 截图在用户悬浮窗决策前完成即随账单落库。
      */
-    private fun captureScreenshotAsync(holder: Array<String?>) {
-        // takeScreenshot(int displayId, Executor, TakeScreenshotCallback) 需要 API 33+
-        // （API 30-32 的无 displayId 重载已在更高 compileSdk 的 stub 中移除，统一用 3 参版）
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    private val receiptWriter = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    private fun captureScreenshotAsync(holder: java.util.concurrent.atomic.AtomicReference<String?>, windowId: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         try {
-            val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
-            takeScreenshot(
-                android.view.Display.DEFAULT_DISPLAY,
-                executor,
-                object : AccessibilityService.TakeScreenshotCallback {
+            val callback = object : AccessibilityService.TakeScreenshotCallback {
                 override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
                     try {
                         // ScreenshotResult 无 getBitmap()：用 HardwareBuffer + ColorSpace 包装成
                         // 硬件位图，再 copy 成软件 ARGB_8888 才能压缩成 PNG（硬件位图无法直接 compress）
-                        val src = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
-                        result.hardwareBuffer.close()
+                        val src = try {
+                            Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
+                        } finally {
+                            result.hardwareBuffer.close()
+                        }
                         if (src == null) {
                             NotificationListener.log(this@AutoRecordAccessibilityService, "$TAG 截图：wrapHardwareBuffer 返回 null")
                             return
@@ -978,7 +979,7 @@ class AutoRecordAccessibilityService : AccessibilityService() {
                             bmp.compress(Bitmap.CompressFormat.PNG, 90, out)
                         }
                         bmp.recycle()
-                        holder[0] = file.absolutePath
+                        holder.set(file.absolutePath)
                         NotificationListener.log(
                             this@AutoRecordAccessibilityService,
                             "$TAG 截图成功：${file.name}",
@@ -997,8 +998,13 @@ class AutoRecordAccessibilityService : AccessibilityService() {
                         "$TAG 截图失败：errorCode=$errorCode",
                     )
                 }
-            })
-            executor.shutdown()
+            }
+            // Android 14 起只取支付窗口，避免把覆盖在上方的记账弹窗截进去。
+            if (Build.VERSION.SDK_INT >= 34 && windowId >= 0) {
+                takeScreenshotOfWindow(windowId, receiptWriter, callback)
+            } else {
+                takeScreenshot(android.view.Display.DEFAULT_DISPLAY, receiptWriter, callback)
+            }
         } catch (t: Throwable) {
             NotificationListener.log(this, "$TAG 截图异常：${t.message}")
         }

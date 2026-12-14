@@ -38,7 +38,7 @@ class AiPrompts {
       output: '严格输出一个 JSON 对象（不要多余文字、不要 markdown 代码块），字段：'
           '{"amount": 金额数字(正数,必填), '
           '"type": "expense|income|transfer"(必填), '
-          '"category": "restaurant|bus|shopping|game|home|daily|phone|medical|education|gift|pet|salary|bonus|invest|redpacket|parttime|other_expense|other_income"(必填,按内容选最合适), '
+          '"category": "restaurant|bus|shopping|game|home|daily|phone|medical|education|gift|pet|salary|bonus|invest|redpacket|parttime|other_expense|other_income|transfer|repay|withdraw"(必填,按内容选最合适), '
           '"merchant": "商户或对方名称(可空字符串)", '
           '"wallet": "wechat|alipay|other|unknown", '
           '"reason": "一句话解释判断依据"}',
@@ -60,6 +60,7 @@ class AiPrompts {
     required String local,
     required double localConfidence,
     String? pageType,
+    bool fromNotification = false,
     List<String> categories = const [],
     List<String> wallets = const [],
   }) {
@@ -68,7 +69,7 @@ class AiPrompts {
       task: '结合支付页面与本地初步解析结果，判断金额、收支方向、消费分类、商户是否需要修正，'
           '并给出你对本次判断的置信度。',
       input: '来源：$title\n'
-          '无障碍页面文本：$pageText\n'
+          "${fromNotification ? '支付通知文本' : '无障碍页面文本'}：$pageText\n"
           '本地初步结果：$local\n'
           '本地置信度：${localConfidence.toStringAsFixed(2)}\n'
           '本地页面类型：${pageType ?? 'unknown'}\n'
@@ -106,7 +107,7 @@ class AiPrompts {
       output: '严格输出一个 JSON 对象（不要多余文字、不要 markdown 代码块），字段：'
           '{"amount": 金额数字(正数,必填), '
           '"type": "expense|income|transfer"(必填), '
-          '"category": "restaurant|bus|shopping|game|home|daily|phone|medical|education|gift|pet|salary|bonus|invest|redpacket|parttime|other_expense|other_income"(必填), '
+          '"category": "restaurant|bus|shopping|game|home|daily|phone|medical|education|gift|pet|salary|bonus|invest|redpacket|parttime|other_expense|other_income|transfer|repay|withdraw"(必填), '
           '"merchant": "商户或对方名称(可空字符串)", '
           '"ocrText": "截图中识别到的关键文字(可空字符串)", '
           '"confidence": 0到1之间的数字(必填), '
@@ -126,7 +127,7 @@ class AiPrompts {
       output: '严格输出一个 JSON 对象（不要多余文字、不要 markdown 代码块），字段：'
           '{"amount": 金额数字(正数,必填), '
           '"type": "expense|income|transfer"(必填), '
-          '"category": "restaurant|bus|shopping|game|home|daily|phone|medical|education|gift|pet|salary|bonus|invest|redpacket|parttime|other_expense|other_income"(必填), '
+          '"category": "restaurant|bus|shopping|game|home|daily|phone|medical|education|gift|pet|salary|bonus|invest|redpacket|parttime|other_expense|other_income|transfer|repay|withdraw"(必填), '
           '"merchant": "商户或对方名称(可空字符串)", '
           '"ocrText": "原文摘录", '
           '"confidence": 0到1之间的数字(必填), '

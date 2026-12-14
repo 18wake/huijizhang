@@ -18,7 +18,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._();
 
   static const String dbName = 'qianji_local.db';
-  static const int dbVersion = 10;
+  static const int dbVersion = 11;
   static const String schemaAsset = 'assets/db/schema.sql';
 
   sq.Database? _database;
@@ -111,6 +111,12 @@ CREATE TABLE IF NOT EXISTS category_budgets (
               .execute('ALTER TABLE transactions ADD COLUMN capture_id TEXT');
           await db.execute(
               'CREATE UNIQUE INDEX IF NOT EXISTS idx_transaction_capture ON transactions(capture_id) WHERE capture_id IS NOT NULL');
+        }
+        if (oldVersion < 11) {
+          await db.execute(
+              'ALTER TABLE transactions ADD COLUMN ai_assisted INTEGER NOT NULL DEFAULT 0');
+          await db.execute(
+              "UPDATE transactions SET ai_assisted = 1 WHERE note LIKE '% · AI 精析'");
         }
         // v4：钱包余额与自定义图标 + 用户资产表。
         if (oldVersion < 4) {

@@ -38,19 +38,20 @@ class DailySpendingCard extends StatelessWidget {
     return InkWell(
       onTap: () => _showDetails(context, month, days, latest),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 13),
+        padding: const EdgeInsets.fromLTRB(16, 13, 16, 14),
         child: Column(children: [
           Row(children: [
             Expanded(
-                child: Text('每日消费明细',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleSmall
-                        ?.copyWith(fontWeight: FontWeight.w700))),
+                child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text('每日消费明细',
+                        style: Theme.of(context)
+                            .textTheme
+                            .titleSmall
+                            ?.copyWith(fontWeight: FontWeight.w700)))),
             const SizedBox(width: 5),
-            Flexible(
+            Expanded(
                 child: Text(label,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
@@ -93,14 +94,21 @@ class DailySpendingCard extends StatelessWidget {
           const SizedBox(height: 2),
           Padding(
             padding: const EdgeInsets.only(left: 44),
-            child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  for (final day in [1, 5, 10, 15, 20, 25, days.length])
-                    Text(day == days.length ? '$day日' : '$day',
-                        style: TextStyle(
-                            fontSize: 10, color: scheme.onSurfaceVariant)),
-                ]),
+            child: LayoutBuilder(builder: (context, constraints) {
+              final compact = constraints.maxWidth <
+                  17 * MediaQuery.textScalerOf(context).scale(10);
+              final labels = compact
+                  ? [1, 10, 20, days.length]
+                  : [1, 5, 10, 15, 20, 25, days.length];
+              return Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    for (final day in labels)
+                      Text(day == days.length ? '$day日' : '$day',
+                          style: TextStyle(
+                              fontSize: 10, color: scheme.onSurfaceVariant)),
+                  ]);
+            }),
           ),
         ]),
       ),

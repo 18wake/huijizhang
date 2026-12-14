@@ -20,4 +20,8 @@ abstract final class HomePalette {
       _dark(context) ? const Color(0xFF192D65) : const Color(0xFF1944D7);
   static Color chart(BuildContext context) =>
       _dark(context) ? const Color(0xFF202F4F) : const Color(0xFFDCE8FF);
+  static Color budget(BuildContext context) =>
+      _dark(context) ? const Color(0xFF174873) : const Color(0xFFACD9FF);
+  static Color asset(BuildContext context) =>
+      _dark(context) ? const Color(0xFF101F41) : const Color(0xFF16336B);
 }

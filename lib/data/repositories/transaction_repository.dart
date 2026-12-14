@@ -135,6 +135,37 @@ class TransactionRepository {
     });
   }
 
+  /// 模型返回时只更新尚未编辑、未删除的同一笔账单。
+  Future<bool> applyAiCategory(
+      int id, Transaction original, String key, String name) async {
+    final capture = original.captureId;
+    final captureFilter = capture == null || capture.isEmpty
+        ? 'capture_id IS NULL'
+        : 'capture_id = ?';
+    final changed = await _db.update(
+        table,
+        {
+          'category_icon': key,
+          'category_name': name,
+          'ai_assisted': 1,
+          'updated_at': DateTime.now().millisecondsSinceEpoch,
+        },
+        where: 'id = ? AND $captureFilter AND deleted_at IS NULL AND '
+            'category_icon = ? AND updated_at = ? AND type = ? AND amount = ? '
+            'AND account_book_id = ? AND bill_time = ? AND ai_assisted = 0',
+        whereArgs: [
+          id,
+          if (capture != null && capture.isNotEmpty) capture,
+          original.categoryIcon,
+          original.updatedAt.millisecondsSinceEpoch,
+          original.type,
+          original.amount,
+          original.accountBookId,
+          original.billTime.millisecondsSinceEpoch
+        ]);
+    return changed == 1;
+  }
+
   /// 批量新增（周期账单生成 / CSV 恢复）：整体在一个事务里，
   /// 要么全部落库，要么一条不落。
   Future<void> insertMany(List<Transaction> list) async {

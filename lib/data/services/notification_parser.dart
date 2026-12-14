@@ -380,7 +380,7 @@ class NotificationParser {
     final type = detected ?? TxType.expense;
     final needsConfirm = detected == null;
 
-    final categoryKey = _guessCategory(insight.clean, type);
+    final categoryKey = guessCategory(insight.clean, type);
     final merchant = _extractMerchant(insight.clean);
     final source = sourceLabels[packageName] ?? _fallbackSource(title);
 
@@ -476,7 +476,7 @@ class NotificationParser {
       <int, List<(String, String)>>{};
 
   /// 分类猜测：自定义分类名优先（长名先匹配），再按内置关键词表顺序。
-  static String _guessCategory(String text, int type) {
+  static String guessCategory(String text, int type) {
     if (type == TxType.transfer) {
       if (text.contains('提现')) return 'withdraw';
       if (text.contains('还款')) return 'repay';

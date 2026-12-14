@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -29,6 +30,7 @@ class _ScreenshotAiRecordPageState extends State<ScreenshotAiRecordPage> {
   String? _imagePath;
   ScreenshotBill? _bill;
   bool _busy = false;
+  bool _saving = false;
   String? _error;
   bool _showTextFallback = false;
 
@@ -39,6 +41,9 @@ class _ScreenshotAiRecordPageState extends State<ScreenshotAiRecordPage> {
 
   @override
   void dispose() {
+    if (!_saving && _imagePath != null) {
+      unawaited(ImagePickService.deleteImage(_imagePath!));
+    }
     _amountCtrl.dispose();
     _merchantCtrl.dispose();
     _textCtrl.dispose();
@@ -46,8 +51,16 @@ class _ScreenshotAiRecordPageState extends State<ScreenshotAiRecordPage> {
   }
 
   Future<void> _pickImage() async {
-    final paths = await ImagePickService.pickImages();
-    if (paths == null || paths.isEmpty || !mounted) return;
+    final paths =
+        await ImagePickService.pickImages(single: true, onError: _hint);
+    if (paths == null || paths.isEmpty) return;
+    if (!mounted) {
+      await ImagePickService.deleteImage(paths.first);
+      return;
+    }
+    if (_imagePath != null) {
+      unawaited(ImagePickService.deleteImage(_imagePath!));
+    }
     setState(() {
       _imagePath = paths.first;
       _textCtrl.clear();
@@ -59,6 +72,7 @@ class _ScreenshotAiRecordPageState extends State<ScreenshotAiRecordPage> {
 
   void _apply(ScreenshotBill bill) {
     _bill = bill;
+    _showTextFallback = false;
     _amountCtrl.text = bill.amount.toStringAsFixed(2);
     _merchantCtrl.text = bill.merchant;
     _categoryKey = bill.categoryKey;
@@ -71,16 +85,19 @@ class _ScreenshotAiRecordPageState extends State<ScreenshotAiRecordPage> {
       _hint('请先选择一张支付截图');
       return;
     }
-    if (!await AiService.enabled) {
+    if (!(await AiService.config()).usable) {
       _hint('请先在「设置 → AI 增强」开启并配置大模型');
       return;
     }
     if (!mounted) return;
     setState(() {
       _busy = true;
+      _bill = null;
       _error = null;
     });
-    final bill = await ScreenshotAiService.recognize(path);
+    String? error;
+    final bill = await ScreenshotAiService.recognize(path,
+        onError: (reason) => error = reason);
     if (!mounted) return;
     setState(() {
       _busy = false;
@@ -89,7 +106,7 @@ class _ScreenshotAiRecordPageState extends State<ScreenshotAiRecordPage> {
       } else {
         // 模型不支持视觉 / 调用失败 → 允许手动录入截图文字
         _showTextFallback = true;
-        _error = '图片识别失败，可手动录入截图中的文字再解析';
+        _error = "${error ?? '图片识别失败'}，可手动录入截图中的文字再解析";
       }
     });
   }
@@ -101,6 +118,7 @@ class _ScreenshotAiRecordPageState extends State<ScreenshotAiRecordPage> {
     }
     setState(() {
       _busy = true;
+      _bill = null;
       _error = null;
     });
     final bill = await ScreenshotAiService.recognizeText(_textCtrl.text);
@@ -121,11 +139,11 @@ class _ScreenshotAiRecordPageState extends State<ScreenshotAiRecordPage> {
     final path = _imagePath;
     if (bill == null || path == null) return;
     final amount = double.tryParse(_amountCtrl.text.trim());
-    if (amount == null || amount <= 0) {
+    if (amount == null || !amount.isFinite || amount <= 0) {
       _hint('金额不合法');
       return;
     }
-    setState(() => _busy = true);
+    setState(() => _busy = _saving = true);
     try {
       final db = await DatabaseHelper.instance.database;
       final confirmed = ScreenshotBill(
@@ -144,6 +162,7 @@ class _ScreenshotAiRecordPageState extends State<ScreenshotAiRecordPage> {
         transactions: TransactionRepository(db),
         books: AccountBookRepository(db),
       );
+      if (rowId > 0) _imagePath = null;
       if (!mounted) return;
       if (rowId > 0) {
         Navigator.of(context).pop(true);
@@ -153,7 +172,12 @@ class _ScreenshotAiRecordPageState extends State<ScreenshotAiRecordPage> {
     } catch (_) {
       _hint('入账失败：数据库未就绪');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _saving = false;
+      if (mounted) {
+        setState(() => _busy = false);
+      } else if (_imagePath != null) {
+        await ImagePickService.deleteImage(path);
+      }
     }
   }
 
@@ -184,7 +208,11 @@ class _ScreenshotAiRecordPageState extends State<ScreenshotAiRecordPage> {
                           ClipRRect(
                               borderRadius: BorderRadius.circular(12),
                               child: Image.file(File(_imagePath!),
-                                  height: 220, fit: BoxFit.contain))
+                                  height: 220,
+                                  cacheHeight: 640,
+                                  fit: BoxFit.contain,
+                                  errorBuilder: (_, __, ___) =>
+                                      const Text('无法预览，请更换截图')))
                         else ...[
                           const SizedBox(height: 14),
                           CircleAvatar(
@@ -208,7 +236,7 @@ class _ScreenshotAiRecordPageState extends State<ScreenshotAiRecordPage> {
                       ])))),
           const SizedBox(height: 14),
           const SettingsNotice(Icons.privacy_tip_outlined,
-              '截图会发送给你配置的多模态模型。核对金额、商户和分类后再确认入账，截图会随账单保存。'),
+              '截图会发送给你配置的模型。图片识别失败时，会在本机提取文字再交给模型解析。核对金额、商户和分类后再确认入账，截图会随账单保存。'),
           if (_imagePath != null) ...[
             const SizedBox(height: 14),
             FilledButton.icon(
@@ -278,7 +306,8 @@ class _ScreenshotAiRecordPageState extends State<ScreenshotAiRecordPage> {
                     const SizedBox(height: 12),
                     TextField(
                       controller: _amountCtrl,
-                      keyboardType: TextInputType.number,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
                       decoration: const InputDecoration(
                         labelText: '金额',
                       ),
@@ -292,6 +321,7 @@ class _ScreenshotAiRecordPageState extends State<ScreenshotAiRecordPage> {
                     ),
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String>(
+                      key: ObjectKey(bill),
                       initialValue: _categoryKey,
                       decoration: const InputDecoration(
                         labelText: '分类',

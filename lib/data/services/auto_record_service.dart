@@ -9,6 +9,8 @@ import '../repositories/account_book_repository.dart';
 import '../repositories/transaction_repository.dart';
 import '../repositories/wallet_repository.dart';
 import 'ai_match_service.dart';
+import 'ai_service.dart';
+import 'screenshot_ai_service.dart';
 import 'notification_ad_exceptions.dart';
 import 'notification_parser.dart';
 import 'record_rules.dart';
@@ -208,6 +210,17 @@ class AutoRecordService {
   static Future<void> setEnabled(bool value) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(enabledKey, value);
+  }
+
+  static const _silentAiKey = 'settings.silent_ai_category_consent';
+
+  /// 未选择与明确拒绝都禁止联网，只有首次开启时需要区分两者。
+  static Future<bool?> silentAiConsent() async =>
+      (await SharedPreferences.getInstance()).getBool(_silentAiKey);
+
+  static Future<void> setSilentAiConsent(bool allowed) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_silentAiKey, allowed);
   }
 
   /// 静默记账是否开启（默认关闭，保持原有确认弹窗行为）。
@@ -488,6 +501,7 @@ class AutoRecordService {
   /// 注册 Kotlin→Dart 反向通道处理器（幂等，main 启动时调用一次）。
   static void ensureCaptureHandler() {
     _channel.setMethodCallHandler((call) async {
+      if (call.method == 'categoryUpdated') await onClassified?.call();
       if (call.method == 'onNotificationCaptured') {
         await onNotificationCaptured?.call();
       }
@@ -679,12 +693,40 @@ class AutoRecordService {
         var resolved = item.category == null
             ? candidate
             : _withCategory(candidate, item.category!);
-        // AI 智能匹配：本地置信度足够时直接用规则结果，不足时才调大模型；
-        // 模型结果需过置信度阈值与金额偏差校验，失败/拒绝一律静默回退。
-        // 仅对无障碍抓取的支付页启用（通知文案信息量少，AI 误改风险大于收益）；
-        // 真正改动了结果时在备注标注「· AI 精析」，让用户看得见 AI 生效。
+        // 静默入账没有手选分类。按规则最终确定的方向，补查结构化商户与备注。
+        final fallbackKey = _defaultRuleCategory(resolved.type);
+        if (item.silent &&
+            item.category == null &&
+            (resolved.categoryKey == fallbackKey ||
+                AppCategories.find(resolved.categoryKey, null)?.type !=
+                    resolved.type)) {
+          var key = fallbackKey;
+          for (final clue in [
+            item.ruleMerchant,
+            item.ruleRemark,
+            resolved.merchant,
+            resolved.cleanRemark,
+            item.text,
+            item.title
+          ]) {
+            if (clue == null || clue.trim().isEmpty) continue;
+            key = NotificationParser.guessCategory(clue, resolved.type);
+            if (key != fallbackKey) break;
+          }
+          resolved = resolved.copyWith(categoryKey: key);
+        }
+        // 静默交易只在本地分类失败后异步补分类，绝不进入入账前的模型校验。
         var aiRefined = false;
-        if (item.pageType != null) {
+        final deferCategory = item.category == null &&
+            (item.silent ||
+                (item.pageType != null &&
+                    (item.ruleSuccessPage == true ||
+                        resolved.pageKind == PageKind.success))) &&
+            resolved.type != TxType.transfer &&
+            (resolved.categoryKey == fallbackKey ||
+                AppCategories.find(resolved.categoryKey, null)?.type !=
+                    resolved.type);
+        if (!item.silent && item.pageType != null && !deferCategory) {
           final outcome = await AiMatchService.run(
             fallback: resolved,
             title: item.title,
@@ -707,7 +749,8 @@ class AutoRecordService {
             aiRefined = refined.amount != resolved.amount ||
                 refined.type != resolved.type ||
                 refined.categoryKey != resolved.categoryKey ||
-                refined.merchant != resolved.merchant;
+                refined.merchant != resolved.merchant ||
+                refined.aiWalletHint != resolved.aiWalletHint;
             resolved = refined;
             await logEvent('AI 智能匹配：采纳（置信度 '
                 '${outcome.aiConfidence?.toStringAsFixed(2)}，${outcome.reason}）');
@@ -744,7 +787,7 @@ class AutoRecordService {
             resolved.merchant.isEmpty && resolved.cleanRemark.isNotEmpty
                 ? '${resolved.note}·${_shortRemark(resolved.cleanRemark)}'
                 : null;
-        final inserted = await transactions.insertCaptured(_toTransaction(
+        final transaction = _toTransaction(
           resolved,
           targetBook,
           wallet: wallet,
@@ -754,12 +797,19 @@ class AutoRecordService {
           sourcePlatform:
               NotificationParser.sourceLabels[item.packageName] ?? '',
           captureId: item.captureId,
-        ));
+        );
+        final inserted = await transactions.insertCaptured(transaction);
         final rowId = inserted.id;
         outcome = 'committed';
         if (!inserted.inserted) {
           processedIds.add(item.id);
           continue;
+        }
+        if (deferCategory) {
+          final job =
+              _classify(item, resolved, transactions, rowId, transaction);
+          _jobs.add(job);
+          job.whenComplete(() => _jobs.remove(job));
         }
         if (wallet.isNotEmpty) {
           // 悬浮窗「+ 新建」的钱包在这里落库，保证资产页可见。
@@ -796,6 +846,110 @@ class AutoRecordService {
     await _saveProcessedIds(processedIds);
     await _saveBillMarks(billMarks);
     return count;
+  }
+
+  static Future<void> Function()? onClassified;
+  static final _jobs = <Future<void>>{};
+
+  static Future<void> waitForClassification() async {
+    while (_jobs.isNotEmpty) {
+      await Future.wait(_jobs.toList());
+    }
+  }
+
+  static Future<void> _classify(
+      RawNotificationItem item,
+      AutoRecordCandidate candidate,
+      TransactionRepository transactions,
+      int id,
+      Transaction original) async {
+    try {
+      Future<bool> allowed() async {
+        await AiService.reload();
+        if (item.silent &&
+            (!await isSilentRecordEnabled() || await silentAiConsent() != true)) {
+          return false;
+        }
+        return (await AiService.config()).usable &&
+            await isEnabled() &&
+            await AiMatchService.isEnabled();
+      }
+
+      if (!await allowed()) return;
+      final config = await AiService.config();
+      Future<bool> unchanged() async {
+        if (!await allowed()) return false;
+        final current = await AiService.config();
+        return current.model == config.model &&
+            current.baseUrl == config.baseUrl &&
+            current.token == config.token;
+      }
+
+      Future<bool> canSendImage() async =>
+          await unchanged() && await AiMatchService.imagesEnabled();
+
+      String? key;
+      final images =
+          item.ruleSuccessPage == true && await AiMatchService.imagesEnabled();
+      if (images) {
+        var path = item.screenshotPath;
+        if (path == null && item.captureAttempt != null) {
+          try {
+            path = await _channel.invokeMethod<String>('pendingReceiptImage', {
+              'attempt': item.captureAttempt
+            }).timeout(const Duration(seconds: 3));
+          } catch (_) {}
+        }
+        if (path != null) {
+          final bill = await ScreenshotAiService.recognize(path,
+              stillAllowed: canSendImage);
+          if (bill != null) {
+            if (bill.confidence < 0.8 ||
+                bill.type != original.type ||
+                (bill.amount * 100).round() !=
+                    (original.amount * 100).round()) {
+              await logEvent('AI 后台分类：置信度不足或交易不符，保留原分类');
+              return;
+            }
+            key = bill.categoryKey;
+          }
+        }
+      }
+      if (key == null) {
+        if (!await unchanged()) return;
+        final result = await AiMatchService.run(
+            fallback: candidate,
+            title: item.title,
+            pageText: item.text,
+            pageType: item.pageType,
+            fromNotification: item.pageType == null);
+        if (result.applied &&
+            (result.aiConfidence ?? 0) >= 0.8 &&
+            result.candidate.type == original.type &&
+            (result.candidate.amount * 100).round() ==
+                (original.amount * 100).round()) {
+          key = result.candidate.categoryKey;
+        }
+      }
+      final def = AppCategories.find(key, null);
+      if (def == null ||
+          def.type != original.type ||
+          def.key == original.categoryIcon) {
+        await logEvent('AI 后台分类：未获得可靠分类，保留原分类');
+        return;
+      }
+      if (!await unchanged() ||
+          (images && !await AiMatchService.imagesEnabled())) {
+        return;
+      }
+      final changed =
+          await transactions.applyAiCategory(id, original, def.key, def.name);
+      await logEvent(
+          changed ? 'AI 后台分类：已更新为 ${def.name}' : 'AI 后台分类：账单已变更，放弃更新');
+      if (changed) await onClassified?.call();
+    } catch (error) {
+      await logEvent('AI 后台分类失败：${error.runtimeType}，保留原账单');
+    }
   }
 
   /// 截图 AI 识别记账的独立入账入口。
@@ -1264,6 +1418,7 @@ class AutoRecordService {
       type: c.type,
       categoryIcon: def.key,
       categoryName: def.name,
+      aiAssisted: aiRefined,
       note: aiRefined ? '$baseNote · AI 精析' : baseNote,
       sourcePlatform: sourcePlatform,
       captureId: captureId,

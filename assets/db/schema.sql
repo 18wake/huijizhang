@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS transactions (
     image_path        TEXT,
     source_platform   TEXT NOT NULL DEFAULT '',
     capture_id        TEXT,
+    ai_assisted       INTEGER NOT NULL DEFAULT 0,
     created_at        INTEGER NOT NULL,
     updated_at        INTEGER NOT NULL,
     deleted_at        INTEGER,

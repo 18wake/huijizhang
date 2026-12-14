@@ -76,7 +76,15 @@ Future<void> autoRecordBackgroundMain() async {
   WidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('com.huijizhang.huiwanji/auto_record');
   channel.setMethodCallHandler((call) async {
+    if (call.method == 'awaitClassification') {
+      await AutoRecordService.waitForClassification();
+      return null;
+    }
     if (call.method != 'processPending') return null;
+    await AiService.reload();
+    await CustomCategories.load();
+    AutoRecordService.onClassified =
+        () => channel.invokeMethod<void>('categoryUpdated');
     final db = await DatabaseHelper.instance.database;
     return AutoRecordService.processPending(
       transactions: TransactionRepository(db),

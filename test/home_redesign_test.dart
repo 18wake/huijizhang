@@ -34,6 +34,7 @@ class _Ledger extends Fake implements TransactionRepository {
             amount: amount,
             type: type,
             sourcePlatform: source,
+            aiAssisted: key == 'restaurant',
             note: '测试备注',
             billTime: DateTime(month.year, month.month, day, hour, 24),
             accountBookId: 1);
@@ -108,6 +109,15 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.byKey(const ValueKey('home_action_add')), findsWidgets);
       expect(find.text('日常账本'), findsNothing);
+      expect(find.byTooltip('截图 AI 记账').hitTestable(), findsOneWidget);
+      if (name == 'light') {
+        expect(find.text('AI'), findsOneWidget);
+        await tester.tap(find.byTooltip('截图 AI 记账'));
+        await tester.pumpAndSettle();
+        expect(find.text('选择截图'), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
       if (name != 'compact') {
         expect(find.text('· 微信支付').first.hitTestable(), findsOneWidget);
         if (export) {

@@ -17,6 +17,7 @@ class Transaction {
     this.wallet = '',
     this.sourcePlatform = '',
     this.captureId,
+    this.aiAssisted = false,
     this.reimburseStatus = 0,
     this.isInstallment = false,
     this.periodicBillId,
@@ -45,6 +46,7 @@ class Transaction {
 
   /// 自动采集交易ID，独立于通知ID与人工重复记账动作。
   final String? captureId;
+  final bool aiAssisted;
 
   /// 旧版自动记账把来源写入备注前缀；仅识别已知平台，不猜测付款钱包。
   String get displaySourcePlatform {
@@ -104,6 +106,7 @@ class Transaction {
         wallet: map['wallet'] as String? ?? '',
         sourcePlatform: map['source_platform'] as String? ?? '',
         captureId: map['capture_id'] as String?,
+        aiAssisted: map['ai_assisted'] == 1,
         reimburseStatus: map['reimburse_status'] as int? ?? 0,
         isInstallment: (map['is_installment'] as int? ?? 0) == 1,
         periodicBillId: map['periodic_bill_id'] as int?,
@@ -125,6 +128,7 @@ class Transaction {
         'account_book_id': accountBookId,
         'wallet': wallet,
         'source_platform': sourcePlatform,
+        'ai_assisted': aiAssisted ? 1 : 0,
         'capture_id': captureId?.isNotEmpty == true ? captureId : null,
         'reimburse_status': reimburseStatus,
         'is_installment': isInstallment ? 1 : 0,
@@ -167,6 +171,7 @@ class Transaction {
         wallet: wallet ?? this.wallet,
         sourcePlatform: sourcePlatform ?? displaySourcePlatform,
         captureId: captureId ?? this.captureId,
+        aiAssisted: aiAssisted,
         reimburseStatus: reimburseStatus ?? this.reimburseStatus,
         isInstallment: isInstallment ?? this.isInstallment,
         periodicBillId: periodicBillId ?? this.periodicBillId,
