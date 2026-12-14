@@ -133,6 +133,8 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      // 每个测试都有独立的异步时钟，避免复用上一个测试缓存的 Future。
+      rootBundle.evict('CHANGELOG.md');
       await tester.runAsync(() async {
         await precacheImage(const AssetImage('assets/icons/app_icon.png'),
             tester.element(find.byType(SettingsPage)));

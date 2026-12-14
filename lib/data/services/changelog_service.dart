@@ -32,24 +32,33 @@ class ChangelogData {
 class ChangelogService {
   ChangelogService._();
 
-  /// 日志源文件（放在 GitHub Pages 公开仓库，匿名可读）。
-  static const String sourceRepo = '18wake/18wake.github.io';
-  static const String sourcePath = 'huijizhang-changelog.md';
-  static const List<String> _sources = <String>[
-    'https://18wake.github.io/$sourcePath',
-    'https://api.github.com/repos/$sourceRepo/contents/$sourcePath',
-  ];
+  /// 发布和应用内更新日志共用主仓库的同一份文件。
+  static const String sourceRepo = '18wake/huijizhang';
   static const String assetPath = 'CHANGELOG.md';
+  static const List<String> _sources = <String>[
+    'https://raw.githubusercontent.com/$sourceRepo/main/$assetPath',
+    'https://api.github.com/repos/$sourceRepo/contents/$assetPath',
+  ];
   static const String _cacheKey = 'changelog.github.text';
   static const String _timeKey = 'changelog.github.time';
   static const Duration _timeout = Duration(seconds: 6);
+
+  // 升级后，旧缓存或尚未刷新的 CDN 可能缺少随包发布的版本。
+  static final _heading = RegExp(r'^## v\d+(?:\.\d+)+', multiLine: true);
+
+  static bool _includesBundledRelease(String text, String bundled) {
+    final version = _heading.firstMatch(bundled)?.group(0);
+    return version != null &&
+        _heading.allMatches(text).any((match) => match.group(0) == version);
+  }
 
   /// 立即返回可展示内容（不等待网络）。
   static Future<ChangelogData> load() async {
     final prefs = await SharedPreferences.getInstance();
     final cached = prefs.getString(_cacheKey);
     final cachedAt = _parseTime(prefs.getString(_timeKey));
-    if (cached != null && cached.isNotEmpty) {
+    final bundled = await rootBundle.loadString(assetPath);
+    if (cached != null && _includesBundledRelease(cached, bundled)) {
       return ChangelogData(
         text: cached,
         online: false,
@@ -57,7 +66,6 @@ class ChangelogService {
         fetchedAt: cachedAt,
       );
     }
-    final bundled = await rootBundle.loadString(assetPath);
     return ChangelogData(
       text: bundled,
       online: false,
@@ -85,8 +93,9 @@ class ChangelogService {
   static DateTime? _parseTime(String? raw) =>
       raw == null ? null : DateTime.tryParse(raw);
 
-  /// 依次尝试 GitHub Pages 直链与 GitHub API 原始内容；任一成功即返回。
+  /// 依次尝试主仓库直链与 GitHub API 原始内容。
   static Future<String?> _fetchOnline() async {
+    final bundled = await rootBundle.loadString(assetPath);
     for (final url in _sources) {
       HttpClient? client;
       try {
@@ -104,8 +113,7 @@ class ChangelogService {
         if (response.statusCode != 200) continue;
         final body =
             await response.transform(utf8.decoder).join().timeout(_timeout);
-        // 防拿到 404 页面 / 无关内容
-        if (body.contains('## v') && body.length > 40) {
+        if (_includesBundledRelease(body, bundled)) {
           return body.trim();
         }
       } catch (_) {

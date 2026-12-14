@@ -86,7 +86,7 @@ class SubscriptionReminderService {
     }
     await _notifications.initialize(
       const InitializationSettings(
-        android: AndroidInitializationSettings('@mipmap/ic_launcher_v2'),
+        android: AndroidInitializationSettings('@mipmap/ic_stat_huijizhang'),
       ),
     );
     _initialized = true;
